@@ -10,7 +10,7 @@
 
 目录记录（总修订计划 §2）：插件 ID、版本、渠道（stable/prerelease）、
 commit SHA、Release ID、Asset ID，以及每个制品的下载地址、平台
-（os/arch）、宿主兼容范围（min/max_nas_version）、大小和 SHA-256。
+（os/arch）、宿主兼容范围（min/max_service_version）、大小和 SHA-256。
 未审批版本永不进产物。启用 consistent snapshots 后，带摘要的
 目标文件名由签名步骤的 TUF 工具生成，本脚本只产逻辑目标。
 """
@@ -52,8 +52,8 @@ def load_registrations():
                     "download_url": a.get("download_url"),
                     "os": a.get("os"),
                     "arch": a.get("arch"),
-                    "min_nas_version": a.get("min_nas_version") or None,
-                    "max_nas_version": a.get("max_nas_version") or None,
+                    "min_service_version": a.get("min_service_version") or None,
+                    "max_service_version": a.get("max_service_version") or None,
                     "size": a.get("size"),
                     "sha256": a.get("sha256"),
                 } for a in v.get("assets") or []],
