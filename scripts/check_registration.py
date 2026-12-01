@@ -10,8 +10,8 @@
 - version 是 SemVer，禁止 `+build` 元数据；tag 必须恰为 `v<version>`
   （与包内 manifest.version 的一致性由验包步骤核对）。
 - 预发布后缀与登记的 prerelease 标记必须相符。
-- 制品字段与 release-assets.json 对齐：file、os、arch、min_nas_version、
-  max_nas_version 必须显式声明（空值 = 无界）；file 在同一版本内唯一。
+- 制品字段与 release-assets.json 对齐：file、os、arch、min_service_version、
+  max_service_version 必须显式声明（空值 = 无界）；file 在同一版本内唯一。
 - 拒绝 os=any 搭配具体 arch；mode=managed 的制品 os 必须是具体平台
   （external 经 Manifest 兼容性核对后可用 any/any）。
 - 同一插件同一版本同一 (os, arch) 的宿主闭区间不得交叠（含端点）。
@@ -35,7 +35,7 @@ SEMVER = re.compile(r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)"
                     r"(?:-([0-9A-Za-z.-]+))?(?:\+([0-9A-Za-z.-]+))?$")
 SHA256 = re.compile(r"^[0-9a-f]{64}$")
 ASSET_FIELDS = ("file", "asset_id", "sha256", "size", "download_url",
-                "os", "arch", "min_nas_version", "max_nas_version")
+                "os", "arch", "min_service_version", "max_service_version")
 
 
 def fail(msg):
@@ -62,8 +62,8 @@ def interval_overlaps(assets):
     for key, items in groups.items():
         spans = []
         for a in items:
-            lo = parse_semver(a.get("min_nas_version")) or (0, 0, 0)
-            hi = parse_semver(a.get("max_nas_version")) or (float("inf"),) * 3
+            lo = parse_semver(a.get("min_service_version")) or (0, 0, 0)
+            hi = parse_semver(a.get("max_service_version")) or (float("inf"),) * 3
             spans.append((lo, hi, a.get("file")))
         spans.sort(key=lambda x: x[0])
         for i in range(1, len(spans)):
@@ -122,7 +122,7 @@ def check_file(path):
                 ok = fail(f"{path}: {ver} 制品 {a.get('file')} 是 os=any 搭配具体 arch，拒绝") and ok
             if v.get("mode") == "managed" and a.get("os") in ("any", None):
                 ok = fail(f"{path}: {ver} 是 managed 制品，必须指定具体 os（{a.get('file')}）") and ok
-            for bound in ("min_nas_version", "max_nas_version"):
+            for bound in ("min_service_version", "max_service_version"):
                 val = a.get(bound)
                 if val not in (None, "") and parse_semver(val) is None:
                     ok = fail(f"{path}: {ver} 制品 {a.get('file')} 的 {bound}={val!r} 不是合法版本") and ok
