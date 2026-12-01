@@ -1,0 +1,40 @@
+name: Renew online roles
+
+# 在线角色续签（总修订计划 §2.2）：snapshot 有效期 14 天、timestamp 72 小时，
+# 使用各自独立的在线角色密钥，由本受保护定时工作流每日检查并续签；
+# 长期没有新 Release 也要运行。targets（90 天）距到期 30 天时在此告警，
+# 由维护者人工续签并批准。续签与发布串行；失败或临近过期都让工作流失败
+# 以通知维护者。允许手动补跑。
+# TODO(工具选型)：续签命令随 TUF 服务端工具选型接入；root 轮换是离线流程，不在此处。
+
+on:
+  schedule:
+    - cron: "0 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages # 与签名发布共用串行组
+  cancel-in-progress: false
+
+jobs:
+  renew:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check metadata expiry and renew online roles (tooling TODO)
+        run: |
+          if [ -f tuf/root.json ]; then
+            echo "TODO: 读取线上 metadata 到期时间："
+            echo "  - timestamp / snapshot 已过期或临近过期 -> 用各自在线密钥递增版本续签并重新部署（timestamp 最后发布），随后线上验签探测；"
+            echo "  - targets 距到期 <= 30 天 -> 失败告警，提醒维护者人工续签；"
+            echo "  - root 距到期 <= 90 天 -> 失败告警，提醒启动离线轮换。"
+            echo "::warning::TUF 工具未接入：当前只告警，不实际续签。"
+          else
+            echo "::warning::tuf/root.json 不存在：信任根尚未建立，续签无从谈起。请先按 tuf/README.md 离线生成信任根。"
+          fi

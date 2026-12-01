@@ -1,0 +1,26 @@
+# 示例登记（不是真实登记，勿合并为真）
+plugin_id: example-plugin
+repo: Lumichera/example-plugin
+schema_version: 1
+
+versions:
+  - version: "1.0.0"
+    tag: v1.0.0
+    mode: managed            # managed | external（来自包内 Manifest）
+    commit_sha: "0000000000000000000000000000000000000000"
+    release_id: 0
+    prerelease: false        # 必须与版本预发布后缀相符；草稿 Release 不登记
+    approved: false          # 审批合并后由签名发布流程置 true，勿手工改
+    assets:
+      - file: example-plugin-1.0.0-linux-amd64.zip
+        asset_id: 0
+        download_url: "https://github.com/Lumichera/example-plugin/releases/download/v1.0.0/example-plugin-1.0.0-linux-amd64.zip"
+        sha256: "0000000000000000000000000000000000000000000000000000000000000000"
+        size: 0
+        os: linux            # managed 必须具体 os；external 可 any/any
+        arch: amd64
+        min_service_version: "1.0.0"   # 与 release-assets.json 一致；空 = 无界
+        max_service_version:           # 空 = 无界（字段必须显式声明）
+
+# 撤销规则（格式见 registry/plugins/README.md）；无规则时为空列表
+revocations: []

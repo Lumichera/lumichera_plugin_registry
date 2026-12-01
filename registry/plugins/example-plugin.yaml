@@ -1,0 +1,26 @@
+# 试点示例插件登记（linux/amd64）
+plugin_id: example-plugin
+repo: Lumichera/example-plugin
+schema_version: 1
+
+versions:
+  - version: "1.0.0"
+    tag: v1.0.0
+    mode: managed            # managed | external（来自包内 Manifest）
+    commit_sha: "d1492f6a904c73ea43d61b25b9bef8866b3ba053"
+    release_id: 464333270
+    prerelease: false        # 必须与版本预发布后缀相符；草稿 Release 不登记
+    approved: false          # 审批合并后由签名发布流程置 true，勿手工改
+    assets:
+      - file: example-plugin-1.0.0-linux-amd64.zip
+        asset_id: 815977922
+        download_url: "https://github.com/Lumichera/example-plugin/releases/download/v1.0.0/example-plugin-1.0.0-linux-amd64.zip"
+        sha256: "24be1e4aedb57ccf490342ff3a7d44fe43cdc74c3207635d2df64ec18e07e653"
+        size: 1762
+        os: linux            # managed 必须具体 os；external 可 any/any
+        arch: amd64
+        min_service_version:   # 与 release-assets.json 一致；空 = 无界
+        max_service_version:   # 空 = 无界（字段必须显式声明）
+
+# 撤销规则（格式见 registry/plugins/README.md）；无规则时为空列表
+revocations: []

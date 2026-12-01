@@ -1,0 +1,14 @@
+# 私钥与敏感文件永不进仓库
+*.pem
+*.key
+*.p12
+*.pfx
+id_rsa*
+id_ed25519*
+*-private.*
+tuf/private/
+.env
+
+# 构建产物（CI 生成，不入库）
+dist/
+__pycache__/

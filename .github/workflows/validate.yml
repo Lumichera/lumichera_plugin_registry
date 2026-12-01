@@ -1,0 +1,46 @@
+name: Validate candidate PR
+
+# 候选 PR 检查：登记校验 + 制品复核 + 包内验包。设为 main 分支保护的必需检查。
+# 与签名工作流权限分离：本工作流只有 contents: read。
+
+on:
+  pull_request:
+    paths:
+      - "registry/**"
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install PyYAML
+        run: pip install pyyaml
+
+      - name: Check registration files
+        run: python3 scripts/check_registration.py registry/plugins/*.yaml
+
+      - name: No same-version repack on main
+        run: |
+          # 同一版本在 main 上已存在且 SHA-256 不同 -> 失败（拒绝覆盖）
+          python3 scripts/check_registration.py --no-repack registry/plugins/*.yaml
+
+      - name: Verify release artifacts (size / SHA-256 / ZIP / release-assets.json)
+        run: |
+          # 下载候选登记指向的附件并复核实际大小与摘要（scripts/verify_release.py）。
+          # TODO(试点)：试点仓库确定后，把下载步骤按登记中的 download_url 落实；
+          #   草稿 Release 不登记，因此这里不会取到草稿附件。
+          echo "::warning::附件下载复核待试点仓库确定后启用；当前只跑登记校验，审批时须人工复核附件摘要。"
+
+      - name: Package validation (maizer_nas_control CI entry)
+        run: |
+          # 包内验包由 maizer_nas_control 交付的纯校验 CI 入口执行（插件中心改造方案 §1）：
+          # 复用 ZIP、Manifest、图标、平台组合、宿主区间与 SemVer 校验，核对插件 ID、
+          # 版本、运行模式、目标平台与 ZIP 可执行权限，输出机器可读结果，失败非零退出。
+          # 该入口不在本仓库内；交付后在此步以其文档的调用方式接入，两步都必须通过。
+          echo "::warning::包内验包入口待 maizer_nas_control 交付后接入；未接入前候选 PR 不得仅凭本检查合并。"
