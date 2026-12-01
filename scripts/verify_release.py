@@ -1,0 +1,95 @@
+#!/usr/bin/env python3
+"""Release 制品复核（签名/审批前的 Registry 侧检查）。
+
+用法：
+  python3 scripts/verify_release.py <登记文件.yaml> <已下载附件目录>
+
+检查（总修订计划 §2.1）：
+- 登记中每个制品在目录里有同名文件，实际字节数与 SHA-256 与登记一致；
+- 文件是可打开的 ZIP，条目无重复、无绝对路径/路径穿越；
+- release-assets.json 若在目录中，逐条与登记比对（file/os/arch/区间）。
+
+包内检查（ZIP 内 Manifest 的 ID/版本/模式、图标、Unix 可执行位）由
+maizer_nas_control 交付的纯校验 CI 入口负责（复用其 manifest/artifacts/
+semver/icons 校验，无数据库与旧后台密钥依赖）；本脚本不重复实现，
+validate.yml 中两步都必须通过。失败返回非零退出码并输出 JSON 结果。
+"""
+import hashlib
+import json
+import os
+import sys
+import zipfile
+
+try:
+    import yaml
+except ImportError:
+    print(json.dumps({"ok": False, "error": "PyYAML 未安装"}))
+    sys.exit(2)
+
+
+def sha256_of(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def main(argv):
+    if len(argv) != 3:
+        print("用法：verify_release.py <登记文件.yaml> <附件目录>", file=sys.stderr)
+        return 2
+    reg_path, asset_dir = argv[1], argv[2]
+    with open(reg_path, encoding="utf-8") as f:
+        data = yaml.safe_load(f) or {}
+    problems = []
+    checked = 0
+
+    declared = {}
+    ra_path = os.path.join(asset_dir, "release-assets.json")
+    if os.path.exists(ra_path):
+        with open(ra_path, encoding="utf-8") as f:
+            for rec in json.load(f):
+                declared[rec.get("file")] = rec
+
+    for v in data.get("versions") or []:
+        for a in v.get("assets") or []:
+            name = a.get("file")
+            path = os.path.join(asset_dir, name or "")
+            checked += 1
+            if not os.path.exists(path):
+                problems.append(f"{name}: 附件缺失")
+                continue
+            size = os.path.getsize(path)
+            if size != a.get("size"):
+                problems.append(f"{name}: 实际大小 {size} != 登记 {a.get('size')}")
+            digest = sha256_of(path)
+            if digest != a.get("sha256"):
+                problems.append(f"{name}: SHA-256 不符（实际 {digest}）")
+            if not zipfile.is_zipfile(path):
+                problems.append(f"{name}: 不是合法 ZIP")
+                continue
+            with zipfile.ZipFile(path) as z:
+                names = z.namelist()
+                if len(names) != len(set(names)):
+                    problems.append(f"{name}: ZIP 内条目重复")
+                for n in names:
+                    if n.startswith("/") or ".." in n.split("/"):
+                        problems.append(f"{name}: ZIP 条目路径不安全：{n}")
+            if declared:
+                rec = declared.get(name)
+                if rec is None:
+                    problems.append(f"{name}: release-assets.json 未声明")
+                else:
+                    for field in ("os", "arch", "min_nas_version", "max_nas_version"):
+                        if (rec.get(field) or None) != (a.get(field) or None):
+                            problems.append(
+                                f"{name}: release-assets.json 的 {field} 与登记不符")
+    result = {"plugin_id": data.get("plugin_id"), "checked": checked,
+              "ok": not problems, "problems": problems}
+    print(json.dumps(result, ensure_ascii=False, indent=2))
+    return 0 if not problems else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))
