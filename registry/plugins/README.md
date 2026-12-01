@@ -23,8 +23,8 @@ versions:
         size: 0                  # CI 计算的实际字节数
         os: linux                # managed 必须具体 os；external 可 any/any；os=any 不得搭配具体 arch
         arch: amd64
-        min_nas_version: "1.0.0" # 与 release-assets.json 一致；空 = 无界，但字段必须显式声明
-        max_nas_version:         # 空 = 无界
+        min_service_version: "1.0.0" # 与 release-assets.json 一致；空 = 无界，但字段必须显式声明
+        max_service_version:         # 空 = 无界
 
 revocations: []
 ```
@@ -34,7 +34,7 @@ revocations: []
 - 登记文件只登记「插件 ID 与仓库的绑定」和「已审批版本」；发现新版本一律走候选 PR，不直接改 `main`。重复发现同一制品保持幂等。
 - 同一插件的同一版本只批准一组固定制品。附件缺失或记录的 SHA/Release/Asset 身份变化时告警并拒绝覆盖，修正必须发新版本（`check_registration.py --no-repack` 强制）。
 - 同一版本同一 (os, arch) 的宿主兼容闭区间不得交叠（含相接端点）。
-- 获批预发布版只供 NAS 显式选版，不作为默认版本。
+- 获批预发布版只供 服务端 显式选版，不作为默认版本。
 
 ## 撤销规则格式
 
