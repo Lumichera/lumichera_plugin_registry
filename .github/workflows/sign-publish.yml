@@ -5,7 +5,7 @@ name: Sign and publish
 # Release ID、Asset ID）和摘要一致。生成 targets 逻辑目标后用 TUF 签名：
 # 先备齐目标与版本化元数据，最后发布 timestamp.json；部署后从线上验签探测，
 # 确认对象都可取才算成功。与校验工作流权限分离。
-# TODO(工具选型)：TUF 服务端签名工具方案未指定（NAS 侧为 go-tuf/v2 客户端）；
+# TODO(工具选型)：TUF 服务端签名工具方案未指定（服务端侧为 go-tuf/v2 客户端）；
 #   选型定后把占位步骤换成真实命令，consistent snapshots 必须开启。
 # 密钥底线：targets 密钥只来自受保护环境 secrets；root 私钥离线，永不进 CI。
 
