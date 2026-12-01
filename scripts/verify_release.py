@@ -81,7 +81,7 @@ def main(argv):
                 if rec is None:
                     problems.append(f"{name}: release-assets.json 未声明")
                 else:
-                    for field in ("os", "arch", "min_nas_version", "max_nas_version"):
+                    for field in ("os", "arch", "min_service_version", "max_service_version"):
                         if (rec.get(field) or None) != (a.get(field) or None):
                             problems.append(
                                 f"{name}: release-assets.json 的 {field} 与登记不符")
