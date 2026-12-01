@@ -19,8 +19,8 @@ versions:
         size: 0
         os: linux            # managed 必须具体 os；external 可 any/any
         arch: amd64
-        min_nas_version: "1.0.0"   # 与 release-assets.json 一致；空 = 无界
-        max_nas_version:           # 空 = 无界（字段必须显式声明）
+        min_service_version: "1.0.0"   # 与 release-assets.json 一致；空 = 无界
+        max_service_version:           # 空 = 无界（字段必须显式声明）
 
 # 撤销规则（格式见 registry/plugins/README.md）；无规则时为空列表
 revocations: []
