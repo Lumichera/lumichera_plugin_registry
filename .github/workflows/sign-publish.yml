@@ -1,0 +1,65 @@
+name: Sign and publish
+
+# 签名发布：在受保护环境 signing 中执行，需人工批准（总修订计划 §2.2）。
+# 只读受保护分支已合并的记录；签名前复核实际附件与批准身份（commit SHA、
+# Release ID、Asset ID）和摘要一致。生成 targets 逻辑目标后用 TUF 签名：
+# 先备齐目标与版本化元数据，最后发布 timestamp.json；部署后从线上验签探测，
+# 确认对象都可取才算成功。与校验工作流权限分离。
+# TODO(工具选型)：TUF 服务端签名工具方案未指定（NAS 侧为 go-tuf/v2 客户端）；
+#   选型定后把占位步骤换成真实命令，consistent snapshots 必须开启。
+# 密钥底线：targets 密钥只来自受保护环境 secrets；root 私钥离线，永不进 CI。
+
+on:
+  workflow_dispatch:
+    inputs:
+      reason:
+        description: "本次发布的批准记录 / 说明"
+        required: true
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages # 发布与续签串行，避免元数据版本冲突
+  cancel-in-progress: false
+
+jobs:
+  sign-publish:
+    runs-on: ubuntu-latest
+    environment: signing # 受保护环境：必需审批人，未批准不运行
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install PyYAML
+        run: pip install pyyaml
+
+      - name: Re-verify approved records before signing
+        run: |
+          python3 scripts/check_registration.py registry/plugins/*.yaml
+          echo "TODO: 下载已批准版本的附件，用 scripts/verify_release.py 复核大小与 SHA-256 与批准记录一致；不一致则中止发布并告警。"
+
+      - name: Build catalog, revocations and panel artifacts
+        run: python3 scripts/build_catalog.py
+
+      - name: Sign with TUF (tooling TODO)
+        run: |
+          echo "::warning::TUF 签名工具待选型后接入。骨架阶段不产生有效签名产物，不要上线。"
+          echo "TODO: 以 dist/targets/{catalog.json,revocations.json,icons/} 为逻辑目标，"
+          echo "  targets 有效期 90 天；snapshot 14 天；timestamp 72 小时；"
+          echo "  内容变更递增角色版本，生成版本化 metadata/ 与带摘要目标文件名，timestamp 最后就绪。"
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
+
+      - name: Verify published site online
+        run: |
+          echo "Deployed to: ${{ steps.deployment.outputs.page_url }}"
+          echo "TODO: 从线上取回 metadata 与 targets，用初始信任根独立验签，确认 catalog/revocations 与本次发布一致后才标记成功。"
