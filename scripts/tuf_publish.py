@@ -91,26 +91,36 @@ def cmd_fetch(args):
     tgt = parse_meta(raw)
     save(repo, f"{tgt_ver}.targets.json", raw, staged_name="targets.json")
 
-    root_ver = snap["meta"]["root.json"]["version"]
-    for n in range(1, root_ver + 1):
+    # go-tuf 生成的 snapshot meta 不含 root.json 条目（2026-12-02 线上实测），
+    # 当前根版本靠逐个探测 N.root.json 直到 404 来确定，并取回全部历史根。
+    root_ver = 0
+    n = 1
+    while True:
         status, raw_n = http_get(f"{base}/metadata/{n}.root.json")
         if status != 200:
-            raise SystemExit(f"历史根 {n}.root.json 取不到（HTTP {status}），拒绝继续")
+            break
+        root_ver = n
         with open(os.path.join(repo, "repository", f"{n}.root.json"), "wb") as f:
             f.write(raw_n)
-        if n == root_ver:
-            with open(os.path.join(repo, "staged", "root.json"), "wb") as f:
-                f.write(raw_n)
+        with open(os.path.join(repo, "staged", "root.json"), "wb") as f:
+            f.write(raw_n)
+        n += 1
+    if root_ver == 0:
+        raise SystemExit("线上取不到任何 N.root.json，拒绝继续")
 
     for path, info in (tgt.get("targets") or {}).items():
-        digest = info["hashes"]["sha256"]
+        hashes = info["hashes"]
+        # go-tuf 只写 sha512（2026-12-02 线上实测）；有一致性快照文件名
+        # 前缀用元数据里给出的摘要，优先 sha256、否则 sha512。
+        algo = "sha256" if "sha256" in hashes else "sha512"
+        digest = hashes[algo]
         directory, _, fname = path.rpartition("/")
         hashed = f"{digest}.{fname}"
         rel = f"{directory}/{hashed}" if directory else hashed
         status, data = http_get(f"{base}/targets/{rel}")
         if status != 200:
             raise SystemExit(f"目标 {rel} 取不到（HTTP {status}）")
-        if hashlib.sha256(data).hexdigest() != digest:
+        if hashlib.new(algo, data).hexdigest() != digest:
             raise SystemExit(f"目标 {rel} 摘要不符")
         dest = os.path.join(repo, "repository", "targets", rel)
         os.makedirs(os.path.dirname(dest), exist_ok=True)
@@ -220,11 +230,17 @@ def fetch_chain(base):
     if status != 200:
         raise SystemExit("targets 取不到")
     tgt = parse_meta(raw)
-    root_ver = snap["meta"]["root.json"]["version"]
-    status, raw = http_get(f"{base}/metadata/{root_ver}.root.json")
-    if status != 200:
+    # snapshot meta 不含 root.json 条目：逐个探测 N.root.json 定当前版本
+    root_ver = 0
+    while True:
+        status, raw = http_get(f"{base}/metadata/{root_ver + 1}.root.json")
+        if status != 200:
+            break
+        root_ver += 1
+        root_raw = raw
+    if root_ver == 0:
         raise SystemExit("root 取不到")
-    root = parse_meta(raw)
+    root = parse_meta(root_raw)
     return {"timestamp": ts, "snapshot": snap, "targets": tgt, "root": root}
 
 
@@ -279,11 +295,23 @@ def cmd_verify(args):
         tgt_dir = os.path.join(td, "targets")
         os.makedirs(meta_dir)
         os.makedirs(tgt_dir)
+        # 信任根的传入方式随 python-tuf 版本不同：v7 用 bootstrap= 参数，
+        # 更早版本用 metadata_dir/root.json 文件（个别版本用 trusted_root=）。
+        # 两种都准备，按 Updater 签名自适应（2026-12-02 实测 v7.0.1）。
+        import inspect
         with open(args.root, "rb") as f:
             trusted = f.read()
+        with open(os.path.join(meta_dir, "root.json"), "wb") as f:
+            f.write(trusted)
+        kwargs = {}
+        params = inspect.signature(Updater.__init__).parameters
+        if "bootstrap" in params:
+            kwargs["bootstrap"] = trusted
+        elif "trusted_root" in params:
+            kwargs["trusted_root"] = trusted
         updater = Updater(metadata_dir=meta_dir, metadata_base_url=args.base_url.rstrip("/") + "/metadata/",
                           target_dir=tgt_dir, target_base_url=args.base_url.rstrip("/") + "/targets/",
-                          trusted_root=trusted)
+                          **kwargs)
         updater.refresh()
         for name in ("catalog.json", "revocations.json"):
             info = updater.get_targetinfo(name)
