@@ -85,10 +85,10 @@ def main():
     os.makedirs(TARGETS_DIR, exist_ok=True)
     os.makedirs(os.path.join(TARGETS_DIR, "icons"), exist_ok=True)
     with open(os.path.join(TARGETS_DIR, "catalog.json"), "w", encoding="utf-8") as f:
-        json.dump({"format": "maizer-registry-catalog/1",
+        json.dump({"format": "lumichera-registry-catalog/1",
                    "plugins": plugins}, f, ensure_ascii=False, indent=2)
     with open(os.path.join(TARGETS_DIR, "revocations.json"), "w", encoding="utf-8") as f:
-        json.dump({"format": "maizer-registry-revocations/1",
+        json.dump({"format": "lumichera-registry-revocations/1",
                    "revocations": revocations}, f, ensure_ascii=False, indent=2)
     with open(os.path.join(OUT_DIR, "panel.json"), "w", encoding="utf-8") as f:
         json.dump({"plugins": [
