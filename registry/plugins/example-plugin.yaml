@@ -2,6 +2,8 @@
 plugin_id: example-plugin
 repo: Lumichera/example-plugin
 schema_version: 1
+type: FaceDetect             # 服务端支持的公开扩展类型（与包内 Manifest 一致）
+name: Example Plugin         # 展示名，非空
 
 versions:
   - version: "1.0.0"
