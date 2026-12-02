@@ -1,13 +1,14 @@
 name: Sign and publish
 
 # 签名发布：在受保护环境 signing 中执行，需人工批准（总修订计划 §2.2）。
-# 只读受保护分支已合并的记录；签名前复核实际附件与批准身份（commit SHA、
-# Release ID、Asset ID）和摘要一致。生成 targets 逻辑目标后用 TUF 签名：
-# 先备齐目标与版本化元数据，最后发布 timestamp.json；部署后从线上验签探测，
-# 确认对象都可取才算成功。与校验工作流权限分离。
-# TODO(工具选型)：TUF 服务端签名工具方案未指定（服务端侧为 go-tuf/v2 客户端）；
-#   选型定后把占位步骤换成真实命令，consistent snapshots 必须开启。
-# 密钥底线：targets 密钥只来自受保护环境 secrets；root 私钥离线，永不进 CI。
+# 只读受保护分支已合并的记录；签名前复核实际附件（大小、SHA-256、Release/
+# Asset ID）与登记一致。批准记录 = 本次运行的环境审批 + reason 输入；
+# 本流程把登记 approved 置 true（工作区内供建目录，运行成功后另开 PR 持久化）。
+# 工具选型（2026-12-02 定）：go-tuf 官方 CLI v0.7.0（与离线根密钥仪式同一
+# 工具链）+ scripts/tuf_publish.py（状态拉回/组装/线上验签）。一致性快照开启。
+# 密钥底线：targets 密钥只来自受保护环境 secrets；snapshot/timestamp 用
+# 仓库级 secrets；root 私钥离线，永不进 CI。发布后从线上以 tuf/1.root.json
+# 为信任根做一次完整客户端验签，确认对象都可取才算成功。
 
 on:
   workflow_dispatch:
@@ -17,13 +18,18 @@ on:
         required: true
 
 permissions:
-  contents: read
+  contents: write # 仅用于把 approved 标记提交到新分支开 PR，不直推受保护分支
+  pull-requests: write
   pages: write
   id-token: write
 
 concurrency:
   group: pages # 发布与续签串行，避免元数据版本冲突
   cancel-in-progress: false
+
+env:
+  SITE_BASE: https://lumichera.github.io/lumichera_plugin_registry
+  TUF_REPO: tufrepo
 
 jobs:
   sign-publish:
@@ -32,23 +38,65 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install PyYAML
-        run: pip install pyyaml
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.23"
 
-      - name: Re-verify approved records before signing
+      - name: Install TUF tooling
         run: |
-          python3 scripts/check_registration.py registry/plugins/*.yaml
-          echo "TODO: 下载已批准版本的附件，用 scripts/verify_release.py 复核大小与 SHA-256 与批准记录一致；不一致则中止发布并告警。"
+          go install github.com/theupdateframework/go-tuf/cmd/tuf@v0.7.0
+          echo "$HOME/go/bin" >> "$GITHUB_PATH"
+          pip install pyyaml tuf
+
+      - name: Check registrations
+        run: python3 scripts/check_registration.py registry/plugins/*.yaml
+
+      - name: Re-verify release assets against registrations
+        run: python3 scripts/tuf_publish.py verify-assets
+
+      - name: Mark approved in working copy
+        run: |
+          python3 scripts/tuf_publish.py flip-approved > flip.json
+          cat flip.json
+          python3 -c "import json; open('/tmp/flip_needed','w').write('\n'.join(json.load(open('flip.json'))['flipped_files']))"
+          mkdir -p /tmp/flipped && cp registry/plugins/*.yaml /tmp/flipped/
 
       - name: Build catalog, revocations and panel artifacts
         run: python3 scripts/build_catalog.py
 
-      - name: Sign with TUF (tooling TODO)
+      - name: Materialize online role keys from secrets
+        env:
+          TUF_TARGETS_KEY: ${{ secrets.TUF_TARGETS_KEY }}
+          TUF_SNAPSHOT_KEY: ${{ secrets.TUF_SNAPSHOT_KEY }}
+          TUF_TIMESTAMP_KEY: ${{ secrets.TUF_TIMESTAMP_KEY }}
         run: |
-          echo "::warning::TUF 签名工具待选型后接入。骨架阶段不产生有效签名产物，不要上线。"
-          echo "TODO: 以 dist/targets/{catalog.json,revocations.json,icons/} 为逻辑目标，"
-          echo "  targets 有效期 90 天；snapshot 14 天；timestamp 72 小时；"
-          echo "  内容变更递增角色版本，生成版本化 metadata/ 与带摘要目标文件名，timestamp 最后就绪。"
+          mkdir -p "$TUF_REPO/keys"
+          printf '%s' "$TUF_TARGETS_KEY" > "$TUF_REPO/keys/targets.json"
+          printf '%s' "$TUF_SNAPSHOT_KEY" > "$TUF_REPO/keys/snapshot.json"
+          printf '%s' "$TUF_TIMESTAMP_KEY" > "$TUF_REPO/keys/timestamp.json"
+          chmod 600 "$TUF_REPO/keys/"*.json
+
+      - name: Fetch current TUF state (bootstrap from tuf/1.root.json on first publish)
+        run: >
+          python3 scripts/tuf_publish.py fetch
+          --base-url "$SITE_BASE" --repo-dir "$TUF_REPO"
+          --bootstrap-root tuf/1.root.json
+
+      - name: Stage targets and sign
+        env:
+          TUF_TARGETS_PASSPHRASE: ${{ secrets.TUF_TARGETS_PASSPHRASE }}
+          TUF_SNAPSHOT_PASSPHRASE: ${{ secrets.TUF_SNAPSHOT_PASSPHRASE }}
+          TUF_TIMESTAMP_PASSPHRASE: ${{ secrets.TUF_TIMESTAMP_PASSPHRASE }}
+        run: |
+          cp -r dist/targets/. "$TUF_REPO/staged/targets/"
+          cd "$TUF_REPO"
+          tuf add
+          tuf snapshot --expires=14
+          tuf timestamp --expires=3
+          tuf commit
+
+      - name: Assemble site
+        run: python3 scripts/tuf_publish.py assemble --repo-dir "$TUF_REPO" --dist dist
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3
@@ -62,4 +110,32 @@ jobs:
       - name: Verify published site online
         run: |
           echo "Deployed to: ${{ steps.deployment.outputs.page_url }}"
-          echo "TODO: 从线上取回 metadata 与 targets，用初始信任根独立验签，确认 catalog/revocations 与本次发布一致后才标记成功。"
+          for i in 1 2 3 4 5 6; do
+            if python3 scripts/tuf_publish.py verify --base-url "$SITE_BASE" --root tuf/1.root.json; then
+              exit 0
+            fi
+            sleep 20
+          done
+          echo "::error::线上验签探测失败"
+          exit 1
+
+      - name: Persist approved flags via PR
+        if: success()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ ! -s /tmp/flip_needed ]; then
+            echo "没有需要持久化的 approved 变更"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          branch="approved-flip/run-${GITHUB_RUN_ID}"
+          git checkout -b "$branch"
+          cp /tmp/flipped/*.yaml registry/plugins/
+          git add registry/plugins
+          git commit -m "registry: mark published versions approved (sign-publish run ${GITHUB_RUN_ID})"
+          git push origin "$branch"
+          gh pr create --base main --head "$branch" \
+            --title "Mark published versions approved (run ${GITHUB_RUN_ID})" \
+            --body "签名发布运行 ${GITHUB_RUN_ID} 已成功发布并通过线上验签（批准记录：${{ inputs.reason }}）。按 registry/plugins/README 约定，把本次发布版本的 approved 标记持久化。等待维护者审核合并。"

@@ -1,11 +1,12 @@
 name: Renew online roles
 
 # 在线角色续签（总修订计划 §2.2）：snapshot 有效期 14 天、timestamp 72 小时，
-# 使用各自独立的在线角色密钥，由本受保护定时工作流每日检查并续签；
-# 长期没有新 Release 也要运行。targets（90 天）距到期 30 天时在此告警，
-# 由维护者人工续签并批准。续签与发布串行；失败或临近过期都让工作流失败
-# 以通知维护者。允许手动补跑。
-# TODO(工具选型)：续签命令随 TUF 服务端工具选型接入；root 轮换是离线流程，不在此处。
+# 使用各自独立的在线角色密钥（仓库级 secrets），由本工作流每日检查并续签；
+# 长期没有新 Release 也要运行。续签阈值：timestamp 剩余 < 2 天、snapshot
+# 剩余 < 3 天即续签（snapshot 续签后 timestamp 必须跟着重签）。targets
+# （90 天）距到期 <= 30 天、root 距到期 <= 90 天时，在续签完成后让工作流
+# 失败以告警维护者（targets 人工续签、root 离线轮换，都不在此处执行）。
+# 工具：go-tuf CLI v0.7.0 + scripts/tuf_publish.py；与签名发布串行。
 
 on:
   schedule:
@@ -21,20 +22,118 @@ concurrency:
   group: pages # 与签名发布共用串行组
   cancel-in-progress: false
 
+env:
+  SITE_BASE: https://lumichera.github.io/lumichera_plugin_registry
+  TUF_REPO: tufrepo
+
 jobs:
   renew:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
-      - name: Check metadata expiry and renew online roles (tooling TODO)
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.23"
+
+      - name: Install TUF tooling
         run: |
-          if [ -f tuf/root.json ]; then
-            echo "TODO: 读取线上 metadata 到期时间："
-            echo "  - timestamp / snapshot 已过期或临近过期 -> 用各自在线密钥递增版本续签并重新部署（timestamp 最后发布），随后线上验签探测；"
-            echo "  - targets 距到期 <= 30 天 -> 失败告警，提醒维护者人工续签；"
-            echo "  - root 距到期 <= 90 天 -> 失败告警，提醒启动离线轮换。"
-            echo "::warning::TUF 工具未接入：当前只告警，不实际续签。"
-          else
-            echo "::warning::tuf/root.json 不存在：信任根尚未建立，续签无从谈起。请先按 tuf/README.md 离线生成信任根。"
+          go install github.com/theupdateframework/go-tuf/cmd/tuf@v0.7.0
+          echo "$HOME/go/bin" >> "$GITHUB_PATH"
+          pip install tuf
+
+      - name: Read online expiry and decide
+        id: decide
+        run: |
+          python3 scripts/tuf_publish.py expiry --base-url "$SITE_BASE" > expiry.json
+          cat expiry.json
+          python3 - <<'EOF' >> "$GITHUB_OUTPUT"
+          import json
+          d = json.load(open('expiry.json'))
+          if not d.get('published'):
+              print('published=false')
+          else:
+              renew_snap = d['snapshot']['days_left'] < 3
+              renew_ts = d['timestamp']['days_left'] < 2 or renew_snap
+              print('published=true')
+              print(f"renew_snapshot={'true' if renew_snap else 'false'}")
+              print(f"renew_timestamp={'true' if renew_ts else 'false'}")
+              print(f"targets_days={d['targets']['days_left']}")
+              print(f"root_days={d['root']['days_left']}")
+          EOF
+
+      - name: Nothing published yet
+        if: steps.decide.outputs.published == 'false'
+        run: echo "::warning::站点尚无发布，续签跳过。先手动运行 Sign and publish 完成首次发布。"
+
+      - name: Materialize snapshot/timestamp keys from secrets
+        if: steps.decide.outputs.published == 'true' && (steps.decide.outputs.renew_snapshot == 'true' || steps.decide.outputs.renew_timestamp == 'true')
+        env:
+          TUF_SNAPSHOT_KEY: ${{ secrets.TUF_SNAPSHOT_KEY }}
+          TUF_TIMESTAMP_KEY: ${{ secrets.TUF_TIMESTAMP_KEY }}
+        run: |
+          mkdir -p "$TUF_REPO/keys"
+          printf '%s' "$TUF_SNAPSHOT_KEY" > "$TUF_REPO/keys/snapshot.json"
+          printf '%s' "$TUF_TIMESTAMP_KEY" > "$TUF_REPO/keys/timestamp.json"
+          chmod 600 "$TUF_REPO/keys/"*.json
+
+      - name: Fetch current TUF state
+        if: steps.decide.outputs.published == 'true' && (steps.decide.outputs.renew_snapshot == 'true' || steps.decide.outputs.renew_timestamp == 'true')
+        run: python3 scripts/tuf_publish.py fetch --base-url "$SITE_BASE" --repo-dir "$TUF_REPO"
+
+      - name: Re-sign online roles
+        if: steps.decide.outputs.published == 'true' && (steps.decide.outputs.renew_snapshot == 'true' || steps.decide.outputs.renew_timestamp == 'true')
+        env:
+          TUF_SNAPSHOT_PASSPHRASE: ${{ secrets.TUF_SNAPSHOT_PASSPHRASE }}
+          TUF_TIMESTAMP_PASSPHRASE: ${{ secrets.TUF_TIMESTAMP_PASSPHRASE }}
+          RENEW_SNAPSHOT: ${{ steps.decide.outputs.renew_snapshot }}
+        run: |
+          cd "$TUF_REPO"
+          if [ "$RENEW_SNAPSHOT" = "true" ]; then
+            tuf snapshot --expires=14
           fi
+          tuf timestamp --expires=3
+          tuf commit
+
+      - name: Assemble site (keep current panel.json)
+        if: steps.decide.outputs.published == 'true' && (steps.decide.outputs.renew_snapshot == 'true' || steps.decide.outputs.renew_timestamp == 'true')
+        run: |
+          mkdir -p dist
+          curl -fsS "$SITE_BASE/panel.json" -o dist/panel.json || echo "::warning::线上 panel.json 取不到，续签站点将缺少面板数据"
+          python3 scripts/tuf_publish.py assemble --repo-dir "$TUF_REPO" --dist dist
+
+      - name: Upload Pages artifact
+        if: steps.decide.outputs.published == 'true' && (steps.decide.outputs.renew_snapshot == 'true' || steps.decide.outputs.renew_timestamp == 'true')
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+
+      - name: Deploy to GitHub Pages
+        if: steps.decide.outputs.published == 'true' && (steps.decide.outputs.renew_snapshot == 'true' || steps.decide.outputs.renew_timestamp == 'true')
+        uses: actions/deploy-pages@v4
+
+      - name: Verify published site online
+        if: steps.decide.outputs.published == 'true' && (steps.decide.outputs.renew_snapshot == 'true' || steps.decide.outputs.renew_timestamp == 'true')
+        run: |
+          for i in 1 2 3 4 5 6; do
+            if python3 scripts/tuf_publish.py verify --base-url "$SITE_BASE" --root tuf/1.root.json; then
+              exit 0
+            fi
+            sleep 20
+          done
+          echo "::error::续签后线上验签探测失败"
+          exit 1
+
+      - name: Expiry alerts for targets and root
+        if: steps.decide.outputs.published == 'true'
+        run: |
+          fail=0
+          if python3 -c "exit(0 if float('${{ steps.decide.outputs.targets_days }}') <= 30 else 1)"; then
+            echo "::error::targets 距到期 <= 30 天（剩余 ${{ steps.decide.outputs.targets_days }} 天）：请维护者手动运行 Sign and publish 续签 targets。"
+            fail=1
+          fi
+          if python3 -c "exit(0 if float('${{ steps.decide.outputs.root_days }}') <= 90 else 1)"; then
+            echo "::error::root 距到期 <= 90 天（剩余 ${{ steps.decide.outputs.root_days }} 天）：请启动离线根轮换仪式。"
+            fail=1
+          fi
+          exit $fail
