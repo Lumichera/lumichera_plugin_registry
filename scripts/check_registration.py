@@ -81,11 +81,15 @@ def check_file(path):
         return fail(f"{path}: 解析失败：{e}")
     if not isinstance(data, dict):
         return fail(f"{path}: 顶层不是映射")
-    for field in ("plugin_id", "repo", "schema_version", "versions"):
+    for field in ("plugin_id", "repo", "schema_version", "versions", "type", "name"):
         if field not in data:
             ok = fail(f"{path}: 缺少字段 {field}") and ok
     if data.get("schema_version") != 1:
         ok = fail(f"{path}: schema_version 必须是 1") and ok
+    if not str(data.get("type") or "").strip():
+        ok = fail(f"{path}: type 必须是非空字符串（服务端支持的公开扩展类型）") and ok
+    if not str(data.get("name") or "").strip():
+        ok = fail(f"{path}: name 必须是非空字符串") and ok
     versions = data.get("versions") or []
     seen = {}
     for v in versions:
