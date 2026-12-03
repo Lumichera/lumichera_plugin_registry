@@ -8,6 +8,10 @@
 - 登记中每个制品在目录里有同名文件，实际字节数与 SHA-256 与登记一致；
 - 文件是可打开的 ZIP，条目无重复、无绝对路径/路径穿越；
 - release-assets.json 若在目录中，逐条与登记比对（file/os/arch/区间）。
+  支持两种清单格式：旧格式（顶层数组，字段 min/max_service_version）与
+  插件规范 V1（顶层对象 {schema_version: 1, artifacts: [...]}，字段为
+  min/max_nas_version，空字符串表示无界；映射到登记的
+  min/max_service_version 比对）。格式不合法时记入 problems，不崩溃。
 
 包内检查（ZIP 内 Manifest 的 ID/版本/模式、图标、Unix 可执行位）由
 maizer_nas_control 交付的纯校验 CI 入口负责（复用其 manifest/artifacts/
@@ -49,8 +53,44 @@ def main(argv):
     ra_path = os.path.join(asset_dir, "release-assets.json")
     if os.path.exists(ra_path):
         with open(ra_path, encoding="utf-8") as f:
-            for rec in json.load(f):
-                declared[rec.get("file")] = rec
+            raw = json.load(f)
+        records = None
+        if isinstance(raw, list):
+            records = raw  # 旧格式：顶层数组，字段 min/max_service_version
+            field_map = {"os": "os", "arch": "arch",
+                         "min_service_version": "min_service_version",
+                         "max_service_version": "max_service_version"}
+        elif isinstance(raw, dict):
+            # 插件规范 V1：{schema_version: 1, artifacts: [...]}，
+            # 宿主区间字段名为 min/max_nas_version（空字符串 = 无界）
+            if raw.get("schema_version") != 1:
+                problems.append(
+                    f"release-assets.json: schema_version 必须是 1（实际 {raw.get('schema_version')!r}）")
+            records = raw.get("artifacts")
+            if not isinstance(records, list):
+                problems.append("release-assets.json: artifacts 必须是数组")
+                records = None
+            field_map = {"os": "os", "arch": "arch",
+                         "min_service_version": "min_nas_version",
+                         "max_service_version": "max_nas_version"}
+        else:
+            problems.append("release-assets.json: 顶层必须是数组（旧格式）或对象（V1）")
+            field_map = {}
+        for rec in records or []:
+            if not isinstance(rec, dict) or not rec.get("file"):
+                problems.append(f"release-assets.json: 清单条目不合法：{rec!r}")
+                continue
+            if rec["file"] in declared:
+                problems.append(f"release-assets.json: 文件 {rec['file']} 重复声明")
+            norm = {"os": rec.get(field_map.get("os", "os")),
+                    "arch": rec.get(field_map.get("arch", "arch"))}
+            for reg_field in ("min_service_version", "max_service_version"):
+                src = field_map.get(reg_field, reg_field)
+                val = rec.get(src)
+                if val is None and src != reg_field:
+                    val = rec.get(reg_field)  # V1 里若误用 service 字段名也认
+                norm[reg_field] = val if val not in ("",) else None
+            declared[rec["file"]] = norm
 
     for v in data.get("versions") or []:
         for a in v.get("assets") or []:
