@@ -1,0 +1,142 @@
+#!/usr/bin/env python3
+"""下载候选登记指向的 Release 附件，供复核步骤本地校验。
+
+用法：
+  python3 scripts/fetch_candidate_assets.py <登记文件.yaml>... --out <目录>
+
+对每个登记文件、每个版本，把全部制品从 download_url 下载到
+<out>/<plugin_id>/<version>/<file>，并从
+https://github.com/<repo>/releases/download/<tag>/release-assets.json
+下载 release-assets.json 到同一目录（404 时容忍并警告——旧 Release
+可能没有该文件；其它 HTTP 错误则失败）。
+
+任一 ZIP 下载失败（404/其它 HTTP 错误/网络错误）都立即失败并返回
+非零退出码。只用标准库 urllib，无额外依赖。
+"""
+import os
+import sys
+import urllib.error
+import urllib.request
+
+try:
+    import yaml
+except ImportError:
+    print("PyYAML 未安装：pip install pyyaml", file=sys.stderr)
+    sys.exit(2)
+
+TIMEOUT = 120
+UA = {"User-Agent": "lumichera-registry-fetch/1.0"}
+
+
+def download(url, dest):
+    """下载 url 到 dest；失败抛 RuntimeError（含 HTTP 状态）。"""
+    req = urllib.request.Request(url, headers=UA)
+    try:
+        with urllib.request.urlopen(req, timeout=TIMEOUT) as resp:
+            data = resp.read()
+    except urllib.error.HTTPError as e:
+        raise RuntimeError(f"下载 {url} 失败：HTTP {e.code}") from e
+    except (urllib.error.URLError, TimeoutError, OSError) as e:
+        raise RuntimeError(f"下载 {url} 失败：{e}") from e
+    os.makedirs(os.path.dirname(dest), exist_ok=True)
+    with open(dest, "wb") as f:
+        f.write(data)
+    return len(data)
+
+
+def fetch_registration(path, out_dir, failures):
+    if os.path.basename(path).startswith("_"):
+        print(f"SKIP {path}：模板文件（_ 开头），不下载")
+        return 0
+    with open(path, encoding="utf-8") as f:
+        data = yaml.safe_load(f) or {}
+    plugin_id = data.get("plugin_id")
+    repo = data.get("repo")
+    if not plugin_id or not repo:
+        print(f"SKIP {path}：缺少 plugin_id 或 repo", file=sys.stderr)
+        return 0
+    fetched = 0
+    for v in data.get("versions") or []:
+        version = str(v.get("version"))
+        tag = v.get("tag") or f"v{version}"
+        vdir = os.path.join(out_dir, plugin_id, version)
+        for a in v.get("assets") or []:
+            name = a.get("file")
+            url = a.get("download_url")
+            if not name or not url:
+                failures.append(f"{plugin_id} {version}：制品缺少 file 或 download_url")
+                continue
+            dest = os.path.join(vdir, name)
+            try:
+                size = download(url, dest)
+            except RuntimeError as e:
+                failures.append(f"{plugin_id} {version} {name}：{e}")
+                continue
+            print(f"OK {plugin_id} {version} {name}：{size} 字节 <- {url}")
+            fetched += 1
+        # release-assets.json：404 容忍（旧 Release 可能没有），其它错误失败
+        ra_url = (f"https://github.com/{repo}/releases/download/"
+                  f"{tag}/release-assets.json")
+        ra_dest = os.path.join(vdir, "release-assets.json")
+        req = urllib.request.Request(ra_url, headers=UA)
+        try:
+            with urllib.request.urlopen(req, timeout=TIMEOUT) as resp:
+                raw = resp.read()
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                print(f"WARN {plugin_id} {version}：release-assets.json 不存在"
+                      f"（{tag} 无此附件，跳过清单比对）")
+                continue
+            failures.append(f"{plugin_id} {version}：下载 release-assets.json "
+                            f"失败：HTTP {e.code}")
+            continue
+        except urllib.error.URLError as e:
+            failures.append(f"{plugin_id} {version}：下载 release-assets.json "
+                            f"失败：{e.reason}")
+            continue
+        except (TimeoutError, OSError) as e:
+            failures.append(f"{plugin_id} {version}：下载 release-assets.json "
+                            f"失败：{e}")
+            continue
+        os.makedirs(vdir, exist_ok=True)
+        with open(ra_dest, "wb") as f:
+            f.write(raw)
+        print(f"OK {plugin_id} {version} release-assets.json：{len(raw)} 字节")
+        fetched += 1
+    return fetched
+
+
+def main(argv):
+    args = []
+    out_dir = None
+    i = 1
+    while i < len(argv):
+        if argv[i] == "--out":
+            if i + 1 >= len(argv):
+                print("用法：fetch_candidate_assets.py <登记文件.yaml>... --out <目录>",
+                      file=sys.stderr)
+                return 2
+            out_dir = argv[i + 1]
+            i += 2
+        else:
+            args.append(argv[i])
+            i += 1
+    if not args or not out_dir:
+        print("用法：fetch_candidate_assets.py <登记文件.yaml>... --out <目录>",
+              file=sys.stderr)
+        return 2
+    failures = []
+    total = 0
+    for path in args:
+        total += fetch_registration(path, out_dir, failures)
+    if failures:
+        print(f"下载失败（{len(failures)} 项）：", file=sys.stderr)
+        for msg in failures:
+            print(f"  FAIL: {msg}", file=sys.stderr)
+        return 1
+    print(f"下载完成：{total} 个文件 -> {out_dir}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

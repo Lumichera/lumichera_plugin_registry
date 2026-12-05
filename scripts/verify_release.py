@@ -2,7 +2,10 @@
 """Release 制品复核（签名/审批前的 Registry 侧检查）。
 
 用法：
-  python3 scripts/verify_release.py <登记文件.yaml> <已下载附件目录>
+  python3 scripts/verify_release.py <登记文件.yaml> <已下载附件目录> [--version <版本>]
+
+  --version 只复核该版本（validate.yml 按每版本目录调用时用；不传则
+  复核登记中全部版本，行为与原来一致）。
 
 检查（总修订计划 §2.1）：
 - 登记中每个制品在目录里有同名文件，实际字节数与 SHA-256 与登记一致；
@@ -40,10 +43,25 @@ def sha256_of(path):
 
 
 def main(argv):
-    if len(argv) != 3:
-        print("用法：verify_release.py <登记文件.yaml> <附件目录>", file=sys.stderr)
+    only_version = None
+    args = []
+    i = 1
+    while i < len(argv):
+        if argv[i] == "--version":
+            if i + 1 >= len(argv):
+                print("用法：verify_release.py <登记文件.yaml> <附件目录> "
+                      "[--version <版本>]", file=sys.stderr)
+                return 2
+            only_version = argv[i + 1]
+            i += 2
+        else:
+            args.append(argv[i])
+            i += 1
+    if len(args) != 2:
+        print("用法：verify_release.py <登记文件.yaml> <附件目录> "
+              "[--version <版本>]", file=sys.stderr)
         return 2
-    reg_path, asset_dir = argv[1], argv[2]
+    reg_path, asset_dir = args[0], args[1]
     with open(reg_path, encoding="utf-8") as f:
         data = yaml.safe_load(f) or {}
     problems = []
@@ -92,7 +110,13 @@ def main(argv):
                 norm[reg_field] = val if val not in ("",) else None
             declared[rec["file"]] = norm
 
-    for v in data.get("versions") or []:
+    versions = data.get("versions") or []
+    if only_version is not None:
+        versions = [v for v in versions
+                    if str(v.get("version")) == only_version]
+        if not versions:
+            problems.append(f"登记中无版本 {only_version}")
+    for v in versions:
         for a in v.get("assets") or []:
             name = a.get("file")
             path = os.path.join(asset_dir, name or "")

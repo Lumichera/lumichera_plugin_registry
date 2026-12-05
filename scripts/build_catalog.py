@@ -5,8 +5,14 @@
 输出（dist/ 即 Pages 站点根，TUF 目标布局见总修订计划 §2.2）：
   dist/targets/catalog.json      逻辑目标：已批准目录
   dist/targets/revocations.json  逻辑目标：撤销清单
-  dist/targets/icons/            图标目标（由验包步骤提取后放入，按内容摘要命名）
-  dist/panel.json                静态只读面板数据（与同一次发布一致）
+  dist/targets/icons/            图标目标：本脚本从已批准版本的 ZIP
+                                 里提取图标，按图标字节的 SHA-256 内容
+                                 命名（targets/icons/<sha256>.<ext>）；
+                                 下载失败或包内无图标时只警告、跳过该
+                                 版本的图标，目录照常生成（离线也可构建）
+  dist/panel.json                静态只读面板数据（与同一次发布一致；
+                                 每个插件条目带其最新已批准版本的 icon
+                                 字段，无图标时省略该字段）
 
 目录记录（总修订计划 §2）：插件 ID、版本、渠道（stable/prerelease）、
 commit SHA、Release ID、Asset ID，以及每个制品的下载地址、平台
@@ -15,8 +21,13 @@ commit SHA、Release ID、Asset ID，以及每个制品的下载地址、平台
 目标文件名由签名步骤的 TUF 工具生成，本脚本只产逻辑目标。
 """
 import glob
+import hashlib
+import io
 import json
 import os
+import urllib.error
+import urllib.request
+import zipfile
 
 try:
     import yaml
@@ -26,6 +37,63 @@ except ImportError:
 REGISTRY_DIR = "registry/plugins"
 OUT_DIR = "dist"
 TARGETS_DIR = os.path.join(OUT_DIR, "targets")
+ICONS_DIR = os.path.join(TARGETS_DIR, "icons")
+DOWNLOAD_TIMEOUT = 180
+
+
+def extract_icon(plugin_id, version, icons_dir):
+    """从某已批准版本的 ZIP 里提取图标，返回 panel.json 用的相对路径。
+
+    图标文件名取包内 manifest 的 icon 字段，缺省时退回 ZIP 根部的
+    icon.png。文件按图标字节的 SHA-256 内容命名：
+    targets/icons/<sha256>.<ext>（已存在则复用）。下载失败、ZIP 打不开、
+    无 manifest 或无图标时只打印警告并返回 None——图标缺失绝不能让
+    目录构建失败（离线构建也必须能产出目录）。
+    """
+    assets = version.get("artifacts") or []
+    if not assets:
+        print(f"WARN {plugin_id} {version.get('version')}：无制品，跳过图标")
+        return None
+    url = assets[0].get("download_url")
+    if not url:
+        print(f"WARN {plugin_id} {version.get('version')}：制品无 download_url，"
+              f"跳过图标")
+        return None
+    try:
+        req = urllib.request.Request(
+            url, headers={"User-Agent": "lumichera-registry-catalog/1.0"})
+        with urllib.request.urlopen(req, timeout=DOWNLOAD_TIMEOUT) as resp:
+            blob = resp.read()
+    except (urllib.error.HTTPError, urllib.error.URLError, OSError) as e:
+        print(f"WARN {plugin_id} {version.get('version')}：图标下载失败 "
+              f"({url} -> {e})，跳过图标")
+        return None
+    try:
+        with zipfile.ZipFile(io.BytesIO(blob)) as zf:
+            names = zf.namelist()
+            if "manifest.json" not in names:
+                print(f"WARN {plugin_id} {version.get('version')}：ZIP 内无 "
+                      f"manifest.json，跳过图标")
+                return None
+            manifest = json.loads(zf.read("manifest.json").decode("utf-8"))
+            icon_name = manifest.get("icon") or "icon.png"
+            if icon_name not in names:
+                print(f"WARN {plugin_id} {version.get('version')}：图标 "
+                      f"{icon_name!r} 不在 ZIP 内，跳过图标")
+                return None
+            icon_bytes = zf.read(icon_name)
+    except (zipfile.BadZipFile, ValueError, KeyError) as e:
+        print(f"WARN {plugin_id} {version.get('version')}：读取图标失败 "
+              f"({e})，跳过图标")
+        return None
+    ext = os.path.splitext(icon_name)[1].lstrip(".") or "png"
+    digest = hashlib.sha256(icon_bytes).hexdigest()
+    fname = f"{digest}.{ext}"
+    dest = os.path.join(icons_dir, fname)
+    if not os.path.exists(dest):
+        with open(dest, "wb") as f:
+            f.write(icon_bytes)
+    return f"targets/icons/{fname}"
 
 
 def load_registrations():
@@ -106,7 +174,22 @@ def main():
     rules, releases = load_revocations()
     catalog_revision, revocations_revision = load_revisions()
     os.makedirs(TARGETS_DIR, exist_ok=True)
-    os.makedirs(os.path.join(TARGETS_DIR, "icons"), exist_ok=True)
+    os.makedirs(ICONS_DIR, exist_ok=True)
+    # 每个插件取最新已批准版本的图标（版本按登记顺序，最后一个最新）。
+    panel_plugins = []
+    for p in plugins:
+        icon = None
+        for v in reversed(p["versions"]):
+            icon = extract_icon(p["plugin_id"], v, ICONS_DIR)
+            if icon:
+                break
+        entry = {"plugin_id": p["plugin_id"], "repo": p["repo"],
+                 "versions": [v["version"] for v in p["versions"]],
+                 "revoked_rules": sum(1 for r in rules
+                                      if r["plugin_id"] == p["plugin_id"])}
+        if icon:
+            entry["icon"] = icon
+        panel_plugins.append(entry)
     with open(os.path.join(TARGETS_DIR, "catalog.json"), "w", encoding="utf-8") as f:
         json.dump({"format": "lumichera-registry-catalog/1",
                    "schema_version": 1,
@@ -119,12 +202,7 @@ def main():
                    "rules": rules,
                    "releases": releases}, f, ensure_ascii=False, indent=2)
     with open(os.path.join(OUT_DIR, "panel.json"), "w", encoding="utf-8") as f:
-        json.dump({"plugins": [
-            {"plugin_id": p["plugin_id"], "repo": p["repo"],
-             "versions": [v["version"] for v in p["versions"]],
-             "revoked_rules": sum(1 for r in rules
-                                  if r["plugin_id"] == p["plugin_id"])}
-            for p in plugins]}, f, ensure_ascii=False, indent=2)
+        json.dump({"plugins": panel_plugins}, f, ensure_ascii=False, indent=2)
     n = sum(len(p["versions"]) for p in plugins)
     print(f"生成目录：{len(plugins)} 个插件，{n} 个已批准版本，"
           f"{len(rules)} 条撤销规则 -> {OUT_DIR}/")
