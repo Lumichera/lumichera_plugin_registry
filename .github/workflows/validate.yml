@@ -2,6 +2,8 @@ name: Validate candidate PR
 
 # 候选 PR 检查：登记校验 + 制品复核 + 包内验包。设为 main 分支保护的必需检查。
 # 与签名工作流权限分离：本工作流只有 contents: read。
+# 注意：secrets 上下文不能用在步骤的 if 条件里（GitHub 会在启动时拒绝
+# 整个工作流，见 2026-12-05 Discover run #11）；本文件不使用 if + secrets。
 
 on:
   pull_request:
@@ -30,17 +32,28 @@ jobs:
           # 同一版本在 main 上已存在且 SHA-256 不同 -> 失败（拒绝覆盖）
           python3 scripts/check_registration.py --no-repack registry/plugins/*.yaml
 
-      - name: Verify release artifacts (size / SHA-256 / ZIP / release-assets.json)
+      - name: Fetch candidate release assets
         run: |
-          # 下载候选登记指向的附件并复核实际大小与摘要（scripts/verify_release.py）。
-          # TODO(试点)：试点仓库确定后，把下载步骤按登记中的 download_url 落实；
-          #   草稿 Release 不登记，因此这里不会取到草稿附件。
-          echo "::warning::附件下载复核待试点仓库确定后启用；当前只跑登记校验，审批时须人工复核附件摘要。"
+          # 下载候选登记指向的全部附件（含 release-assets.json）到
+          # .validate-assets/<plugin_id>/<version>/，供下面两步本地复核。
+          # 任一 ZIP 下载失败即失败；release-assets.json 404 时只警告
+          # （旧 Release 可能没有该附件）。草稿 Release 不登记，因此
+          # 这里不会取到草稿附件。
+          python3 scripts/fetch_candidate_assets.py registry/plugins/*.yaml --out .validate-assets
 
-      - name: Package validation (maizer_nas_control CI entry)
+      - name: Verify release artifacts and package manifests
         run: |
-          # 包内验包由 maizer_nas_control 交付的纯校验 CI 入口执行（插件中心改造方案 §1）：
-          # 复用 ZIP、Manifest、图标、平台组合、宿主区间与 SemVer 校验，核对插件 ID、
-          # 版本、运行模式、目标平台与 ZIP 可执行权限，输出机器可读结果，失败非零退出。
-          # 该入口不在本仓库内；交付后在此步以其文档的调用方式接入，两步都必须通过。
-          echo "::warning::包内验包入口待 maizer_nas_control 交付后接入；未接入前候选 PR 不得仅凭本检查合并。"
+          # 对每个登记文件、每个已下载版本：先复核制品大小与 SHA-256、
+          # ZIP 结构与 release-assets.json 清单（verify_release.py），
+          # 再验包内 Manifest 的 ID/版本/模式/类型/名称与图标
+          # （verify_package.py）。任一步失败即整个检查失败。
+          for reg in registry/plugins/*.yaml; do
+            case "$(basename "$reg")" in _*) continue ;; esac
+            pid=$(python3 -c 'import sys, yaml; print(yaml.safe_load(open(sys.argv[1]))["plugin_id"])' "$reg")
+            for vdir in ".validate-assets/$pid"/*/; do
+              [ -d "$vdir" ] || continue
+              ver=$(basename "$vdir")
+              python3 scripts/verify_release.py "$reg" "$vdir" --version "$ver"
+              python3 scripts/verify_package.py "$reg" "$vdir" --version "$ver"
+            done
+          done
