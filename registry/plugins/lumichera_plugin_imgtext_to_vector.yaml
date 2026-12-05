@@ -10,7 +10,7 @@ versions:
     commit_sha: "5c8710cab2782c18210977f0590fbd8c3ee394ce"
     release_id: 470168218
     prerelease: false
-    approved: false
+    approved: true
     assets:
       - file: candidate-lumichera_plugin_imgtext_to_vector-1.0.0-any-any.zip
         asset_id: 835969668
