@@ -1,0 +1,7 @@
+plugin_id: lumichera_plugin_imgtext_to_vector
+repo: Lumichera/lumichera_plugin_imgtext_to_vector
+schema_version: 1
+type: ImageTextToVector
+name: 图文转向量
+versions: []
+revocations: []
