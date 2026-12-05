@@ -3,5 +3,22 @@ repo: Lumichera/lumichera_plugin_imgtext_to_vector
 schema_version: 1
 type: ImageTextToVector
 name: 图文转向量
-versions: []
+versions:
+  - version: "1.0.0"
+    tag: v1.0.0
+    mode: external
+    commit_sha: "5c8710cab2782c18210977f0590fbd8c3ee394ce"
+    release_id: 470168218
+    prerelease: false
+    approved: false
+    assets:
+      - file: candidate-lumichera_plugin_imgtext_to_vector-1.0.0-any-any.zip
+        asset_id: 835969668
+        download_url: "https://github.com/Lumichera/lumichera_plugin_imgtext_to_vector/releases/download/v1.0.0/candidate-lumichera_plugin_imgtext_to_vector-1.0.0-any-any.zip"
+        sha256: "03770281e31ddb06444e8af6eecb8bb85f5b26ff082bb10e3415ed0c3c0a17fe"
+        size: 116741
+        os: any
+        arch: any
+        min_service_version: ""
+        max_service_version:
 revocations: []
