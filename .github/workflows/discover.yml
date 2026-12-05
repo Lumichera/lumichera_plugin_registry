@@ -1,15 +1,17 @@
 name: Discover releases
 
 # 定时 + 手动发现插件仓库的新 Release（总修订计划 §2.1）：
-# 跳过草稿；下载附件并完成初验后，创建或更新候选 PR；重复发现同一制品保持幂等；
-# 同一版本记录发生变化（换包）时拒绝覆盖并告警。
-# 发现必须用权限只限本仓库的 GitHub App 安装令牌开 PR——用默认 GITHUB_TOKEN
-# 开的 PR 不会自动触发必需的 pull_request 检查。
-# TODO(密钥)：建好限权 GitHub App 后，把 App ID / 私钥存为仓库 secrets
-#   （REGISTRY_APP_ID / REGISTRY_APP_PRIVATE_KEY），下面占位步骤换成
-#   actions/create-github-app-token。没有 App token 前只做只读发现，不开 PR。
-# TODO(试点)：登记文件来自 registry/plugins/*.yaml（一插件一仓库），
-#   试点确定后无需改本工作流，直接加登记文件即可。
+# 跳过草稿；下载 release-assets.json 与 ZIP 并完成初验后，创建或更新
+# 候选 PR；重复发现同一制品保持幂等；同一版本记录发生变化（换包）
+# 时拒绝覆盖并告警（scripts/discover.py 返回非零退出码）。
+#
+# 发现必须用权限只限本仓库的 GitHub App 安装令牌开 PR——用默认
+# GITHUB_TOKEN 开的 PR 不会自动触发必需的 pull_request 检查。
+# App 配置：GitHub App 只安装到本仓库，权限为 contents: write
+# （推送候选分支用）、pull-requests: write、issues: write
+# （换包告警开 issue 用）；App ID 与私钥存为仓库 secrets
+# REGISTRY_APP_ID / REGISTRY_APP_PRIVATE_KEY。
+# 没有 App token 时只做只读发现（--dry-run），不创建候选 PR。
 
 on:
   schedule:
@@ -26,34 +28,40 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Install PyYAML
         run: pip install pyyaml
 
-      - name: List registered plugins
-        run: |
-          ls registry/plugins/*.yaml
-          python3 scripts/check_registration.py registry/plugins/*.yaml
+      - name: Check registration files
+        run: python3 scripts/check_registration.py registry/plugins/*.yaml
 
-      - name: Get GitHub App token (placeholder)
+      - name: Get GitHub App token
         id: app-token
+        if: ${{ secrets.REGISTRY_APP_ID != '' }}
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ secrets.REGISTRY_APP_ID }}
+          private-key: ${{ secrets.REGISTRY_APP_PRIVATE_KEY }}
+          owner: Lumichera
+          repositories: lumichera_plugin_registry
+          permission-contents: write
+          permission-pull-requests: write
+          permission-issues: write
+
+      - name: Discover new releases and open/update candidate PRs
+        if: steps.app-token.outputs.token != ''
         env:
-          GH_TOKEN: ${{ secrets.REGISTRY_APP_TOKEN }}
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
         run: |
-          if [ -z "$GH_TOKEN" ]; then
-            echo "::warning::GitHub App 令牌未配置：只做只读发现，不创建候选 PR。请按 docs/operations.md 上线前清单配置限权 GitHub App。"
-          fi
-          echo "has_token=$([ -n "$GH_TOKEN" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          gh auth setup-git
+          python3 scripts/discover.py --write --alert-issues
 
-      - name: Discover new releases (read-only until App is configured)
-        if: steps.app-token.outputs.has_token != 'true'
+      - name: Discover new releases (read-only, no App token configured)
+        if: steps.app-token.outputs.token == ''
         run: |
-          echo "TODO: 只读列出各登记仓库的最新 Release（跳过草稿），与登记比对后输出差异摘要。"
-
-      - name: Discover, verify and open/update candidate PR
-        if: steps.app-token.outputs.has_token == 'true'
-        run: |
-          echo "TODO: 对每个未登记 Release：下载 release-assets.json 与 ZIP，"
-          echo "  计算实际大小与 SHA-256，跑初验（check_registration + verify_release + 包内验包），"
-          echo "  生成登记条目并用 App 令牌创建或更新候选 PR；"
-          echo "  同一版本已登记且摘要不同 -> 拒绝覆盖，开 issue 告警。"
+          echo "::warning::GitHub App 令牌未配置：只做只读发现，不创建候选 PR。请按 README「自动发现」一节配置限权 GitHub App。"
+          python3 scripts/discover.py --dry-run
