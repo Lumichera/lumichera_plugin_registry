@@ -12,6 +12,10 @@ name: Discover releases
 # （换包告警开 issue 用）；App ID 与私钥存为仓库 secrets
 # REGISTRY_APP_ID / REGISTRY_APP_PRIVATE_KEY。
 # 没有 App token 时只做只读发现（--dry-run），不创建候选 PR。
+#
+# 注意：secrets 上下文不能用在步骤的 if 条件里（GitHub 会在启动时
+# 拒绝整个工作流，见 2026-12-05 run #11 startup failure），所以先用
+# 一个 shell 步骤把“是否配了 App”写成输出，后面的步骤只判断输出。
 
 on:
   schedule:
@@ -37,9 +41,20 @@ jobs:
       - name: Check registration files
         run: python3 scripts/check_registration.py registry/plugins/*.yaml
 
+      - name: Check whether the GitHub App is configured
+        id: app-check
+        env:
+          APP_ID: ${{ secrets.REGISTRY_APP_ID }}
+        run: |
+          if [ -n "$APP_ID" ]; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Get GitHub App token
         id: app-token
-        if: ${{ secrets.REGISTRY_APP_ID != '' }}
+        if: steps.app-check.outputs.configured == 'true'
         uses: actions/create-github-app-token@v2
         with:
           app-id: ${{ secrets.REGISTRY_APP_ID }}
