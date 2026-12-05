@@ -11,7 +11,6 @@
 Lumichera/lumichera_plugins_control 的 verify-release（validate.yml
 中另一步调用）是控制侧的验包：复核 release-assets.json、平台组合、
 Unix 可执行位与宿主区间。两步都必须通过。
-"""
 
 附件目录是 fetch_candidate_assets.py 的输出布局，可接受两种形式：
 - 每版本目录：<out>/<plugin_id>/<version>/（内含该版本制品 ZIP）；
