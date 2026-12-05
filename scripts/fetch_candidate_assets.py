@@ -13,6 +13,7 @@ https://github.com/<repo>/releases/download/<tag>/release-assets.json
 任一 ZIP 下载失败（404/其它 HTTP 错误/网络错误）都立即失败并返回
 非零退出码。只用标准库 urllib，无额外依赖。
 """
+import json
 import os
 import sys
 import urllib.error
@@ -101,6 +102,20 @@ def fetch_registration(path, out_dir, failures):
         os.makedirs(vdir, exist_ok=True)
         with open(ra_dest, "wb") as f:
             f.write(raw)
+        # 旧格式兼容：顶层数组是旧版清单，改写为 V1 对象
+        # {schema_version: 1, artifacts: [...]} 再保存，供下游
+        # lumichera_plugins_control 的 verify-release 使用（它只认 V1
+        # 对象）；本仓库自己的 verify_release.py 两种格式都认，改写无害。
+        try:
+            parsed = json.loads(raw.decode("utf-8"))
+        except (ValueError, UnicodeDecodeError):
+            parsed = None
+        if isinstance(parsed, list):
+            print(f"WARN {plugin_id} {version}：release-assets.json 为旧版"
+                  f"数组格式，已就地规范化为 V1 对象供验包使用")
+            with open(ra_dest, "w", encoding="utf-8") as f:
+                json.dump({"schema_version": 1, "artifacts": parsed}, f,
+                          ensure_ascii=False, indent=2)
         print(f"OK {plugin_id} {version} release-assets.json：{len(raw)} 字节")
         fetched += 1
     return fetched

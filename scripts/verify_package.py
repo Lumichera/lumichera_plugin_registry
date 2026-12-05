@@ -1,11 +1,17 @@
 #!/usr/bin/env python3
-"""包内验包（候选 PR 检查用，替代待交付的 maizer_nas_control CI 入口）。
+"""包内验包（候选 PR 检查用，登记侧检查）。
 
 用法：
   python3 scripts/verify_package.py <登记文件.yaml> <附件目录> [--version <版本>]
 
   --version 只验该版本（validate.yml 按每版本目录调用时用；不传则
   验登记中全部版本，行为与原来一致）。
+
+本脚本是登记侧的验包：核对 ZIP 内 Manifest 与登记文件是否一致。
+Lumichera/lumichera_plugins_control 的 verify-release（validate.yml
+中另一步调用）是控制侧的验包：复核 release-assets.json、平台组合、
+Unix 可执行位与宿主区间。两步都必须通过。
+"""
 
 附件目录是 fetch_candidate_assets.py 的输出布局，可接受两种形式：
 - 每版本目录：<out>/<plugin_id>/<version>/（内含该版本制品 ZIP）；

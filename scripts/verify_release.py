@@ -17,8 +17,10 @@
   min/max_service_version 比对）。格式不合法时记入 problems，不崩溃。
 
 包内检查（ZIP 内 Manifest 的 ID/版本/模式、图标、Unix 可执行位）由
-maizer_nas_control 交付的纯校验 CI 入口负责（复用其 manifest/artifacts/
-semver/icons 校验，无数据库与旧后台密钥依赖）；本脚本不重复实现，
+Lumichera/lumichera_plugins_control 的 verify-release 负责（复用其
+manifest/artifacts/semver/icons 校验，无数据库与旧后台密钥依赖），
+validate.yml 中另一步调用；登记侧的 Manifest 与登记一致性由
+scripts/verify_package.py 核对。本脚本不重复实现包内检查，
 validate.yml 中两步都必须通过。失败返回非零退出码并输出 JSON 结果。
 """
 import hashlib
