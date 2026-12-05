@@ -4,6 +4,13 @@ name: Validate candidate PR
 # 与签名工作流权限分离：本工作流只有 contents: read。
 # 注意：secrets 上下文不能用在步骤的 if 条件里（GitHub 会在启动时拒绝
 # 整个工作流，见 2026-12-05 Discover run #11）；本文件不使用 if + secrets。
+#
+# 包内验包分两步，都必须通过：
+# - 登记侧（verify_package.py）：核对 ZIP 内 Manifest 与登记文件是否一致；
+# - 控制侧（verify_control.py）：调用 Lumichera/lumichera_plugins_control
+#   的 verify-release（固定提交号检出），复核 release-assets.json、
+#   平台组合、Unix 可执行位与宿主区间，并用 gh api 的附件身份清单
+#   强制核对登记的 asset_id 与真实 Release 附件。
 
 on:
   pull_request:
@@ -21,6 +28,14 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Check out lumichera_plugins_control (pinned)
+        uses: actions/checkout@v4
+        with:
+          repository: Lumichera/lumichera_plugins_control
+          ref: f184c714dce066ed17e25cf228d56a647249cd3a
+          path: plugins-control
+          fetch-depth: 0
+
       - name: Install PyYAML
         run: pip install pyyaml
 
@@ -35,7 +50,7 @@ jobs:
       - name: Fetch candidate release assets
         run: |
           # 下载候选登记指向的全部附件（含 release-assets.json）到
-          # .validate-assets/<plugin_id>/<version>/，供下面两步本地复核。
+          # .validate-assets/<plugin_id>/<version>/，供下面几步本地复核。
           # 任一 ZIP 下载失败即失败；release-assets.json 404 时只警告
           # （旧 Release 可能没有该附件）。草稿 Release 不登记，因此
           # 这里不会取到草稿附件。
@@ -57,3 +72,13 @@ jobs:
               python3 scripts/verify_package.py "$reg" "$vdir" --version "$ver"
             done
           done
+
+      - name: Verify release with lumichera_plugins_control
+        env:
+          PR_URL: ${{ github.event.pull_request.html_url }}
+        run: |
+          # 控制侧验包：调用固定版本控制仓库的 verify-release，复核
+          # release-assets.json、平台组合、可执行位与宿主区间，并用
+          # Release 附件身份清单核对 asset_id。只验相对 main 新增或
+          # 变化的版本（已批准的历史版本不追溯），任一版本失败即失败。
+          python3 scripts/verify_control.py registry/plugins/*.yaml --assets-root .validate-assets --control-dir plugins-control --base-ref origin/main
