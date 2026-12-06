@@ -49,12 +49,23 @@ jobs:
 
       - name: Fetch candidate release assets
         run: |
-          # 下载候选登记指向的全部附件（含 release-assets.json）到
-          # .validate-assets/<plugin_id>/<version>/，供下面几步本地复核。
+          # 只下载相对 main 新增或变化的版本（changed_versions.py 判定，
+          # 与控制侧豁免同一套逻辑）：删除某个旧 Release 不再阻断无关
+          # PR，只改撤销规则的 PR 也不会被历史制品卡住。登记格式与撤销
+          # 规则的校验仍由上面两步全仓执行。下载到
+          # .validate-assets/<plugin_id>/<version>/ 供下面几步本地复核；
           # 任一 ZIP 下载失败即失败；release-assets.json 404 时只警告
-          # （旧 Release 可能没有该附件）。草稿 Release 不登记，因此
-          # 这里不会取到草稿附件。
-          python3 scripts/fetch_candidate_assets.py registry/plugins/*.yaml --out .validate-assets
+          # （清单缺失会在复核步骤对未豁免版本判失败）。草稿 Release
+          # 不登记，因此这里不会取到草稿附件。
+          python3 scripts/changed_versions.py registry/plugins/*.yaml --base-ref origin/main > /tmp/changed.tsv
+          if [ ! -s /tmp/changed.tsv ]; then
+            echo "相对 main 没有新增或变化的版本，跳过下载与制品复核"
+            exit 0
+          fi
+          cat /tmp/changed.tsv
+          while IFS="$(printf '\t')" read -r reg ver; do
+            python3 scripts/fetch_candidate_assets.py "$reg" --out .validate-assets --version "$ver"
+          done < /tmp/changed.tsv
 
       - name: Verify release artifacts and package manifests
         run: |
@@ -76,6 +87,10 @@ jobs:
       - name: Verify release with lumichera_plugins_control
         env:
           PR_URL: ${{ github.event.pull_request.html_url }}
+          # gh api 需要令牌才能在全新 runner 上认证；用本工作流的
+          # 只读 GITHUB_TOKEN（权限仍是 contents: read）。取不到附件
+          # 身份时 verify_control.py 会降级为警告并继续本地复核。
+          GH_TOKEN: ${{ github.token }}
         run: |
           # 控制侧验包：调用固定版本控制仓库的 verify-release，复核
           # release-assets.json、平台组合、可执行位与宿主区间，并用
