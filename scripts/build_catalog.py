@@ -10,6 +10,10 @@
                                  命名（targets/icons/<sha256>.<ext>）；
                                  提取前先核对下载的 ZIP 与登记的大小/
                                  SHA-256 一致，不一致则跳过该图标；
+                                 图标本身还须通过官方静态图标规范
+                                 （PNG、<=1 MiB、IHDR 合法、宽高
+                                 <=1024，与控制侧同一套规则），不达标
+                                 只警告并跳过；
                                  下载失败或包内无图标时只警告、跳过该
                                  版本的图标，目录照常生成（离线也可构建）
   dist/panel.json                静态只读面板数据（与同一次发布一致；
@@ -27,9 +31,11 @@ import hashlib
 import io
 import json
 import os
+import struct
 import urllib.error
 import urllib.request
 import zipfile
+import zlib
 
 try:
     import yaml
@@ -41,6 +47,37 @@ OUT_DIR = "dist"
 TARGETS_DIR = os.path.join(OUT_DIR, "targets")
 ICONS_DIR = os.path.join(TARGETS_DIR, "icons")
 DOWNLOAD_TIMEOUT = 180
+
+_PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+ICON_MAX_BYTES = 1024 * 1024
+ICON_MAX_DIM = 1024
+
+
+def registry_icon_problem(icon_name, data):
+    """官方静态目录图标规范（与控制侧 validate_registry_png_icon 同
+    一套规则）：扩展名须为 png、字节须为合法 PNG（签名 + IHDR 块
+    CRC32 正确）、体积 <= 1 MiB、宽高在 1..1024 之间。合格返回
+    None，否则返回问题描述。控制侧验包对不合格图标只给资格警告，
+    目录发布不能因此把未达标的图标（包括缺省回退的 icon.png）
+    直接发出去，故在本脚本提取时按同一标准把关。"""
+    if os.path.splitext(icon_name)[1].lower() != ".png":
+        return "图标不是 .png 文件"
+    if len(data) > ICON_MAX_BYTES:
+        return "图标超过 1 MiB"
+    if len(data) < 33 or not data.startswith(_PNG_SIGNATURE):
+        return "图标不是合法 PNG（文件头损坏）"
+    chunk_len = struct.unpack(">I", data[8:12])[0]
+    chunk_type = data[12:16]
+    if chunk_len != 13 or chunk_type != b"IHDR":
+        return "图标 PNG 缺少有效的 IHDR 块"
+    ihdr_body = data[16:29]
+    expected_crc = struct.unpack(">I", data[29:33])[0]
+    if zlib.crc32(chunk_type + ihdr_body) & 0xFFFFFFFF != expected_crc:
+        return "图标 PNG 的 IHDR 块 CRC32 校验失败"
+    width, height = struct.unpack(">II", ihdr_body[:8])
+    if width <= 0 or height <= 0 or width > ICON_MAX_DIM or height > ICON_MAX_DIM:
+        return f"图标尺寸 {width}x{height} 不在 1..{ICON_MAX_DIM} 范围内"
+    return None
 
 
 def extract_icon(plugin_id, version, icons_dir):
@@ -97,6 +134,10 @@ def extract_icon(plugin_id, version, icons_dir):
     except (zipfile.BadZipFile, ValueError, KeyError) as e:
         print(f"WARN {plugin_id} {version.get('version')}：读取图标失败 "
               f"({e})，跳过图标")
+        return None
+    problem = registry_icon_problem(icon_name, icon_bytes)
+    if problem:
+        print(f"WARN {plugin_id} {version.get('version')}：{problem}，跳过图标")
         return None
     ext = os.path.splitext(icon_name)[1].lstrip(".") or "png"
     digest = hashlib.sha256(icon_bytes).hexdigest()

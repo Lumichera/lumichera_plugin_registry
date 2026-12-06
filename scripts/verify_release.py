@@ -10,8 +10,9 @@
 检查（总修订计划 §2.1）：
 - 登记中每个制品在目录里有同名文件，实际字节数与 SHA-256 与登记一致；
 - 文件是可打开的 ZIP，条目无重复、无绝对路径/路径穿越；
-- release-assets.json 必须在目录中（缺失记入 problems——候选版本缺
-  清单会绕过全部兼容性核对），逐条与登记比对（file/os/arch/区间）。
+- release-assets.json 在登记含版本时必须在目录中（缺失记入 problems
+  ——候选版本缺清单会绕过全部兼容性核对；无版本的身份登记无制品
+  可验，不要求），逐条与登记比对（file/os/arch/区间）。
   支持两种清单格式：旧格式（顶层数组，字段 min/max_service_version）与
   插件规范 V1（顶层对象 {schema_version: 1, artifacts: [...]}，字段为
   min/max_nas_version，空字符串表示无界；映射到登记的
@@ -72,8 +73,6 @@ def main(argv):
 
     declared = {}
     ra_path = os.path.join(asset_dir, "release-assets.json")
-    if not os.path.exists(ra_path):
-        problems.append("release-assets.json: 缺失（候选版本必须提供制品清单）")
     if os.path.exists(ra_path):
         with open(ra_path, encoding="utf-8") as f:
             raw = json.load(f)
@@ -121,6 +120,11 @@ def main(argv):
                     if str(v.get("version")) == only_version]
         if not versions:
             problems.append(f"登记中无版本 {only_version}")
+    if versions and not os.path.exists(ra_path):
+        # 只对有版本的登记要求清单：无版本登记是身份登记（如 PR #12
+        # 的初始状态），没有制品可验；tuf_publish.py 的 verify-assets
+        # 对每个登记都调用本脚本，无版本登记缺清单不应阻断签名发布。
+        problems.append("release-assets.json: 缺失（候选版本必须提供制品清单）")
     for v in versions:
         for a in v.get("assets") or []:
             name = a.get("file")

@@ -53,10 +53,15 @@ except ImportError:
 
 
 def fetch_identities(repo, release_id, dest):
-    """用 gh api 取 Release assets 列表写入 dest；失败返回 False。"""
+    """用 gh api 取 Release assets 列表写入 dest；失败返回 False。
+
+    附件可能超过一页（接口默认每页 30 条），用 --paginate 取全量；
+    --paginate 的输出是多个 JSON 数组首尾相接，逐个解码后展平合并。
+    """
     try:
         proc = subprocess.run(
-            ["gh", "api", f"repos/{repo}/releases/{release_id}/assets"],
+            ["gh", "api", "--paginate",
+             f"repos/{repo}/releases/{release_id}/assets"],
             capture_output=True, text=True, timeout=120)
     except (OSError, subprocess.SubprocessError) as e:
         print(f"::warning::gh api 调用失败（{e}），本次不做附件身份核对")
@@ -66,14 +71,21 @@ def fetch_identities(repo, release_id, dest):
               f"（repos/{repo}/releases/{release_id}/assets），"
               f"本次不做附件身份核对")
         return False
+    data = []
+    decoder = json.JSONDecoder()
+    text = proc.stdout.strip()
+    idx = 0
     try:
-        data = json.loads(proc.stdout)
+        while idx < len(text):
+            doc, end = decoder.raw_decode(text, idx)
+            if not isinstance(doc, list):
+                raise ValueError("分页文档不是数组")
+            data.extend(doc)
+            idx = end
+            while idx < len(text) and text[idx].isspace():
+                idx += 1
     except ValueError:
         print("::warning::gh api 返回的附件列表不是合法 JSON，"
-              "本次不做附件身份核对")
-        return False
-    if not isinstance(data, list):
-        print("::warning::gh api 返回的附件列表不是数组，"
               "本次不做附件身份核对")
         return False
     with open(dest, "w", encoding="utf-8") as f:
@@ -81,14 +93,15 @@ def fetch_identities(repo, release_id, dest):
     return True
 
 
-# 豁免判定要比对的插件级字段：控制侧验包实际依赖 repo（Release
+# 豁免判定要比对的插件级字段：plugin_id 本身（改 ID 等于换了一个
+# 插件，旧包内 Manifest 的 ID 对不上，绝不能豁免）、repo（Release
 # 来源）与 type（--expected-type）；name 是展示元数据、控制侧不用，
 # 故不列入——name 变化由登记侧作用域（changed_versions.py）处理。
-CONTROL_CONTEXT_KEYS = ("repo", "type")
+CONTROL_CONTEXT_KEYS = ("plugin_id", "repo", "type")
 # 登记侧作用域（下载 + verify_release + verify_package）要比对的
 # 插件级字段：比控制侧多 name（verify_package 会核对登记 name 与
 # 包内 Manifest 是否一致）。
-ARTIFACT_CONTEXT_KEYS = ("repo", "type", "name")
+ARTIFACT_CONTEXT_KEYS = ("plugin_id", "repo", "type", "name")
 
 
 def _strip_approval(version):
