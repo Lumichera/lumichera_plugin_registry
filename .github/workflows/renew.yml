@@ -79,7 +79,12 @@ jobs:
 
       - name: Fetch current TUF state
         if: steps.decide.outputs.published == 'true' && (steps.decide.outputs.renew_snapshot == 'true' || steps.decide.outputs.renew_timestamp == 'true')
-        run: python3 scripts/tuf_publish.py fetch --base-url "$SITE_BASE" --repo-dir "$TUF_REPO"
+        run: >
+          python3 scripts/tuf_publish.py fetch
+          --base-url "$SITE_BASE"
+          --repo-dir "$TUF_REPO"
+          --state-out /tmp/tuf-prev-state.json
+          --client-cache-dir /tmp/tuf-prev-cache
 
       - name: Re-sign online roles
         if: steps.decide.outputs.published == 'true' && (steps.decide.outputs.renew_snapshot == 'true' || steps.decide.outputs.renew_timestamp == 'true')
@@ -94,6 +99,15 @@ jobs:
           fi
           tuf timestamp --expires=3
           tuf commit
+
+      - name: Check monotonic TUF versions
+        if: steps.decide.outputs.published == 'true' && (steps.decide.outputs.renew_snapshot == 'true' || steps.decide.outputs.renew_timestamp == 'true')
+        run: |
+          args=(--repo-dir "$TUF_REPO" --prev-state /tmp/tuf-prev-state.json)
+          if [ "${{ steps.decide.outputs.renew_snapshot }}" = "true" ]; then
+            args+=(--require-snapshot-bump)
+          fi
+          python3 scripts/tuf_publish.py check-publish "${args[@]}"
 
       - name: Assemble site (keep current panel.json)
         if: steps.decide.outputs.published == 'true' && (steps.decide.outputs.renew_snapshot == 'true' || steps.decide.outputs.renew_timestamp == 'true')
@@ -115,8 +129,12 @@ jobs:
       - name: Verify published site online
         if: steps.decide.outputs.published == 'true' && (steps.decide.outputs.renew_snapshot == 'true' || steps.decide.outputs.renew_timestamp == 'true')
         run: |
+          args=(--base-url "$SITE_BASE" --root tuf/1.root.json --prev-state /tmp/tuf-prev-state.json --prev-metadata-dir /tmp/tuf-prev-cache)
+          if [ "${{ steps.decide.outputs.renew_snapshot }}" = "true" ]; then
+            args+=(--require-snapshot-bump)
+          fi
           for i in 1 2 3 4 5 6; do
-            if python3 scripts/tuf_publish.py verify --base-url "$SITE_BASE" --root tuf/1.root.json; then
+            if python3 scripts/tuf_publish.py verify "${args[@]}"; then
               exit 0
             fi
             sleep 20

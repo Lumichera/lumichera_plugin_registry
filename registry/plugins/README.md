@@ -6,6 +6,8 @@
 plugin_id: example-plugin
 repo: Lumichera/example-plugin   # TODO(试点)：换成试点插件仓库（一插件一仓库）
 schema_version: 1
+type: FaceDetect                 # 服务端支持的公开扩展类型（与包内 Manifest 一致）
+name: Example Plugin             # 展示名，非空（与包内 Manifest 一致）
 
 versions:
   - version: "1.0.0"             # SemVer；禁止 +build；去掉 v 的 tag 必须与此及包内 manifest.version 完全相同
@@ -40,12 +42,17 @@ revocations: []
 
 ```yaml
 revocations:
-  - id: "rev-2026-001"           # 规则 ID，唯一；解除时由新修订显式引用
+  - id: "rev-2026-001"           # 规则 ID，唯一；解除时由顶层 revocation_releases 显式引用
     scope: version               # plugin = 全部版本 | version = 版本范围 | sha256 = 指定制品
     version_range: ">=1.0.0,<1.0.3"   # scope=version 时填写
     sha256: "…"                  # scope=sha256 时填写（按插件 ID + SHA-256 匹配）
     reason: "…"                  # 公开原因
+
+# 解除已生效撤销规则时，从 revocations 移出并显式列入顶层 revocation_releases
+# （build_catalog.py 会将其写入 revocations.json 的 releases 数组）：
+revocation_releases:
+  - "rev-2026-001"
 ```
 
 - 撤销只通过 Registry PR 新增、由签名发布流程交付；普通目录刷新或规则缺项不解除已生效撤销。
-- 误判解除必须发布更高修订并显式引用原规则 ID（在新规则里写 `lifts: "rev-2026-001"`），不能直接删行了事。
+- 误判解除必须把对应规则 ID 写入登记文件顶层的 `revocation_releases` 列表（同时从 `revocations` 移出该规则），并在同一 PR 中递增 `registry/revision.yaml` 的 `revocations_revision` 后发布；不能直接删行了事（规则条目内部不再使用 `lifts` 字段）。

@@ -16,6 +16,16 @@ on:
       reason:
         description: "本次发布的批准记录 / 说明"
         required: true
+      bootstrap:
+        description: "仅首次空白站点播种时勾选（线上已有发布时必须为 false）"
+        type: boolean
+        required: false
+        default: false
+      persist_approved_only:
+        description: "仅基于线上已验签目录重开 approved 持久化 PR（不重新签名或部署）"
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: write # 仅用于把 approved 标记提交到新分支开 PR，不直推受保护分支
@@ -42,19 +52,32 @@ jobs:
         with:
           go-version: "1.23"
 
-      - name: Install TUF tooling
+      - name: Validate dispatch inputs
+        if: inputs.bootstrap == true && inputs.persist_approved_only == true
+        run: |
+          echo "::error::bootstrap 与 persist_approved_only 不能同时为 true"
+          exit 1
+
+      - name: Install TUF tooling (full publish)
+        if: inputs.persist_approved_only != true
         run: |
           go install github.com/theupdateframework/go-tuf/cmd/tuf@v0.7.0
           echo "$HOME/go/bin" >> "$GITHUB_PATH"
           pip install pyyaml tuf
 
+      - name: Install verification tooling (persist_approved_only)
+        if: inputs.persist_approved_only == true
+        run: pip install pyyaml tuf
+
       - name: Check registrations
         run: python3 scripts/check_registration.py registry/plugins/*.yaml
 
       - name: Re-verify release assets against registrations
+        if: inputs.persist_approved_only != true
         run: python3 scripts/tuf_publish.py verify-assets
 
       - name: Mark approved in working copy
+        if: inputs.persist_approved_only != true
         run: |
           python3 scripts/tuf_publish.py flip-approved > flip.json
           cat flip.json
@@ -62,9 +85,11 @@ jobs:
           mkdir -p /tmp/flipped && cp registry/plugins/*.yaml /tmp/flipped/
 
       - name: Build catalog, revocations and panel artifacts
+        if: inputs.persist_approved_only != true
         run: python3 scripts/build_catalog.py
 
       - name: Materialize online role keys from secrets
+        if: inputs.persist_approved_only != true
         env:
           TUF_TARGETS_KEY: ${{ secrets.TUF_TARGETS_KEY }}
           TUF_SNAPSHOT_KEY: ${{ secrets.TUF_SNAPSHOT_KEY }}
@@ -76,13 +101,19 @@ jobs:
           printf '%s' "$TUF_TIMESTAMP_KEY" > "$TUF_REPO/keys/timestamp.json"
           chmod 600 "$TUF_REPO/keys/"*.json
 
-      - name: Fetch current TUF state (bootstrap from tuf/1.root.json on first publish)
-        run: >
-          python3 scripts/tuf_publish.py fetch
-          --base-url "$SITE_BASE" --repo-dir "$TUF_REPO"
-          --bootstrap-root tuf/1.root.json
+      - name: Fetch current TUF state
+        if: inputs.persist_approved_only != true
+        env:
+          BOOTSTRAP: ${{ inputs.bootstrap }}
+        run: |
+          args=(--base-url "$SITE_BASE" --repo-dir "$TUF_REPO" --state-out /tmp/tuf-prev-state.json --client-cache-dir /tmp/tuf-prev-cache)
+          if [ "${BOOTSTRAP}" = "true" ]; then
+            args+=(--bootstrap-root tuf/1.root.json)
+          fi
+          python3 scripts/tuf_publish.py fetch "${args[@]}"
 
       - name: Stage targets and sign
+        if: inputs.persist_approved_only != true
         env:
           TUF_TARGETS_PASSPHRASE: ${{ secrets.TUF_TARGETS_PASSPHRASE }}
           TUF_SNAPSHOT_PASSPHRASE: ${{ secrets.TUF_SNAPSHOT_PASSPHRASE }}
@@ -95,23 +126,40 @@ jobs:
           tuf timestamp --expires=3
           tuf commit
 
+      - name: Check monotonic TUF versions and revisions
+        if: inputs.persist_approved_only != true
+        run: >
+          python3 scripts/tuf_publish.py check-publish
+          --repo-dir "$TUF_REPO"
+          --prev-state /tmp/tuf-prev-state.json
+          --require-targets-bump
+          --require-snapshot-bump
+          --catalog dist/targets/catalog.json
+          --revocations dist/targets/revocations.json
+
       - name: Assemble site
+        if: inputs.persist_approved_only != true
         run: python3 scripts/tuf_publish.py assemble --repo-dir "$TUF_REPO" --dist dist
 
       - name: Upload Pages artifact
+        if: inputs.persist_approved_only != true
         uses: actions/upload-pages-artifact@v3
         with:
           path: dist
 
       - name: Deploy to GitHub Pages
         id: deployment
+        if: inputs.persist_approved_only != true
         uses: actions/deploy-pages@v4
 
       - name: Verify published site online
+        if: inputs.persist_approved_only != true
+        env:
+          PAGE_URL: ${{ steps.deployment.outputs.page_url }}
         run: |
-          echo "Deployed to: ${{ steps.deployment.outputs.page_url }}"
+          echo "Deployed to: ${PAGE_URL}"
           for i in 1 2 3 4 5 6; do
-            if python3 scripts/tuf_publish.py verify --base-url "$SITE_BASE" --root tuf/1.root.json; then
+            if python3 scripts/tuf_publish.py verify --base-url "$SITE_BASE" --root tuf/1.root.json --prev-state /tmp/tuf-prev-state.json --prev-metadata-dir /tmp/tuf-prev-cache --require-targets-bump --require-snapshot-bump; then
               exit 0
             fi
             sleep 20
@@ -119,10 +167,44 @@ jobs:
           echo "::error::线上验签探测失败"
           exit 1
 
+      - name: Verify live site and prepare approved flags (persist_approved_only)
+        if: inputs.persist_approved_only == true
+        run: |
+          python3 scripts/tuf_publish.py verify --base-url "$SITE_BASE" --root tuf/1.root.json --dump-catalog /tmp/live-catalog.json
+          python3 scripts/tuf_publish.py flip-approved --verified-catalog /tmp/live-catalog.json > flip.json
+          cat flip.json
+          python3 -c "import json; open('/tmp/flip_needed','w').write('\n'.join(json.load(open('flip.json'))['flipped_files']))"
+          mkdir -p /tmp/flipped && cp registry/plugins/*.yaml /tmp/flipped/
+
+      - name: Check whether the GitHub App is configured
+        id: app-check
+        if: success()
+        env:
+          APP_ID: ${{ secrets.REGISTRY_APP_ID }}
+        run: |
+          if [ -n "$APP_ID" ]; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Get GitHub App token for PR creation
+        id: app-token
+        if: success() && steps.app-check.outputs.configured == 'true'
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ secrets.REGISTRY_APP_ID }}
+          private-key: ${{ secrets.REGISTRY_APP_PRIVATE_KEY }}
+          owner: Lumichera
+          repositories: lumichera_plugin_registry
+          permission-contents: write
+          permission-pull-requests: write
+
       - name: Persist approved flags via PR
         if: success()
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.app-token.outputs.token || github.token }}
+          PUBLISH_REASON: ${{ inputs.reason }}
         run: |
           if [ ! -s /tmp/flip_needed ]; then
             echo "没有需要持久化的 approved 变更"
@@ -130,12 +212,26 @@ jobs:
           fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          gh auth setup-git
           branch="approved-flip/run-${GITHUB_RUN_ID}"
           git checkout -b "$branch"
           cp /tmp/flipped/*.yaml registry/plugins/
           git add registry/plugins
+          if git diff --cached --quiet; then
+            echo "没有需要持久化的 approved 变更"
+            exit 0
+          fi
           git commit -m "registry: mark published versions approved (sign-publish run ${GITHUB_RUN_ID})"
-          git push origin "$branch"
-          gh pr create --base main --head "$branch" \
+          git push -u origin "$branch"
+          existing=$(gh pr list --head "$branch" --state open --json url --jq '.[0].url // ""')
+          if [ -n "$existing" ]; then
+            echo "approved 持久化 PR 已存在：$existing"
+            exit 0
+          fi
+          pr_body="签名发布运行 ${GITHUB_RUN_ID} 已成功发布并通过线上验签（批准记录：${PUBLISH_REASON}）。按 registry/plugins/README 约定，把本次发布版本的 approved 标记持久化。等待维护者审核合并。"
+          if ! gh pr create --base main --head "$branch" \
             --title "Mark published versions approved (run ${GITHUB_RUN_ID})" \
-            --body "签名发布运行 ${GITHUB_RUN_ID} 已成功发布并通过线上验签（批准记录：${{ inputs.reason }}）。按 registry/plugins/README 约定，把本次发布版本的 approved 标记持久化。等待维护者审核合并。"
+            --body "$pr_body"; then
+            echo "::error::线上已部署并通过验签，但自动创建 approved 持久化 PR 失败。分支 ${branch} 已推送，可从 https://github.com/${GITHUB_REPOSITORY}/compare/main...${branch} 手工开 PR，或在配置好 REGISTRY_APP_ID / REGISTRY_APP_PRIVATE_KEY 后以 persist_approved_only=true 重跑本工作流。"
+            exit 1
+          fi

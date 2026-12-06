@@ -72,6 +72,7 @@ def main(argv):
     checked = 0
 
     declared = {}
+    records = None
     ra_path = os.path.join(asset_dir, "release-assets.json")
     if os.path.exists(ra_path):
         with open(ra_path, encoding="utf-8") as f:
@@ -149,7 +150,7 @@ def main(argv):
                 for n in names:
                     if n.startswith("/") or ".." in n.split("/"):
                         problems.append(f"{name}: ZIP 条目路径不安全：{n}")
-            if declared:
+            if records is not None:
                 rec = declared.get(name)
                 if rec is None:
                     problems.append(f"{name}: release-assets.json 未声明")
