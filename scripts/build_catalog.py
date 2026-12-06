@@ -8,6 +8,8 @@
   dist/targets/icons/            图标目标：本脚本从已批准版本的 ZIP
                                  里提取图标，按图标字节的 SHA-256 内容
                                  命名（targets/icons/<sha256>.<ext>）；
+                                 提取前先核对下载的 ZIP 与登记的大小/
+                                 SHA-256 一致，不一致则跳过该图标；
                                  下载失败或包内无图标时只警告、跳过该
                                  版本的图标，目录照常生成（离线也可构建）
   dist/panel.json                静态只读面板数据（与同一次发布一致；
@@ -67,6 +69,16 @@ def extract_icon(plugin_id, version, icons_dir):
     except (urllib.error.HTTPError, urllib.error.URLError, OSError) as e:
         print(f"WARN {plugin_id} {version.get('version')}：图标下载失败 "
               f"({url} -> {e})，跳过图标")
+        return None
+    # 图标要随目录一起签名发布，必须先核对这份下载与已批准制品是
+    # 同一个文件（大小 + SHA-256 与登记一致）；不一致说明 Release
+    # 附件已被替换，宁可无图标也不能把未核对的字节发出去。
+    exp_size = assets[0].get("size")
+    exp_sha = assets[0].get("sha256")
+    if (exp_size is not None and len(blob) != exp_size) or \
+            (exp_sha and hashlib.sha256(blob).hexdigest() != exp_sha):
+        print(f"WARN {plugin_id} {version.get('version')}：图标下载与登记的"
+              f"大小/SHA-256 不符，跳过图标")
         return None
     try:
         with zipfile.ZipFile(io.BytesIO(blob)) as zf:
