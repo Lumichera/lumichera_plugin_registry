@@ -14,7 +14,9 @@
                 供同一次运行的 build_catalog 使用；持久化由工作流另开 PR）。
   expiry        只读线上元数据，输出各角色 expires 与剩余天数（JSON）。
   assemble      commit 后把 repository/ 组装成 Pages 站点 dist/
-                （metadata/ + 带摘要 targets/；panel.json 由调用方保留）。
+                （metadata/ + 带摘要 targets/；panel.json 由调用方保留；
+                icons/ 下另写无前缀别名，使 panel.json 的逻辑图标路径
+                在一致性快照下也能命中）。
   verify        用 python-tuf ngclient 以信任根对线上站点做一次完整客户端
                 更新并下载 catalog.json / revocations.json，独立验签探测。
 
@@ -284,6 +286,21 @@ def cmd_assemble(args):
             dest = os.path.join(tgt_out, rel)
             os.makedirs(os.path.dirname(dest), exist_ok=True)
             shutil.copy2(os.path.join(root_dir, name), dest)
+    # panel.json 引用的是图标的逻辑路径 targets/icons/<name>，但一致性
+    # 快照下 repository 里的图标文件名带摘要前缀（<sha512>.<name>），
+    # 直接发布会让面板图标 404。故为 icons/ 下带摘要前缀的文件额外
+    # 写一份无前缀别名（与带前缀文件字节完全相同，图标本身仍以带
+    # 前缀的目标形式受 targets 元数据签名保护；别名只是静态站点的
+    # 便利路径）。sign-publish 与 renew 都经 assemble，此修复两边生效。
+    icons_out = os.path.join(tgt_out, "icons")
+    if os.path.isdir(icons_out):
+        for name in sorted(os.listdir(icons_out)):
+            digest, dot, rest = name.partition(".")
+            if dot and rest and len(digest) in (64, 128) and \
+                    all(c in "0123456789abcdef" for c in digest):
+                alias = os.path.join(icons_out, rest)
+                if not os.path.exists(alias):
+                    shutil.copy2(os.path.join(icons_out, name), alias)
     print(f"assemble: metadata 与 targets 已组装到 {dist}")
     return 0
 
