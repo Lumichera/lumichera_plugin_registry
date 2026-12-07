@@ -25,4 +25,8 @@ versions:
         max_service_version:   # 空 = 无界（字段必须显式声明）
 
 # 撤销规则（格式见 registry/plugins/README.md）；无规则时为空列表
-revocations: []
+revocations:
+  - id: "rev-drill-001"          # 演练规则，唯一 ID；解除时列入顶层 revocation_releases
+    scope: version               # 只针对版本范围，不影响后续 1.0.1
+    version_range: ">=1.0.0,<1.0.1"
+    reason: "撤销演练测试规则：验证撤销的审批、签名交付、服务端阻断与重启持久化，演练完成后显式解除"
