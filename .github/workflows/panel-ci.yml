@@ -1,0 +1,69 @@
+name: Panel and TUF scripts CI
+
+# 独立只读 CI：覆盖面板接入、TUF 签名发布/续签脚本、测试与工作流改动。
+# 使用固定版本 lumichera_plugins_control、临时 TUF 测试仓库、临时测试密钥
+# 与本机 HTTP 服务完成全离线回归验证；不接触线上 Pages 与生产密钥。
+# 候选 PR 的插件登记与包内验包仍由 validate.yml 独立负责。
+
+on:
+  pull_request:
+    paths:
+      - "scripts/**"
+      - "tests/**"
+      - ".github/workflows/**"
+      - "tuf/**"
+      - "registry/revision.yaml"
+  push:
+    branches:
+      - main
+    paths:
+      - "scripts/**"
+      - "tests/**"
+      - ".github/workflows/**"
+      - "tuf/**"
+      - "registry/revision.yaml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  panel-tuf-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check out lumichera_plugins_control (pinned)
+        uses: actions/checkout@v4
+        with:
+          repository: Lumichera/lumichera_plugins_control
+          ref: b2dd8fb680e5cc472a421af6370673395bc83a78
+          path: plugins-control
+          persist-credentials: false
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.23"
+
+      - name: Install go-tuf CLI and Python dependencies
+        run: |
+          go install github.com/theupdateframework/go-tuf/cmd/tuf@v0.7.0
+          echo "$HOME/go/bin" >> "$GITHUB_PATH"
+          pip install pyyaml tuf
+
+      - name: Validate registration scripts and workflow YAML syntax
+        run: |
+          python3 scripts/check_registration.py registry/plugins/*.yaml
+          python3 - <<'EOF'
+          import glob, yaml
+          for path in sorted(glob.glob('.github/workflows/*.yml')):
+              with open(path, encoding='utf-8') as f:
+                  doc = yaml.safe_load(f)
+              assert isinstance(doc, dict) and 'jobs' in doc, f'invalid workflow: {path}'
+              print(f'YAML OK: {path}')
+          EOF
+
+      - name: Run panel and TUF offline regression tests
+        env:
+          PLUGINS_CONTROL_DIR: ${{ github.workspace }}/plugins-control
+        run: python3 -m unittest discover -s tests -v
