@@ -41,9 +41,11 @@ except ImportError:
     print(json.dumps({"ok": False, "error": "PyYAML 未安装"}))
     sys.exit(2)
 
+_PRERELEASE_ID = r"(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)"
 SEMVER = re.compile(
-    r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)"
-    r"(?:-([0-9A-Za-z.-]+))?$"
+    rf"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)"
+    rf"(?:-({_PRERELEASE_ID}(?:\.{_PRERELEASE_ID})*))?\Z",
+    re.ASCII,
 )
 
 
@@ -121,7 +123,7 @@ def main(argv):
             problems.append(f"登记中无版本 {only_version}")
     for v in versions:
         version = str(v.get("version"))
-        if not SEMVER.match(version):
+        if not SEMVER.fullmatch(version):
             problems.append(f"{version}：不是严格 SemVer（含 +build 或格式非法）")
             continue
         vdir = resolve_version_dir(asset_dir, version)

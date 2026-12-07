@@ -211,14 +211,22 @@ def load_revocations():
     普通刷新或省略规则不会自动解除已生效规则，解除必须显式列入 releases。"""
     rules = []
     releases = []
+    seen_releases = set()
     for path in sorted(glob.glob(os.path.join(REGISTRY_DIR, "*.yaml"))):
         if os.path.basename(path).startswith("_"):
             continue
         with open(path, encoding="utf-8") as f:
             data = yaml.safe_load(f) or {}
         for rule in data.get("revocations") or []:
+            if isinstance(rule, dict) and "lifts" in rule:
+                raise SystemExit(
+                    f"{path}: 撤销规则不支持 lifts 字段，请改用顶层 revocation_releases 列表"
+                )
             rules.append({"plugin_id": data.get("plugin_id"), **rule})
-        releases.extend(data.get("revocation_releases") or [])
+        for rid in data.get("revocation_releases") or []:
+            if rid not in seen_releases:
+                seen_releases.add(rid)
+                releases.append(rid)
     return rules, releases
 
 

@@ -44,8 +44,11 @@ jobs:
 
       - name: No same-version repack on main
         run: |
-          # 同一版本在 main 上已存在且 SHA-256 不同 -> 失败（拒绝覆盖）
-          python3 scripts/check_registration.py --no-repack registry/plugins/*.yaml
+          # 同一版本在 main 上已存在且任何身份/制品字段变化 -> 失败（拒绝覆盖）
+          python3 scripts/check_registration.py --no-repack --base-ref origin/main registry/plugins/*.yaml
+
+      - name: Check catalog/revocations revision increment
+        run: python3 scripts/check_revision.py --base-ref origin/main
 
       - name: Fetch candidate release assets
         run: |

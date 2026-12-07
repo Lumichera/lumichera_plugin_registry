@@ -62,7 +62,7 @@ def fetch_identities(repo, release_id, dest):
         proc = subprocess.run(
             ["gh", "api", "--paginate",
              f"repos/{repo}/releases/{release_id}/assets"],
-            capture_output=True, text=True, timeout=120)
+            capture_output=True, text=True, encoding="utf-8", timeout=120)
     except (OSError, subprocess.SubprocessError) as e:
         print(f"::warning::gh api 调用失败（{e}），本次不做附件身份核对")
         return False
@@ -129,10 +129,20 @@ def load_base_registration(path, base_ref):
     """取 base_ref 中的登记文件内容；文件不存在或读失败返回 None。"""
     if not base_ref:
         return None
+    git_path = path
+    try:
+        top = subprocess.run(
+            ["git", "rev-parse", "--show-toplevel"],
+            capture_output=True, text=True, encoding="utf-8", timeout=30)
+        if top.returncode == 0 and top.stdout.strip():
+            git_path = os.path.relpath(
+                os.path.abspath(path), top.stdout.strip()).replace("\\", "/")
+    except (OSError, subprocess.SubprocessError):
+        git_path = path.replace("\\", "/")
     try:
         proc = subprocess.run(
-            ["git", "show", f"{base_ref}:{path}"],
-            capture_output=True, text=True, timeout=60)
+            ["git", "show", f"{base_ref}:{git_path}"],
+            capture_output=True, text=True, encoding="utf-8", timeout=60)
     except (OSError, subprocess.SubprocessError):
         return None
     if proc.returncode != 0:
