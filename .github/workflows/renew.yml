@@ -18,8 +18,6 @@ on:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
 concurrency:
   group: pages # 与签名发布共用串行组
@@ -32,6 +30,13 @@ env:
 jobs:
   renew:
     runs-on: ubuntu-latest
+    outputs:
+      published: ${{ steps.decide.outputs.published }}
+      renew_needed: ${{ steps.decide.outputs.renew_needed }}
+      renew_snapshot: ${{ steps.decide.outputs.renew_snapshot }}
+      targets_days: ${{ steps.decide.outputs.targets_days }}
+      root_days: ${{ steps.decide.outputs.root_days }}
+      upload_attempt: ${{ github.run_attempt }}
     steps:
       - uses: actions/checkout@v4
 
@@ -60,7 +65,7 @@ jobs:
               renew_ts = d['timestamp']['days_left'] < 2 or renew_snap
               print('published=true')
               print(f"renew_snapshot={'true' if renew_snap else 'false'}")
-              print(f"renew_timestamp={'true' if renew_ts else 'false'}")
+              print(f"renew_needed={'true' if renew_ts else 'false'}")
               print(f"targets_days={d['targets']['days_left']}")
               print(f"root_days={d['root']['days_left']}")
           EOF
@@ -70,7 +75,7 @@ jobs:
         run: echo "::warning::站点尚无发布，续签跳过。先手动运行 Sign and publish 完成首次发布。"
 
       - name: Check out lumichera_plugins_control (pinned)
-        if: steps.decide.outputs.published == 'true' && (steps.decide.outputs.renew_snapshot == 'true' || steps.decide.outputs.renew_timestamp == 'true')
+        if: steps.decide.outputs.renew_needed == 'true'
         uses: actions/checkout@v4
         with:
           repository: Lumichera/lumichera_plugins_control
@@ -79,7 +84,7 @@ jobs:
           persist-credentials: false
 
       - name: Materialize snapshot/timestamp keys from secrets
-        if: steps.decide.outputs.published == 'true' && (steps.decide.outputs.renew_snapshot == 'true' || steps.decide.outputs.renew_timestamp == 'true')
+        if: steps.decide.outputs.renew_needed == 'true'
         env:
           TUF_SNAPSHOT_KEY: ${{ secrets.TUF_SNAPSHOT_KEY }}
           TUF_TIMESTAMP_KEY: ${{ secrets.TUF_TIMESTAMP_KEY }}
@@ -90,7 +95,7 @@ jobs:
           chmod 600 "$TUF_REPO/keys/"*.json
 
       - name: Fetch current TUF state
-        if: steps.decide.outputs.published == 'true' && (steps.decide.outputs.renew_snapshot == 'true' || steps.decide.outputs.renew_timestamp == 'true')
+        if: steps.decide.outputs.renew_needed == 'true'
         run: >
           python3 scripts/tuf_publish.py fetch
           --base-url "$SITE_BASE"
@@ -101,7 +106,7 @@ jobs:
           --client-cache-dir /tmp/tuf-prev-cache
 
       - name: Preserve live panel artifacts
-        if: steps.decide.outputs.published == 'true' && (steps.decide.outputs.renew_snapshot == 'true' || steps.decide.outputs.renew_timestamp == 'true')
+        if: steps.decide.outputs.renew_needed == 'true'
         run: >
           python3 scripts/tuf_publish.py preserve-panel
           --base-url "$SITE_BASE"
@@ -113,7 +118,7 @@ jobs:
           --control-dir plugins-control
 
       - name: Re-sign online roles
-        if: steps.decide.outputs.published == 'true' && (steps.decide.outputs.renew_snapshot == 'true' || steps.decide.outputs.renew_timestamp == 'true')
+        if: steps.decide.outputs.renew_needed == 'true'
         env:
           TUF_SNAPSHOT_PASSPHRASE: ${{ secrets.TUF_SNAPSHOT_PASSPHRASE }}
           TUF_TIMESTAMP_PASSPHRASE: ${{ secrets.TUF_TIMESTAMP_PASSPHRASE }}
@@ -127,7 +132,7 @@ jobs:
           tuf commit
 
       - name: Assemble site (preserve panel and legacy panel.json)
-        if: steps.decide.outputs.published == 'true' && (steps.decide.outputs.renew_snapshot == 'true' || steps.decide.outputs.renew_timestamp == 'true')
+        if: steps.decide.outputs.renew_needed == 'true'
         run: |
           mode=$(python3 - <<'EOF'
           import json
@@ -148,7 +153,7 @@ jobs:
           python3 scripts/tuf_publish.py assemble "${args[@]}"
 
       - name: Check monotonic TUF versions and preserved panel before upload
-        if: steps.decide.outputs.published == 'true' && (steps.decide.outputs.renew_snapshot == 'true' || steps.decide.outputs.renew_timestamp == 'true')
+        if: steps.decide.outputs.renew_needed == 'true'
         run: |
           mode=$(python3 - <<'EOF'
           import json
@@ -180,18 +185,81 @@ jobs:
           fi
           python3 scripts/tuf_publish.py check-publish "${args[@]}"
 
+      - name: Upload post-deploy verification inputs
+        if: steps.decide.outputs.renew_needed == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: renew-verification-${{ github.run_attempt }}
+          path: |
+            /tmp/tuf-prev-state.json
+            /tmp/tuf-prev-cache/
+            /tmp/tuf-expected.json
+            /tmp/panel-preserved.json
+          if-no-files-found: error
+          retention-days: 1
+
       - name: Upload Pages artifact
-        if: steps.decide.outputs.published == 'true' && (steps.decide.outputs.renew_snapshot == 'true' || steps.decide.outputs.renew_timestamp == 'true')
+        if: steps.decide.outputs.renew_needed == 'true'
         uses: actions/upload-pages-artifact@v3
         with:
+          name: github-pages-${{ github.run_attempt }}
           path: dist
 
+  deploy:
+    needs: renew
+    if: needs.renew.outputs.renew_needed == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Require a Pages artifact from this attempt
+        if: github.run_attempt != needs.renew.outputs.upload_attempt
+        run: |
+          echo "::error::请从 main 发起新的 Renew online roles 运行，以重新获取线上基线并签名。"
+          exit 1
+
       - name: Deploy to GitHub Pages
-        if: steps.decide.outputs.published == 'true' && (steps.decide.outputs.renew_snapshot == 'true' || steps.decide.outputs.renew_timestamp == 'true')
+        id: deployment
         uses: actions/deploy-pages@v4
+        with:
+          artifact_name: github-pages-${{ github.run_attempt }}
+
+  verify-and-alert:
+    needs: [renew, deploy]
+    if: ${{ !cancelled() && needs.renew.result == 'success' && needs.renew.outputs.published == 'true' && (needs.deploy.result == 'success' || needs.renew.outputs.renew_needed == 'false') }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        if: needs.deploy.result == 'success'
+
+      - name: Check out lumichera_plugins_control (pinned)
+        if: needs.deploy.result == 'success'
+        uses: actions/checkout@v4
+        with:
+          repository: Lumichera/lumichera_plugins_control
+          ref: 6e284a97f2f67c1284c8c25837d68218c312c772
+          path: plugins-control
+          persist-credentials: false
+
+      - name: Install verification tooling
+        if: needs.deploy.result == 'success'
+        run: pip install tuf
+
+      - name: Download post-deploy verification inputs
+        if: needs.deploy.result == 'success'
+        uses: actions/download-artifact@v4
+        with:
+          name: renew-verification-${{ needs.renew.outputs.upload_attempt }}
+          path: /tmp
 
       - name: Verify published site online
-        if: steps.decide.outputs.published == 'true' && (steps.decide.outputs.renew_snapshot == 'true' || steps.decide.outputs.renew_timestamp == 'true')
+        if: needs.deploy.result == 'success'
+        env:
+          RENEW_SNAPSHOT: ${{ needs.renew.outputs.renew_snapshot }}
         run: |
           mode=$(python3 - <<'EOF'
           import json
@@ -214,7 +282,7 @@ jobs:
             --require-root-unchanged
             --require-targets-unchanged
           )
-          if [ "${{ steps.decide.outputs.renew_snapshot }}" = "true" ]; then
+          if [ "$RENEW_SNAPSHOT" = "true" ]; then
             args+=(--require-snapshot-bump)
           else
             args+=(--require-snapshot-unchanged)
@@ -234,15 +302,17 @@ jobs:
           exit 1
 
       - name: Expiry alerts for targets and root
-        if: steps.decide.outputs.published == 'true'
+        env:
+          TARGETS_DAYS: ${{ needs.renew.outputs.targets_days }}
+          ROOT_DAYS: ${{ needs.renew.outputs.root_days }}
         run: |
           fail=0
-          if python3 -c "exit(0 if float('${{ steps.decide.outputs.targets_days }}') <= 30 else 1)"; then
-            echo "::error::targets 距到期 <= 30 天（剩余 ${{ steps.decide.outputs.targets_days }} 天）：请维护者手动运行 Sign and publish 续签 targets。"
+          if python3 -c 'import sys; exit(0 if float(sys.argv[1]) <= 30 else 1)' "$TARGETS_DAYS"; then
+            echo "::error::targets 距到期 <= 30 天（剩余 $TARGETS_DAYS 天）：请维护者手动运行 Sign and publish 续签 targets。"
             fail=1
           fi
-          if python3 -c "exit(0 if float('${{ steps.decide.outputs.root_days }}') <= 90 else 1)"; then
-            echo "::error::root 距到期 <= 90 天（剩余 ${{ steps.decide.outputs.root_days }} 天）：请启动离线根轮换仪式。"
+          if python3 -c 'import sys; exit(0 if float(sys.argv[1]) <= 90 else 1)' "$ROOT_DAYS"; then
+            echo "::error::root 距到期 <= 90 天（剩余 $ROOT_DAYS 天）：请启动离线根轮换仪式。"
             fail=1
           fi
           exit $fail
