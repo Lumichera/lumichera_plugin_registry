@@ -6,7 +6,10 @@ name: Renew online roles
 # 剩余 < 3 天即续签（snapshot 续签后 timestamp 必须跟着重签）。targets
 # （90 天）距到期 <= 30 天、root 距到期 <= 90 天时，在续签完成后让工作流
 # 失败以告警维护者（targets 人工续签、root 离线轮换，都不在此处执行）。
-# 工具：go-tuf CLI v0.7.0 + scripts/tuf_publish.py；与签名发布串行。
+# 完整面板保留：以受信根核实当前 targets 是否签有 panel-manifest.json，若已签
+# 清单则按清单完整下载并校验全部面板资源（含旧 panel.json），任何缺失或字节
+# 不符即中止部署；仅当无签名清单且双入口均明确返回 404 时才按旧站模式继续。
+# 外部控制仓库检出置于密钥物化之前且关闭凭据持久化。与签名发布串行。
 
 on:
   schedule:
@@ -66,6 +69,15 @@ jobs:
         if: steps.decide.outputs.published == 'false'
         run: echo "::warning::站点尚无发布，续签跳过。先手动运行 Sign and publish 完成首次发布。"
 
+      - name: Check out lumichera_plugins_control (pinned)
+        if: steps.decide.outputs.published == 'true' && (steps.decide.outputs.renew_snapshot == 'true' || steps.decide.outputs.renew_timestamp == 'true')
+        uses: actions/checkout@v4
+        with:
+          repository: Lumichera/lumichera_plugins_control
+          ref: 6e284a97f2f67c1284c8c25837d68218c312c772
+          path: plugins-control
+          persist-credentials: false
+
       - name: Materialize snapshot/timestamp keys from secrets
         if: steps.decide.outputs.published == 'true' && (steps.decide.outputs.renew_snapshot == 'true' || steps.decide.outputs.renew_timestamp == 'true')
         env:
@@ -83,8 +95,22 @@ jobs:
           python3 scripts/tuf_publish.py fetch
           --base-url "$SITE_BASE"
           --repo-dir "$TUF_REPO"
+          --trusted-root tuf/1.root.json
+          --allow-expired-recovery
           --state-out /tmp/tuf-prev-state.json
           --client-cache-dir /tmp/tuf-prev-cache
+
+      - name: Preserve live panel artifacts
+        if: steps.decide.outputs.published == 'true' && (steps.decide.outputs.renew_snapshot == 'true' || steps.decide.outputs.renew_timestamp == 'true')
+        run: >
+          python3 scripts/tuf_publish.py preserve-panel
+          --base-url "$SITE_BASE"
+          --repo-dir "$TUF_REPO"
+          --out panel-preserved
+          --state-out /tmp/panel-preserved.json
+          --trusted-root tuf/1.root.json
+          --allow-expired-recovery
+          --control-dir plugins-control
 
       - name: Re-sign online roles
         if: steps.decide.outputs.published == 'true' && (steps.decide.outputs.renew_snapshot == 'true' || steps.decide.outputs.renew_timestamp == 'true')
@@ -100,21 +126,59 @@ jobs:
           tuf timestamp --expires=3
           tuf commit
 
-      - name: Check monotonic TUF versions
+      - name: Assemble site (preserve panel and legacy panel.json)
         if: steps.decide.outputs.published == 'true' && (steps.decide.outputs.renew_snapshot == 'true' || steps.decide.outputs.renew_timestamp == 'true')
         run: |
-          args=(--repo-dir "$TUF_REPO" --prev-state /tmp/tuf-prev-state.json)
+          mode=$(python3 - <<'EOF'
+          import json
+          with open('/tmp/panel-preserved.json', encoding='utf-8') as f:
+              d = json.load(f)
+          m = d.get('mode')
+          h = d.get('has_full_panel')
+          if not ((m == 'full' and h is True) or (m == 'legacy' and h is False)):
+              raise SystemExit(f'非法的保留面板状态文件: {d!r}')
+          print(m)
+          EOF
+          )
+          rm -rf dist
+          args=(--repo-dir "$TUF_REPO" --dist dist --panel-dir panel-preserved)
+          if [ "$mode" = "full" ]; then
+            args+=(--control-dir plugins-control)
+          fi
+          python3 scripts/tuf_publish.py assemble "${args[@]}"
+
+      - name: Check monotonic TUF versions and preserved panel before upload
+        if: steps.decide.outputs.published == 'true' && (steps.decide.outputs.renew_snapshot == 'true' || steps.decide.outputs.renew_timestamp == 'true')
+        run: |
+          mode=$(python3 - <<'EOF'
+          import json
+          with open('/tmp/panel-preserved.json', encoding='utf-8') as f:
+              d = json.load(f)
+          m = d.get('mode')
+          h = d.get('has_full_panel')
+          if not ((m == 'full' and h is True) or (m == 'legacy' and h is False)):
+              raise SystemExit(f'非法的保留面板状态文件: {d!r}')
+          print(m)
+          EOF
+          )
+          args=(
+            --repo-dir "$TUF_REPO"
+            --prev-state /tmp/tuf-prev-state.json
+            --expected-prev-mode fetched
+            --require-root-unchanged
+            --require-targets-unchanged
+            --trusted-root tuf/1.root.json
+            --expected-out /tmp/tuf-expected.json
+          )
           if [ "${{ steps.decide.outputs.renew_snapshot }}" = "true" ]; then
             args+=(--require-snapshot-bump)
+          else
+            args+=(--require-snapshot-unchanged)
+          fi
+          if [ "$mode" = "full" ]; then
+            args+=(--panel-dir dist --control-dir plugins-control --require-nojekyll)
           fi
           python3 scripts/tuf_publish.py check-publish "${args[@]}"
-
-      - name: Assemble site (keep current panel.json)
-        if: steps.decide.outputs.published == 'true' && (steps.decide.outputs.renew_snapshot == 'true' || steps.decide.outputs.renew_timestamp == 'true')
-        run: |
-          mkdir -p dist
-          curl -fsS "$SITE_BASE/panel.json" -o dist/panel.json || echo "::warning::线上 panel.json 取不到，续签站点将缺少面板数据"
-          python3 scripts/tuf_publish.py assemble --repo-dir "$TUF_REPO" --dist dist
 
       - name: Upload Pages artifact
         if: steps.decide.outputs.published == 'true' && (steps.decide.outputs.renew_snapshot == 'true' || steps.decide.outputs.renew_timestamp == 'true')
@@ -129,9 +193,36 @@ jobs:
       - name: Verify published site online
         if: steps.decide.outputs.published == 'true' && (steps.decide.outputs.renew_snapshot == 'true' || steps.decide.outputs.renew_timestamp == 'true')
         run: |
-          args=(--base-url "$SITE_BASE" --root tuf/1.root.json --prev-state /tmp/tuf-prev-state.json --prev-metadata-dir /tmp/tuf-prev-cache)
+          mode=$(python3 - <<'EOF'
+          import json
+          with open('/tmp/panel-preserved.json', encoding='utf-8') as f:
+              d = json.load(f)
+          m = d.get('mode')
+          h = d.get('has_full_panel')
+          if not ((m == 'full' and h is True) or (m == 'legacy' and h is False)):
+              raise SystemExit(f'非法的保留面板状态文件: {d!r}')
+          print(m)
+          EOF
+          )
+          args=(
+            --base-url "$SITE_BASE"
+            --root tuf/1.root.json
+            --prev-state /tmp/tuf-prev-state.json
+            --expected-prev-mode fetched
+            --prev-metadata-dir /tmp/tuf-prev-cache
+            --expected-state /tmp/tuf-expected.json
+            --require-root-unchanged
+            --require-targets-unchanged
+          )
           if [ "${{ steps.decide.outputs.renew_snapshot }}" = "true" ]; then
             args+=(--require-snapshot-bump)
+          else
+            args+=(--require-snapshot-unchanged)
+          fi
+          if [ "$mode" = "full" ]; then
+            args+=(--panel-mode required --control-dir plugins-control)
+          else
+            args+=(--panel-mode none)
           fi
           for i in 1 2 3 4 5 6; do
             if python3 scripts/tuf_publish.py verify "${args[@]}"; then

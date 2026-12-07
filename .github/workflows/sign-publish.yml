@@ -2,13 +2,17 @@ name: Sign and publish
 
 # 签名发布：在受保护环境 signing 中执行，需人工批准（总修订计划 §2.2）。
 # 只读受保护分支已合并的记录；签名前复核实际附件（大小、SHA-256、Release/
-# Asset ID）与登记一致。批准记录 = 本次运行的环境审批 + reason 输入；
-# 本流程把登记 approved 置 true（工作区内供建目录，运行成功后另开 PR 持久化）。
+# Asset ID）与登记一致，并复用同一次复核缓存的 ZIP 提取签名图标。批准记录 =
+# 本次运行的环境审批 + reason 输入；本流程把登记 approved 置 true（工作区内
+# 供建目录，运行成功后另开 PR 持久化）。
 # 工具选型（2026-12-02 定）：go-tuf 官方 CLI v0.7.0（与离线根密钥仪式同一
-# 工具链）+ scripts/tuf_publish.py（状态拉回/组装/线上验签）。一致性快照开启。
+# 工具链）+ scripts/tuf_publish.py + 固定版本 lumichera_plugins_control
+# （生成与验证完整静态只读面板）。一致性快照开启；panel-manifest.json 随
+# catalog.json、revocations.json 与图标同次由 targets 角色签名。
 # 密钥底线：targets 密钥只来自受保护环境 secrets；snapshot/timestamp 用
-# 仓库级 secrets；root 私钥离线，永不进 CI。发布后从线上以 tuf/1.root.json
-# 为信任根做一次完整客户端验签，确认对象都可取才算成功。
+# 仓库级 secrets；root 私钥离线，永不进 CI。外部仓库检出置于密钥物化之前
+# 且关闭凭据持久化。发布后从线上以 tuf/1.root.json 为信任根用新/旧缓存
+# 客户端验证本次预期批次，并按签名清单逐文件核对线上完整面板。
 
 on:
   workflow_dispatch:
@@ -48,6 +52,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Check out lumichera_plugins_control (pinned)
+        if: inputs.persist_approved_only != true
+        uses: actions/checkout@v4
+        with:
+          repository: Lumichera/lumichera_plugins_control
+          ref: 6e284a97f2f67c1284c8c25837d68218c312c772
+          path: plugins-control
+          persist-credentials: false
+
       - uses: actions/setup-go@v5
         with:
           go-version: "1.23"
@@ -74,7 +87,7 @@ jobs:
 
       - name: Re-verify release assets against registrations
         if: inputs.persist_approved_only != true
-        run: python3 scripts/tuf_publish.py verify-assets
+        run: python3 scripts/tuf_publish.py verify-assets --cache-dir /tmp/verified-assets
 
       - name: Mark approved in working copy
         if: inputs.persist_approved_only != true
@@ -84,9 +97,41 @@ jobs:
           python3 -c "import json; open('/tmp/flip_needed','w').write('\n'.join(json.load(open('flip.json'))['flipped_files']))"
           mkdir -p /tmp/flipped && cp registry/plugins/*.yaml /tmp/flipped/
 
-      - name: Build catalog, revocations and panel artifacts
+      - name: Build catalog, revocations and legacy panel artifacts
         if: inputs.persist_approved_only != true
-        run: python3 scripts/build_catalog.py
+        run: >
+          python3 scripts/build_catalog.py
+          --verified-assets-dir /tmp/verified-assets
+          --no-download
+
+      - name: Build static panel into staging directory
+        if: inputs.persist_approved_only != true
+        env:
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: |
+          rm -rf panel-staging
+          args=(
+            --catalog dist/targets/catalog.json
+            --revocations dist/targets/revocations.json
+            --output-dir panel-staging
+            --registry-repo "https://github.com/${GITHUB_REPOSITORY}"
+            --published-at "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          )
+          if [ -d dist/targets/icons ]; then
+            args+=(--icons-dir dist/targets/icons)
+          fi
+          PYTHONPATH=plugins-control python3 -m app.cli build-panel "${args[@]}"
+
+      - name: Verify staged panel and build signed panel manifest target
+        if: inputs.persist_approved_only != true
+        run: >
+          python3 scripts/tuf_publish.py build-panel-manifest
+          --panel-dir panel-staging
+          --catalog dist/targets/catalog.json
+          --revocations dist/targets/revocations.json
+          --legacy-panel dist/panel.json
+          --control-dir plugins-control
+          --out dist/targets/panel-manifest.json
 
       - name: Materialize online role keys from secrets
         if: inputs.persist_approved_only != true
@@ -108,9 +153,21 @@ jobs:
         run: |
           args=(--base-url "$SITE_BASE" --repo-dir "$TUF_REPO" --state-out /tmp/tuf-prev-state.json --client-cache-dir /tmp/tuf-prev-cache)
           if [ "${BOOTSTRAP}" = "true" ]; then
+            expected_prev_mode=bootstrap
             args+=(--bootstrap-root tuf/1.root.json)
+          else
+            expected_prev_mode=fetched
+            args+=(--trusted-root tuf/1.root.json --allow-expired-recovery)
           fi
           python3 scripts/tuf_publish.py fetch "${args[@]}"
+          python3 - "$expected_prev_mode" <<'EOF'
+          import json, sys
+          expected = sys.argv[1]
+          with open('/tmp/tuf-prev-state.json', encoding='utf-8') as f:
+              state = json.load(f)
+          if state.get('mode') != expected:
+              raise SystemExit(f"签名前基线模式不符：期望 {expected!r}，实际 {state.get('mode')!r}")
+          EOF
 
       - name: Stage targets and sign
         if: inputs.persist_approved_only != true
@@ -126,20 +183,59 @@ jobs:
           tuf timestamp --expires=3
           tuf commit
 
-      - name: Check monotonic TUF versions and revisions
+      - name: Check monotonic TUF versions, revisions and panel batch
         if: inputs.persist_approved_only != true
-        run: >
-          python3 scripts/tuf_publish.py check-publish
-          --repo-dir "$TUF_REPO"
-          --prev-state /tmp/tuf-prev-state.json
-          --require-targets-bump
-          --require-snapshot-bump
-          --catalog dist/targets/catalog.json
-          --revocations dist/targets/revocations.json
+        env:
+          BOOTSTRAP: ${{ inputs.bootstrap }}
+        run: |
+          if [ "${BOOTSTRAP}" = "true" ]; then
+            expected_prev_mode=bootstrap
+          else
+            expected_prev_mode=fetched
+          fi
+          python3 scripts/tuf_publish.py check-publish \
+            --repo-dir "$TUF_REPO" \
+            --prev-state /tmp/tuf-prev-state.json \
+            --expected-prev-mode "$expected_prev_mode" \
+            --require-targets-bump \
+            --require-snapshot-bump \
+            --catalog dist/targets/catalog.json \
+            --revocations dist/targets/revocations.json \
+            --panel-dir panel-staging \
+            --legacy-panel dist/panel.json \
+            --control-dir plugins-control \
+            --trusted-root tuf/1.root.json \
+            --expected-out /tmp/tuf-expected.json
 
       - name: Assemble site
         if: inputs.persist_approved_only != true
-        run: python3 scripts/tuf_publish.py assemble --repo-dir "$TUF_REPO" --dist dist
+        run: >
+          python3 scripts/tuf_publish.py assemble
+          --repo-dir "$TUF_REPO"
+          --dist dist
+          --panel-dir panel-staging
+          --control-dir plugins-control
+
+      - name: Re-verify assembled Pages artifact before upload
+        if: inputs.persist_approved_only != true
+        env:
+          BOOTSTRAP: ${{ inputs.bootstrap }}
+        run: |
+          if [ "${BOOTSTRAP}" = "true" ]; then
+            expected_prev_mode=bootstrap
+          else
+            expected_prev_mode=fetched
+          fi
+          python3 scripts/tuf_publish.py check-publish \
+            --repo-dir "$TUF_REPO" \
+            --prev-state /tmp/tuf-prev-state.json \
+            --expected-prev-mode "$expected_prev_mode" \
+            --require-targets-bump \
+            --require-snapshot-bump \
+            --panel-dir dist \
+            --control-dir plugins-control \
+            --require-nojekyll \
+            --trusted-root tuf/1.root.json
 
       - name: Upload Pages artifact
         if: inputs.persist_approved_only != true
@@ -156,15 +252,31 @@ jobs:
         if: inputs.persist_approved_only != true
         env:
           PAGE_URL: ${{ steps.deployment.outputs.page_url }}
+          BOOTSTRAP: ${{ inputs.bootstrap }}
         run: |
           echo "Deployed to: ${PAGE_URL}"
+          if [ "${BOOTSTRAP}" = "true" ]; then
+            expected_prev_mode=bootstrap
+          else
+            expected_prev_mode=fetched
+          fi
           for i in 1 2 3 4 5 6; do
-            if python3 scripts/tuf_publish.py verify --base-url "$SITE_BASE" --root tuf/1.root.json --prev-state /tmp/tuf-prev-state.json --prev-metadata-dir /tmp/tuf-prev-cache --require-targets-bump --require-snapshot-bump; then
+            if python3 scripts/tuf_publish.py verify \
+              --base-url "$SITE_BASE" \
+              --root tuf/1.root.json \
+              --prev-state /tmp/tuf-prev-state.json \
+              --expected-prev-mode "$expected_prev_mode" \
+              --prev-metadata-dir /tmp/tuf-prev-cache \
+              --expected-state /tmp/tuf-expected.json \
+              --require-targets-bump \
+              --require-snapshot-bump \
+              --panel-mode required \
+              --control-dir plugins-control; then
               exit 0
             fi
             sleep 20
           done
-          echo "::error::线上验签探测失败"
+          echo "::error::线上验签或完整面板探测失败"
           exit 1
 
       - name: Verify live site and prepare approved flags (persist_approved_only)
