@@ -37,7 +37,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: Lumichera/lumichera_plugins_control
-          ref: b2dd8fb680e5cc472a421af6370673395bc83a78
+          ref: 6e284a97f2f67c1284c8c25837d68218c312c772
           path: plugins-control
           persist-credentials: false
 
