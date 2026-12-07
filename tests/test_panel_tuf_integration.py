@@ -1489,7 +1489,7 @@ class PanelAndTufIntegrationTests(unittest.TestCase):
                 )
 
         # 核对工作流固定提交、外部检出置于密钥物化前且 persist-credentials: false
-        pinned_panel_sha = "b2dd8fb680e5cc472a421af6370673395bc83a78"
+        pinned_panel_sha = "6e284a97f2f67c1284c8c25837d68218c312c772"
         for wf_name in ("sign-publish.yml", "renew.yml"):
             wf_path = REPO_ROOT / ".github" / "workflows" / wf_name
             wf = yaml.safe_load(wf_path.read_text(encoding="utf-8"))
