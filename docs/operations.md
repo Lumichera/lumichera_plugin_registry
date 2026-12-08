@@ -41,13 +41,13 @@
 
 - 正式发布由 `sign-publish.yml` 复用同一次 `verify-assets --cache-dir` 已复核的 ZIP 提取合规 PNG 图标（写入签名目录 `plugin.icon`：`icons/<sha256>.png` + `sha256`，同时保留旧 `panel.json` 的 `targets/icons/<sha256>.png` 及 `targets/icons/` 无前缀别名），构建完整静态面板，并在签名前生成 `panel-manifest.json`（`format: "lumichera-registry-panel-manifest/1"`、`schema_version: 1`）随 `catalog.json`、`revocations.json` 与图标同次由 `targets` 角色签名。
 - 清单按路径字典序记录全部公开面板文件（`index.html`、`panel-config.json`、`assets/panel.css`、`assets/panel.js`、`assets/placeholder-icon.svg`、`data/*.json`、合规图标和旧 `panel.json`）的精确字节长度与 SHA-256；`.nojekyll` 由组装阶段确保存在并在本地核对，线上验收不依赖访问隐藏文件。
-- 通过信任根本地读取并验证线上签名清单：
+- 从仓库根目录使用信任根验证线上签名清单。`--control-dir` 指向按面板 CI 固定提交检出的仓库外目录。[本地校验](../README.md#本地校验)
   ```bash
   python3 scripts/tuf_publish.py verify \
     --base-url https://lumichera.github.io/lumichera_plugin_registry \
     --root tuf/1.root.json \
     --panel-mode required \
-    --control-dir plugins-control
+    --control-dir ../lumichera_plugins_control
   ```
   或先拉回本地仓后读取已提交目标：
   ```bash
@@ -80,11 +80,10 @@
 
 ## 离线回归测试记录
 
-独立只读 CI（`.github/workflows/panel-ci.yml`）与本地离线回归命令：
+本地运行离线回归时，从仓库根目录执行以下命令。`PLUGINS_CONTROL_DIR` 指向按独立只读 CI 固定提交检出的仓库外目录。[面板与 TUF CI](../.github/workflows/panel-ci.yml)
 
 ```bash
-PLUGINS_CONTROL_DIR=<pinned-lumichera_plugins_control-b2dd8fb> \
-  python3 -m unittest discover -s tests -v
+PLUGINS_CONTROL_DIR=../lumichera_plugins_control python3 -m unittest discover -s tests -v
 ```
 
 2026-12-07 实测通过结果（使用固定上游 `b2dd8fb680e5cc472a421af6370673395bc83a78`、本地 `go-tuf` CLI、`python-tuf 7.0.1` 与本机 HTTP 服务）：
@@ -94,29 +93,22 @@ PLUGINS_CONTROL_DIR=<pinned-lumichera_plugins_control-b2dd8fb> \
 
 ## 试点验收（按顺序确认）
 
-验收状态（2026-12-07 核对）：第 1–3 项已实测通过；第 4 项的签名验证与
-定时续签在跑，合法根轮换已离线回归验证、生产根轮换未演练；第 5 项须区分
-旧版线上摘要、离线验证与完整面板上线——当前公开 Pages 仅旧摘要 `panel.json`
-返回 200（对应线上 `1 / 1`），根路径/`index.html`/`panel-config.json` 仍为
-404，完整静态面板待首次受保护环境部署上线，图标占位回退已在离线回归用例
-验证；第 6 项未验；测试撤销演练未做（见下方清单）。
+第 1–3 项已实测通过。第 4 项的线上验签与定时续签在运行，合法根轮换已通过离线回归，生产根轮换待演练。2026-12-08 复核第 5 项时，公开 Pages 已提供完整静态面板，线上 TUF 验签通过。第 6 项及测试撤销的服务端演练待验证。
 
-1. Release 真实可下载；候选 PR 检查自动运行（发现流程用 GitHub App 令牌开 PR，默认 `GITHUB_TOKEN` 开的 PR 不会自动触发必需检查）。【已验：Discover 经 App 令牌运行，候选 PR 的必需检查自动触发】
+1. Release 真实可下载，候选 PR 检查自动运行。发现流程使用 GitHub App 令牌创建 PR。以默认 `GITHUB_TOKEN` 创建的 PR 须经审批才会运行必需检查。【已验：Discover 经 App 令牌创建 PR，必需检查自动运行】
 2. 未审批版本不出现在目录；草稿、标签不一致、平台冲突、宿主区间相接重叠、Unix 可执行位缺失、错包都不能通过发布。【已验：目录只收已批准版本，登记与验包负例均被拦截】
 3. 重复发现同一制品保持幂等；同版本换包被拒绝并告警。【已验：Discover 重复运行无变化，换包被登记校验与附件身份核对拒绝】
 4. 签名产物可从 Pages 验证；无新 Release 时可定时续签；部署中断可恢复；持旧信任根的 服务端 可跨多个根版本逐级轮换。【部分已验：线上验签与每日续签在跑；`1 -> 2` 根轮换已离线回归验证，生产根轮换未演练】
-5. 图标摘要错误时面板显示占位图；面板与签名目录一致且无需登录。【分层状态：旧摘要 `panel.json` 线上公开可用且与当前 `1 / 1` 一致；完整静态面板（`/`、`index.html`、`panel-config.json`）与占位回退行为已离线验证，完整面板线上首次部署待合并后在 `signing` 环境审批执行（当前两款已登记插件均具合规 PNG 图标，首发页面预计均展示真实图标，占位回退以离线用例为证）】
+5. 图标摘要错误时面板显示占位图；面板与签名目录一致且无需登录。【已验：公开入口可访问，完整面板、旧摘要 `panel.json` 与两款插件的图标均通过线上验签；占位回退已通过离线回归】
 6. 真实 服务端 可独立安装（插件中心停机时仍可浏览、安装、更新）。【未验】
 
 之后用一条测试撤销规则演练：审批 → 签名 → 服务端 阻断 → 重启后的持久化。【未做】
 
-### 完整面板首次受保护环境上线验收记录项（待执行）
+### 完整面板上线验收记录
 
-合并至 `main` 后，维护者在受保护环境 `signing` 审批运行 `Sign and publish`（`bootstrap=false`、`persist_approved_only=false`），并逐项记录：
-
-- [ ] 线上 `verify --expected-state ... --panel-mode required --control-dir plugins-control` 通过，且浏览器访问公开 Pages 根路径、`/index.html`、`/panel-config.json`、`/panel.json` 均返回 200。
-- [ ] 页面状态栏与 `data/catalog.json` / `data/revocations.json` 明确显示实际修订 `2 / 2`，`rev-drill-001` 在撤销清单视图及 `data/revocations.json` 中可见，两款插件图标按签名目录正常展示，本地控制侧 `sync-preview` 核对一致。
-- [ ] 等待后续满足续签阈值的真实自动续签运行（未达阈值的手动触发不作为证据），记录该次运行的 TUF 版本推进、未重签角色原始字节原样保留与完整面板在线验签通过结果。
+- [x] 2026-12-08 复核时，公开 Pages 的根路径、`/index.html`、`/panel-config.json` 和 `/panel.json` 均返回 HTTP 200。使用 `tuf/1.root.json`、`--panel-mode required` 和面板 CI 固定版本的控制仓库验签，12 个面板文件与 2 个兼容图标别名全部通过。公开数据中的目录与撤销修订均为 `2`，撤销清单包含 `rev-drill-001`。
+- [ ] 核对首次部署工作流的 `--expected-state` 批次验签记录，并完成浏览器页面状态栏、撤销清单视图、插件图标及本地控制侧 `sync-preview` 核对。
+- [ ] 在满足续签阈值的自动续签运行中，记录 TUF 版本推进、未重签角色的原始字节保留情况及完整面板线上验签结果。
 
 ## 上线前检查清单
 
