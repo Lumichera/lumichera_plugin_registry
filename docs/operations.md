@@ -57,7 +57,8 @@
 ### 3. 识别实际部署批次
 
 - 每次 `check-publish --expected-out /tmp/tuf-expected.json` 会导出本次候选批次的精确角色版本（`root` / `targets` / `snapshot` / `timestamp`）及 `catalog.json`、`revocations.json`、`panel-manifest.json` 的 `size` / `sha256` / `sha512`。
-- 部署后线上验收（`verify --expected-state /tmp/tuf-expected.json`）同时用全新客户端与旧缓存客户端核对线上实际返回的角色版本与目标摘要；若 Pages CDN 仍返回上一批次，验收失败并等待重试。
+- 签名发布和在线续签都在上传作业成功后才启动独立的 `deploy` 作业，避免 Pages 在同一作业内过早查询产物。部署仅使用当前运行尝试上传的产物。部署失败时，请从 `main` 发起新运行，重新获取线上基线并生成签名批次。
+- 部署后线上验收（`verify --expected-state /tmp/tuf-expected.json`）使用上传作业保存的预期状态与旧客户端缓存，同时用全新客户端与旧缓存客户端核对线上实际返回的角色版本与目标摘要；若 Pages CDN 仍返回上一批次，验收失败并等待重试。
 - 人工核对线上当前实际部署批次时，可依次查看：
   1. `GET /metadata/timestamp.json` → `snapshot.json` 版本 → `GET /metadata/<N>.snapshot.json` → `targets.json` 版本 → `GET /metadata/<M>.targets.json` 中各目标的 `hashes`；
   2. `GET /panel-config.json` 中的 `integrity.catalog` / `integrity.revocations` 摘要是否与已签名目标逐字节一致，及页面状态栏显示的目录／撤销修订号。

@@ -32,10 +32,7 @@ on:
         default: false
 
 permissions:
-  contents: write # 仅用于把 approved 标记提交到新分支开 PR，不直推受保护分支
-  pull-requests: write
-  pages: write
-  id-token: write
+  contents: read
 
 concurrency:
   group: pages # 发布与续签串行，避免元数据版本冲突
@@ -49,6 +46,8 @@ jobs:
   sign-publish:
     runs-on: ubuntu-latest
     environment: signing # 受保护环境：必需审批人，未批准不运行
+    outputs:
+      upload_attempt: ${{ github.run_attempt }}
     steps:
       - uses: actions/checkout@v4
 
@@ -62,6 +61,7 @@ jobs:
           persist-credentials: false
 
       - uses: actions/setup-go@v5
+        if: inputs.persist_approved_only != true
         with:
           go-version: "1.23"
 
@@ -80,7 +80,7 @@ jobs:
 
       - name: Install verification tooling (persist_approved_only)
         if: inputs.persist_approved_only == true
-        run: pip install pyyaml tuf
+        run: pip install pyyaml
 
       - name: Check registrations
         run: python3 scripts/check_registration.py registry/plugins/*.yaml
@@ -237,24 +237,84 @@ jobs:
             --require-nojekyll \
             --trusted-root tuf/1.root.json
 
+      - name: Upload post-deploy verification inputs
+        if: inputs.persist_approved_only != true
+        uses: actions/upload-artifact@v4
+        with:
+          name: publish-verification-${{ github.run_attempt }}
+          path: |
+            /tmp/tuf-prev-state.json
+            /tmp/tuf-prev-cache/
+            /tmp/tuf-expected.json
+            /tmp/flip_needed
+            /tmp/flipped/
+          if-no-files-found: error
+          retention-days: 1
+
       - name: Upload Pages artifact
         if: inputs.persist_approved_only != true
         uses: actions/upload-pages-artifact@v3
         with:
+          name: github-pages-${{ github.run_attempt }}
           path: dist
+
+  deploy:
+    needs: sign-publish
+    if: inputs.persist_approved_only != true
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Require a Pages artifact from this attempt
+        if: github.run_attempt != needs.sign-publish.outputs.upload_attempt
+        run: |
+          echo "::error::请从 main 发起新的 Sign and publish 运行，以重新获取线上基线并签名。"
+          exit 1
 
       - name: Deploy to GitHub Pages
         id: deployment
-        if: inputs.persist_approved_only != true
         uses: actions/deploy-pages@v4
+        with:
+          artifact_name: github-pages-${{ github.run_attempt }}
+
+  verify-and-persist:
+    needs: [sign-publish, deploy]
+    if: ${{ !cancelled() && needs.sign-publish.result == 'success' && (inputs.persist_approved_only || needs.deploy.result == 'success') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # 仅用于把 approved 标记提交到新分支开 PR，不直推受保护分支
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check out lumichera_plugins_control (pinned)
+        if: inputs.persist_approved_only != true
+        uses: actions/checkout@v4
+        with:
+          repository: Lumichera/lumichera_plugins_control
+          ref: 6e284a97f2f67c1284c8c25837d68218c312c772
+          path: plugins-control
+          persist-credentials: false
+
+      - name: Install verification tooling
+        run: pip install pyyaml tuf
+
+      - name: Download post-deploy verification inputs
+        if: inputs.persist_approved_only != true
+        uses: actions/download-artifact@v4
+        with:
+          name: publish-verification-${{ needs.sign-publish.outputs.upload_attempt }}
+          path: /tmp
 
       - name: Verify published site online
         if: inputs.persist_approved_only != true
         env:
-          PAGE_URL: ${{ steps.deployment.outputs.page_url }}
           BOOTSTRAP: ${{ inputs.bootstrap }}
         run: |
-          echo "Deployed to: ${PAGE_URL}"
           if [ "${BOOTSTRAP}" = "true" ]; then
             expected_prev_mode=bootstrap
           else
