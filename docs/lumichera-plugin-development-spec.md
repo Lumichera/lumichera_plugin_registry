@@ -2,37 +2,37 @@
 
 **简体中文** | [English](./lumichera-plugin-development-spec.en.md)
 
-这份规范面向编写、测试和发布 Lumichera 扩展的开发者。插件 ZIP 格式和服务接口以目标 Lumichera 版本的 Manifest 与运行时实现为准。本项目的 `verify-release` 已支持 `release-assets.json` V1。官方 Registry 工作流的联调和上线状态以发布仓库的验收结果为准。
+本文面向负责开发、测试和发布 Lumichera 插件的人员。插件 ZIP 和服务接口要求，应以目标 Lumichera 版本的插件清单文件 `manifest.json` 及实际运行要求为准。本仓库的 `verify-release` 命令已支持第 1 版附件清单 `release-assets.json`。官方目录的自动检查和发布流程能否正式使用，请以发布仓库的验收结果为准。
 
-## 1. 选择扩展能力与运行模式
+## 1. 选择插件类型与运行模式
 
 | `type` | 能力 | 接入要点 |
 | --- | --- | --- |
-| `FaceDetect` | 人脸检测与特征提取 | `POST /detect_faces` 接收 `application/octet-stream` 图片字节，响应使用 `FD01` 二进制流，并带 `X-Face-Stream-Format: FD01`。 |
-| `ImageTextToVector` | 图文转向量 | `POST /image_to_vector` 接收 `application/octet-stream` 图片字节。`POST /text_to_vector` 接收含非空 `text` 的 JSON。成功响应为含 `vector` 的 JSON，向量为 512 维并做 L2 归一化。 |
-| `GeoDetect` | 经纬度逆地理编码 | 当前参考插件提供 `POST /reverse` 和 `POST /reverse/batch`，以 JSON 接收坐标，以 `Place` 返回地点信息，并要求 Bearer 和配对时登记的 `Origin`。 |
+| `FaceDetect` | 人脸检测与特征提取 | `POST /detect_faces` 接收 `application/octet-stream` 格式的图片数据，返回 `FD01` 格式的二进制数据，并在响应头中写入 `X-Face-Stream-Format: FD01`。 |
+| `ImageTextToVector` | 图文转向量 | `POST /image_to_vector` 接收 `application/octet-stream` 格式的图片数据。`POST /text_to_vector` 接收包含非空 `text` 字段的 JSON。成功时返回包含 `vector` 字段的 JSON；向量包含 512 个数值，按 L2 范数（通常的欧几里得长度）归一化，使向量长度为 1。 |
+| `GeoDetect` | 经纬度逆地理编码 | 当前参考插件提供 `POST /reverse` 和 `POST /reverse/batch`。请求用 JSON 传入坐标，响应以 `Place` 对象返回地点信息，字段定义见参考插件的 `docs/api.md`。请求必须带 HTTP Bearer 令牌（访问令牌），且请求头 `Origin`（请求来源）必须与登记服务时记录的值相同。 |
 
-上述三类为当前公开扩展能力。新增能力类型需要先在 Lumichera 后端 `lumichera_service` 定义和接入。`FD01` 帧格式见 [Lumichera 插件集成指南][host-expand]。`GeoDetect` 的完整请求、响应和认证规则以对应参考插件仓库的 `docs/api.md` 为准，发布前在目标服务端宿主上验证业务调用。
+目前公开的插件类型只有以上三种。新增类型前，必须先让 Lumichera 后端 `lumichera_service` 支持它。`FD01` 数据格式见 [Lumichera 插件集成指南][host-expand]。`GeoDetect` 的完整请求、响应和身份验证要求见对应参考插件仓库的 `docs/api.md`。发布前，须在目标版本的 Lumichera 上实际调用并检查业务接口。
 
 | `mode` | 适用场景 | 生命周期 |
 | --- | --- | --- |
-| `external` | 独立部署、跨主机、依赖 GPU 或大型模型的服务 | 部署方启停服务。进程启动后向 Lumichera 注册，由主程序探活并调度。 |
-| `managed` | 本地轻量、无需交互、可由 Lumichera 管理的受信任进程 | 主程序分配端口和会话令牌，负责拉起、停止和崩溃后的重试。首期托管认证平台为 `windows/amd64`。 |
+| `external` | 由部署方单独管理，可能运行在其他电脑上，或需要 GPU、大型模型的服务 | 部署方负责启动和停止服务。服务启动后向 Lumichera 登记；Lumichera 检查服务状态并转发请求。 |
+| `managed` | 运行在本机、体积较小、无需人工操作，并且可以交给 Lumichera 管理的可信程序 | Lumichera 分配端口和会话令牌，负责启动、停止程序，并在程序意外退出后重试。首批已验证可使用托管模式的平台为 `windows/amd64`。 |
 
-官方目录首批仅接入自有、受信任插件。需要大型依赖、系统权限或交互式安装的服务优先采用 `external`。
+首批官方目录只收录 Lumichera 自己开发并确认可信的插件。依赖大型模型或其他大型程序、需要额外系统权限，或需要人工完成安装的服务，优先采用 `external` 模式。
 
-## 2. 仓库、标识和 Manifest
+## 2. 仓库、插件标识和清单
 
-每个插件有独立仓库。仓库应提供 README、许可证或授权说明、构建方式、环境依赖、安装说明和版本变更记录。发布版应能从对应 Git tag 重建。配置样例使用占位值，真实令牌、模型凭据和 Lumichera 服务地址由部署环境提供。
+每个插件都应有自己的代码仓库。仓库应提供项目说明（README）、许可证或授权说明、构建方法、所需环境、安装说明和版本变更记录。发布版本应能根据对应的 Git 标签重新构建。配置示例中使用占位值；真实令牌、模型凭据和 Lumichera 服务地址由部署环境提供。
 
-- `id` 必须全局唯一且固定。长度不超过 128 字符，只允许 ASCII 字母、数字、下划线、连字符和点。禁止 `.`、`..` 和任何包含 `..` 的 ID。插件登记、ZIP、Registry 和 Lumichera 本地插件目录都使用同一个 ID。
-- `schema_version` 固定为整数 `1`，`kind` 固定为 `expand`。`type`、`mode` 必须与同 ID 的官方目录记录一致。变更类型或运行模式需要先与宿主和 Registry 维护方确定切换方案。
-- `name` 必填且不超过 32 UTF-8 字节。建议填写 `description`、`author` 和 `homepage`，包内图标用 `icon` 指定相对路径。官方目录使用合规 PNG，最多 1 MiB 且宽高均不超过 1024 像素。同一 Release 中各附件提供的合规 PNG 必须具有相同的 SHA-256。没有合规 PNG 时目录显示占位图。
-- 插件 ZIP 内 `manifest.version` 必填且非空。官方发布要求版本使用无 `v` 前缀、不带 `+build` 的 SemVer，如 `1.2.0` 或 `1.3.0-beta.1`。Git tag 使用小写 `v` 前缀。去掉 tag 的 `v` 后必须与 ZIP 内版本一致。GitHub Release 的 Pre-release 标记必须与版本是否带预发布后缀一致。草稿 Release 不进入审批。
-- `compatibility.os` 和 `compatibility.arch` 为字符串数组，省略、空数组或包含 `any` 表示该维度不限。`compatibility.min_service_version` 和 `compatibility.max_service_version` 是包含端点的服务端宿主版本范围，省略或留空表示该方向不限。Manifest 的宿主版本边界允许小写 `v` 前缀和 `+build` 元数据，制品清单的边界写法见第 5.2 节。制品声明的平台和版本范围必须包含在包内兼容范围内。仅声明已验证的平台。
-- `protocol_version` 是插件与 Lumichera Service 的通信协议版本。每个 ZIP 的 `manifest.json` 顶层都必须显式声明字符串 `"1"`。验包时去除首尾空白后精确匹配，省略、`null`、空串、纯空白、非字符串或 `"2"` / `"1.0"` 等不支持的值均会被拒绝。插件发布版本、宿主版本范围及健康响应中的模型版本各自独立，Plugin SDK 版本由插件项目的依赖清单管理。同一 Release 的所有 ZIP 必须使用相同的 `id`、`type`、`version`、`mode`、`schema_version`、`protocol_version` 和 `name`。
+- `id` 必须在所有插件中唯一，发布后不得更改。长度最多 128 个字符，只能使用 ASCII 英文字母（`A-Z`、`a-z`）、数字、下划线 `_`、连字符 `-` 和点 `.`。不得使用 `.`、`..`，也不得在 ID 中包含连续的两个点 `..`。插件登记信息、ZIP、官方目录和 Lumichera 本地插件目录必须使用同一个 ID。
+- `schema_version` 必须是整数 `1`，`kind` 必须是 `expand`。`type` 和 `mode` 必须与官方目录中相同 ID 的记录一致。若要更改插件类型或运行模式，须先和 Lumichera 主程序及官方目录维护人员商定迁移办法。
+- `name` 必填，最多 32 个 UTF-8 字节。建议填写 `description`（说明）、`author`（作者）和 `homepage`（主页）。如 ZIP 中包含图标，使用 `icon` 填写图标在 ZIP 内的相对路径。官方目录接受的 PNG 图标不得超过 1 MiB，宽和高都不得超过 1024 像素。同一 GitHub 发布页面中的 PNG 图标必须是相同文件（SHA-256 文件校验值相同）。没有符合要求的 PNG 图标时，目录会显示默认图标。
+- 每个插件 ZIP 的 `manifest.version` 都必填且不能为空。版本号使用 SemVer（语义化版本号），不得带 `v` 前缀或 `+build` 构建信息，例如 `1.2.0`、`1.3.0-beta.1`。Git 标签必须以小写 `v` 开头；去掉这个 `v` 后，标签版本必须与 ZIP 中的版本一致。GitHub 发布页面的“Pre-release（预发布版）”选项必须与版本号是否带 `-beta.1` 之类的预发布标记一致。处于草稿状态的发布不会进入审批。
+- `compatibility.os` 和 `compatibility.arch` 都是字符串数组，用来填写支持的操作系统和 CPU 架构。省略字段、填写空数组或包含 `any`，表示这一项不限制平台。`compatibility.min_service_version` 和 `compatibility.max_service_version` 分别设置 Lumichera 的最低和最高版本；边界值也算在支持范围内。省略或留空表示不设该方向的限制。在 `manifest.json` 中，边界值可以带小写 `v` 前缀和 `+build`；`release-assets.json` 的写法见第 5.2 节。附件清单中填写的平台和 Lumichera 版本范围不得超出插件清单声明的范围。只填写已经实际验证过的平台。
+- `protocol_version` 表示插件与 Lumichera Service（Lumichera 后端服务）之间使用的通信协议版本。每个 ZIP 的 `manifest.json` 顶层都必须写入字符串 `"1"`。检查时会忽略字符串开头和结尾的空格，然后要求值完全等于 `"1"`。缺少该字段、使用 `null`、空字符串、只有空格的字符串、非字符串，或填写 `"2"`、`"1.0"` 等其他值，都会导致检查失败。插件自身的发布版本、可运行的 Lumichera 版本范围和状态响应中的模型版本，是三项不同信息。插件开发工具包的版本由插件的依赖配置管理。同一个 GitHub 发布页面中的所有 ZIP，`id`、`type`、`version`、`mode`、`schema_version`、`protocol_version` 和 `name` 必须一致。
 
-### 最小外部服务 Manifest 示例
+### 最小外部服务清单示例
 
 ```json
 {
@@ -47,13 +47,13 @@
 }
 ```
 
-完整字段及限制见 [Lumichera 扩展 Manifest 规范][host-manifest]。
+插件清单的全部字段及限制见 [Lumichera 插件清单规范][host-manifest]。
 
 ## 3. 公共服务接口
 
-所有插件都必须提供 `GET /model/status`。状态接口、自定义 `health.path`、业务接口及已实现的 `POST /shutdown` 均须验证 `Authorization: Bearer <key>`。令牌缺失、格式错误或无法验证时返回 `401`，有效凭据无访问权限时返回 `403`。`external` 使用注册时提供的密钥，`managed` 使用宿主下发的会话令牌。业务协议如要求校验 `Origin`，同时按对应协议处理。状态接口应快速响应，模型初始化异步运行。
+所有插件都必须提供 `GET /model/status` 状态接口。状态接口、自定义 `health.path` 指定的健康检查接口、业务接口，以及插件实现的 `POST /shutdown` 接口，都必须检查请求中的 `Authorization: Bearer <key>` 令牌。没有令牌、令牌格式错误或令牌无效时，返回 HTTP `401`；令牌有效但没有权限时，返回 HTTP `403`。`external` 服务使用登记时提供的密钥，`managed` 程序使用 Lumichera 提供的会话令牌。若业务协议要求检查请求来源 `Origin`，也必须按该协议执行。状态接口应尽快返回；模型可以在后台初始化。
 
-成功响应使用 HTTP `200`、`Content-Type: application/json`，以下四个字段均为字符串。缺失字段或传 `null` 会被视为协议错误。
+状态接口使用 HTTP `200` 返回 JSON，并将 `Content-Type` 设为 `application/json`。响应必须包含以下四个字段，且值都必须是字符串。缺少字段或填写 `null` 都会被视为接口格式错误。
 
 ```json
 {
@@ -66,33 +66,33 @@
 
 | `status` | 插件行为 |
 | --- | --- |
-| `idle` | 服务已监听，尚未准备好处理业务。 |
-| `loading` | 正在加载模型或初始化。 |
-| `ready` | 业务已经可用。Lumichera 只调度已启用且就绪的实例。 |
-| `failed` | 初始化或运行失败，提供稳定的 `error_code` 与便于定位的 `error`，内容避免包含凭据和用户数据。 |
+| `idle` | 服务已开始监听请求，但还不能处理业务。 |
+| `loading` | 正在加载模型或完成初始化。 |
+| `ready` | 可以处理业务请求。Lumichera 只会向已启用且处于此状态的服务发送请求。 |
+| `failed` | 初始化或运行失败。填写稳定不变、可供程序识别的 `error_code`，以及便于开发者排查问题的 `error`；不得包含凭据或用户数据。 |
 
-即使配置 `health.path`，也须保留 `/model/status`，以供反向注册与手动探活使用。
+即使设置了 `health.path`，也必须保留 `/model/status`。Lumichera 会通过此接口检查服务是否正常，部署人员也可以手动调用它进行检查。
 
-`POST /model/load` 是建议提供的手动加载接口。插件可以省略该接口，也可以按自身策略拒绝加载请求。提供该接口时须校验 Bearer 令牌。调用方通过 `GET /model/status` 判断实际就绪状态。内置 AI 插件的请求体示例见 [Lumichera 插件集成指南][host-expand]。
+建议提供 `POST /model/load` 手动加载接口；插件也可以不提供该接口，或根据自身规则拒绝加载请求。提供此接口时，必须检查 Bearer 令牌。调用方应通过 `GET /model/status` 确认服务是否已准备好。内置 AI 插件的请求内容示例见 [Lumichera 插件集成指南][host-expand]。
 
 ## 4. 两种模式的开发要求
 
 ### 4.1 `external` 外部服务
 
-1. 独立部署服务并先启动 HTTP 监听。注册时填写 Lumichera 能访问的基地址，并使用该实例独立的 Bearer 密钥。
-2. 使用宿主现有加密信封调用 `POST /appstore/expand/register`，在加密前的 JSON 顶层显式填写 `"protocol_version": "1"`。已安装插件填写的值须与其登记 ZIP 中的 `protocol_version` 一致。协议校验通过后，主程序会回调 `/model/status`，`idle`、`loading` 或 `ready` 可通过存活检查。对暂时不可达或操作冲突做限频重试。退出前调用同路径的 `DELETE`，可省略该字段。信封、字段和凭据要求见 [Lumichera 插件集成指南][host-expand]。
-3. 对已在官方 Registry 登记的 ID，应先在 Lumichera 安装对应的登记 ZIP，以登记包内的插件 ID 和版本；该 ZIP 不会部署或启动 `external` 服务。随后由部署方启动并反向注册外部服务。主程序按包内身份和版本登记，部署方保证实际运行服务与登记包对应。撤销或身份拒绝后按修复流程处理。
-4. 推荐在登记包提供基础部署文档。大型模型、数据库和服务数据由部署方管理。`external` 的 `runtime` 可省略。如果保留运行信息，禁止声明 `runtime.env_type`。在 Lumichera 安装登记包后，服务部署和启动由插件部署方完成。
+1. 在部署环境中单独安装并启动服务，确保 Lumichera 可以通过 HTTP 访问它。登记服务时，填写 Lumichera 可访问的服务地址，并为该服务设置独立的 Bearer 令牌。
+2. 按 [Lumichera 插件集成指南][host-expand]规定的加密格式，调用 `POST /appstore/expand/register`。加密前的 JSON 最外层必须包含 `"protocol_version": "1"`。对于已安装的插件，该值必须与 ZIP 中的 `protocol_version` 相同。协议检查通过后，Lumichera 会请求服务的 `/model/status`；服务返回 `idle`、`loading` 或 `ready` 都表示仍在运行。网络暂时不可用或请求冲突时，可以重试，但必须限制重试频率。服务退出前，向同一接口发送 `DELETE` 请求取消登记；此请求可以省略 `protocol_version`。加密格式、字段和凭据要求见上述集成指南。
+3. 对于已列入官方目录的插件 ID，必须先在 Lumichera 安装对应 ZIP，让 Lumichera 记录 ZIP 中的插件 ID 和版本。这个 ZIP 不会部署或启动 `external` 服务；部署人员必须另行启动服务，再调用登记接口向 Lumichera 提供服务地址。部署人员还须确保实际运行的服务与 ZIP 中记录的插件 ID 和版本相符。若官方目录撤销了该插件版本，或 Lumichera 拒绝其身份信息，按相应的处理流程解决。
+4. 建议在 `external` 插件的 ZIP 中附上基本部署说明。大型模型、数据库和服务数据由部署人员管理。`external` 插件可以不填写 `runtime`；如需填写，不得设置 `runtime.env_type`。在 Lumichera 安装 ZIP 后，部署人员仍须自行部署并启动服务。
 
 ### 4.2 `managed` 托管进程
 
-- 发布优先采用自包含 `binary`。`runtime.env_type` 与 `runtime.command` 必填。`binary` 和 `venv` 的 `runtime.command` 使用包内相对路径，`venv` 需在目标平台验证可迁移性。`system` 的 `runtime.command` 使用从宿主 `PATH` 查找的裸命令名，依赖应在部署文档列出并在目标宿主验收。
-- 接收宿主传入的 `${PORT}` 和 `${TOKEN}`，监听 `127.0.0.1` 和指定端口。使用会话令牌校验 HTTP 请求。托管模式禁止传 `--service-url` 触发反向注册。
-- 建议实现鉴权后的 `POST /shutdown`，收到后停止接收请求、释放资源并退出。日志写到标准输出或标准错误，避免输出令牌及用户数据。
-- 推荐实现由 `runtime.check_args` 调用的快速自检。该参数组替代正常 `runtime.args`，无端口和令牌占位符展开。自检在安装暂存和启动前运行，默认超时 5 秒。验证依赖、所需文件及模型可用性，成功退出码为 `0`，失败输出简明错误。自检避免启动常驻服务、依赖联网或写入持久数据。
-- 托管进程运行时从 `LUMICHERA_PLUGIN_DATA_DIR` 取得持久数据目录。包目录用于程序和只读资源，更新、回滚或卸载可能替换或移除它。业务数据格式升级应支持备份或回退验证。旧插件写入包目录的数据须在切换前迁出。
+- `runtime.env_type` 和 `runtime.command` 都必填。建议使用 `binary`，即把可运行程序放在 ZIP 中，减少对目标机器已有软件的依赖。`binary` 和 `venv` 的 `runtime.command` 必须填写 ZIP 内的相对路径。`venv` 指 Python 虚拟环境；使用它时，须确认环境在目标平台上可以正常运行。`system` 指使用目标机器已经安装的程序；`runtime.command` 只填写程序名，由 Lumichera 在系统的 `PATH`（命令搜索路径）中查找。部署说明须列出依赖，并在目标机器上确认这些依赖可用。
+- 程序须使用 Lumichera 提供的 `${PORT}` 端口和 `${TOKEN}` 会话令牌，在本机地址 `127.0.0.1` 的指定端口监听请求，并检查会话令牌。托管程序不得传入 `--service-url`；该参数用于让插件主动向 Lumichera 登记服务，只适用于 `external` 模式。
+- 建议实现需要令牌验证的 `POST /shutdown` 接口。收到请求后，停止接收新请求、释放资源并退出。日志写到标准输出或标准错误，不得记录令牌或用户数据。
+- 建议通过 `runtime.check_args` 提供快速自检。该字段中的参数会替代正常的 `runtime.args`，不会自动替换端口或令牌占位符。安装程序会先在临时目录中运行自检，再启动服务；默认最多等待 5 秒。自检应检查依赖、所需文件和模型是否可用，成功时以退出码 `0` 结束，失败时输出简短错误。自检不得启动常驻服务、要求联网或写入需要长期保留的数据。
+- 托管程序运行时，从环境变量 `LUMICHERA_PLUGIN_DATA_DIR` 获取长期保存数据的目录。ZIP 安装目录只用于存放程序和只读文件，更新、回退或卸载时可能被替换或删除。升级业务数据格式时，应支持备份，并能在回退后确认数据仍可用。旧插件若把数据写进 ZIP 安装目录，切换前须将数据迁出。
 
-`windows/amd64` 托管包的 Manifest 示例如下。示例要求包内存在 `bin/worker.exe`，且程序实现对应命令行参数及 `FaceDetect` 接口。
+下面是适用于 `windows/amd64` 的托管插件清单示例。ZIP 中必须包含 `bin/worker.exe`，且该程序须支持示例中的命令行参数和 `FaceDetect` 接口。
 
 ```json
 {
@@ -115,11 +115,11 @@
 }
 ```
 
-## 5. 打包与 Release
+## 5. 打包与发布
 
-### 5.1 面向 Registry 发布的 ZIP 制品
+### 5.1 发布到官方目录的 ZIP 包
 
-面向官方 Registry 发布的插件 ZIP 必须将 `manifest.json` 直接放在 ZIP 根目录（本地 `inspect` 与 `verify-release` 虽兼容无散落文件的唯一单层包装目录，但官方 Registry 发现脚本要求 ZIP 根目录存在 `manifest.json`）。`managed` ZIP 包含由 Lumichera 管理的程序及声明资源；`external` ZIP 是用于登记插件身份和版本的登记包，至少包含清单，可附图标和部署说明，不负责部署或启动服务。
+发布到官方插件目录的 ZIP，必须在压缩包顶层直接包含 `manifest.json`。本地 `inspect` 和 `verify-release` 命令也能检查只有一个顶层文件夹、且文件夹外没有其他文件的 ZIP；但官方目录的自动发现程序不接受这种结构。`managed` ZIP 包含 Lumichera 负责运行的程序和所需文件。`external` ZIP 用来让 Lumichera 记录插件 ID 和版本，至少要包含 `manifest.json`，也可以附上图标和部署说明；Lumichera 不会用这个 ZIP 部署或启动外部服务。
 
 ```text
 example-face-worker-1.0.0-windows-amd64.zip
@@ -130,13 +130,13 @@ example-face-worker-1.0.0-windows-amd64.zip
 └── LICENSE
 ```
 
-- 压缩体积与实际解压总量各自最多 **512 MiB**，ZIP 条目最多 **10,000**。禁止符号链接、绝对路径和 `..` 路径穿越。`manifest.json` 使用 UTF-8 编码，最多 256 KiB。图标、包内模型和 `runtime.required_files` 使用包内相对路径。Unix 目标的包内托管可执行文件须保留执行权限位。
-- `bundled` 模型须声明包内路径。必选模型必须随包提供，并填写真实 SHA-256。模型随包提供时建议同时填写实际字节大小，验包工具会核对已声明的摘要和大于零的大小。大型模型可声明为 `source: external`，并在部署文档中说明获取、校验和加载方式。托管包禁止声明 `source: download` 且 `required: true` 的模型。省略 `required` 时默认为 `true`。
-- 插件 ZIP 以 GitHub Release 附件发布。GitHub 自动生成的源码归档不作为插件制品。附件文件名应稳定，建议采用 `<id>-<version>-<os>-<arch>.zip`。
+- ZIP 文件的压缩后大小和解压后总大小都不得超过 **512 MiB**，ZIP 内文件和目录总数不得超过 **10,000**。不得包含符号链接、绝对路径或带 `..` 的路径，以免文件被解压到 ZIP 目录之外。`manifest.json` 必须使用 UTF-8 编码，且不得超过 256 KiB。图标、随 ZIP 提供的模型和运行所需文件（`runtime.required_files`）都须使用 ZIP 内的相对路径。面向 Unix 系统的托管程序须保留可执行权限。
+- `bundled` 表示模型随 ZIP 一起发布，必须填写模型在 ZIP 内的路径。必需模型必须包含在 ZIP 中，并填写真实的 SHA-256。模型随包提供时，建议填写实际文件大小；本仓库的发布检查命令会核对已填写的 SHA-256 和大于零的文件大小。大型模型可以设置 `source: external`，表示由部署人员另行获取；部署说明须写明如何获取、验证和加载模型。`managed` 插件不得把 `source` 设为 `download`，同时把 `required` 设为 `true`。省略 `required` 时，默认表示必需。
+- 插件 ZIP 必须作为 GitHub Release（GitHub 发布页面）的附件发布。GitHub 自动生成的源码压缩包不能代替插件 ZIP。附件文件名应保持稳定，建议使用 `<id>-<version>-<os>-<arch>.zip`。
 
-### 5.2 `release-assets.json` V1
+### 5.2 发布附件清单 `release-assets.json`（第 1 版）
 
-清单使用 UTF-8 编码，与 ZIP 一起作为同一 Release 的附件上传。`schema_version` 固定为整数 `1`。`artifacts` 是非空数组，每条记录必须填写 `file`、`os` 和 `arch` 字符串。`min_service_version` 和 `max_service_version` 是可选的服务端宿主版本边界；填写时**必须使用字符串（不得传 `null`）**，非空值采用无 `v` 前缀、不带 `+build` 的 SemVer。区间包含端点，且下界不得高于上界。省略边界或填写空字符串 `""` 表示该方向不限（对比：`catalog.json` 必须显式包含这两个键，线上无界统一输出 `null`）。
+`release-assets.json` 列出要发布的 ZIP 文件、适用平台和支持的 Lumichera 版本范围。它必须使用 UTF-8 编码，并与 ZIP 一起上传到同一个 GitHub 发布页面。`schema_version` 必须是整数 `1`。`artifacts` 至少要有一条记录；每条记录都必须用字符串填写附件名 `file`、操作系统 `os` 和 CPU 架构 `arch`。`min_service_version` 和 `max_service_version` 用来限制插件可运行的 Lumichera 版本，可以省略。填写时**必须使用字符串，不能使用 `null`**；非空版本号不能带 `v` 前缀或 `+build`。版本范围包括上下限，且最低版本不得高于最高版本。省略字段或填写空字符串 `""` 表示不限制该方向。而最终发布的 `catalog.json` 必须包含这两个字段；不限制版本时，其值为 `null`。
 
 ```json
 {
@@ -153,14 +153,16 @@ example-face-worker-1.0.0-windows-amd64.zip
 }
 ```
 
-`release-assets.json` 是插件仓库的待审核输入，不是最终 Registry 目标。签名发布时，Registry 工作流还必须补齐目录顶层 `format`、`schema_version`、`revision`，插件 `plugin_id` / `repo` / `type` / `name`（有合规图标时附带 `icon` 对象，含 `path` 与 `sha256`），以及版本的 `mode`、提交和 Release 身份；制品须显式输出 `min_service_version` 与 `max_service_version`（无界时线上目录统一输出 `null`），下载地址字段转换为 `download_url`。撤销清单另行输出 `rules` 与 `releases`。最终格式与完整示例以[签名目标契约](./lumichera-github-plugin-registry-operations-plan.md#21-签名目标契约)为准。
+插件仓库提交的 `release-assets.json` 供官方目录审核使用；它不是 Lumichera 客户端最终读取的 `catalog.json`。审核通过后，官方发布流程会生成 `catalog.json`，并补齐顶层的 `format`、`schema_version` 和 `revision`，以及插件的 `plugin_id`、`repo`、`type` 和 `name`。图标符合要求时，还会填写 `icon` 对象中的 `path` 和 `sha256`。版本记录还会包含 `mode`、对应的代码提交和 GitHub 发布页面信息。
 
-- 平台标识使用 1 至 32 位 `[a-z0-9_-]`，例如 `windows` 和 `amd64`。`managed` 必须指定具体 `os`。`external` 登记包经兼容性验证可以使用 `any/any`。`os=any` 时 `arch` 必须为 `any`。
-- 同版本下，规范化后的 `(os, arch)` 相同的制品范围不得交叠，端点相接也算交叠。不同匹配档位可以共存。宿主先按平台和版本范围过滤，再按精确 `os/arch`、`os/any`、`any/any` 的顺序选包。最高的可用档位有多个候选时，宿主拒绝选包。
-- `file` 必须唯一、以 `.zip` 结尾（后缀大小写不限），并与实际附件名完全一致。文件名不得含首尾空白、目录分隔符、冒号、空字符或 `..`。当前验包工具对未列入清单的 ZIP 发出警告，只有清单中声明的 ZIP 参与验包。解析器会忽略未知字段，发布时按本节列出的字段名填写。
-- Registry 工作流从 GitHub 获取发布提交、Release ID 和 Asset ID，验包工具从实际附件计算大小和 SHA-256。开发者提交 Release 和制品清单，官方 Registry 审批后签名并分发目录。已批准的同版本制品保持固定，修正通过新版本交付。
+发布后的每个 ZIP 记录都必须包含 `min_service_version` 和 `max_service_version`；不限制版本时，`catalog.json` 中的值为 `null`。下载地址使用字段 `download_url`。官方流程还会生成撤销清单 `revocations.json`，其中包含 `rules` 和 `releases`。字段要求和完整示例见[官方目录文件格式与签名要求](./lumichera-github-plugin-registry-operations-plan.md#21-目录文件格式与签名要求)。
 
-## 6. 本地验包与发布验收
+- `os` 和 `arch` 的值长度为 1 至 32 个字符，只能包含小写英文字母、数字、下划线或连字符，例如 `windows` 和 `amd64`。`managed` 插件必须填写具体的 `os`。`external` 插件经过兼容性验证后，可以使用 `any/any`。如果 `os` 填写 `any`，`arch` 也必须填写 `any`。
+- 同一个插件版本中，适用于相同操作系统和 CPU 架构的 ZIP，其 Lumichera 版本范围不能重叠；一个范围的上限恰好等于另一个范围的下限，也算重叠。不同优先级的平台组合可以同时发布。Lumichera 先按平台和版本范围筛选 ZIP，再依次优先选择完全匹配的 `os/arch`、只匹配操作系统的 `os/any`、以及不限制平台的 `any/any`。如果优先级最高的组合仍有多个 ZIP 可选，Lumichera 会拒绝选择。
+- `file` 必须唯一，以 `.zip` 结尾（大小写不限），并与 GitHub 发布页面上的附件名完全相同。文件名不得有首尾空格、目录分隔符、冒号、空字节（`\0`）或 `..`。当前 `verify-release` 命令会对清单中未列出的 ZIP 发出警告；只有清单中列出的 ZIP 才会被检查。工具会忽略未识别的字段，发布时请使用本节列出的字段名。
+- 官方目录流程会从 GitHub 获取代码提交、发布页面 ID 和附件 ID（GitHub 为每个附件分配的 Asset ID），本仓库的发布检查命令会检查下载到的 ZIP，并计算文件大小和 SHA-256。插件开发者提交 GitHub 发布页面和附件清单；官方目录审核通过后，才会签名并发布信息。已批准版本的 ZIP 文件和内容不得更改；要修正时，必须发布新版本。
+
+## 6. 本地检查与发布验收
 
 在本项目根目录运行以下命令。示例假定附件清单和 ZIP 都在 `dist` 目录。
 
@@ -169,25 +171,29 @@ python -m app.cli inspect .\dist\example-face-worker-1.0.0-windows-amd64.zip --o
 python -m app.cli verify-release --plugin-id example-face-worker --release-assets .\dist\release-assets.json --tag v1.0.0 --no-prerelease
 ```
 
-`inspect` 检查单个 ZIP 及 Manifest。`verify-release` 另外核对 tag、发布版本、预发布标记、附件清单和跨附件一致性。两条命令均要求包内显式声明 `"protocol_version": "1"`。缺少声明的旧制品须补齐 Manifest 后以新版本发布。预发布版本使用 `--prerelease`。两条命令均只做静态检查，`runtime.check_args` 与接口行为须在目标宿主上验收。正式验包使用 Registry 工作流获取的 GitHub 附件身份：当成功取到 GitHub API 清单时，脚本核对登记的 Asset ID 与下载地址并向 `verify-release` 传入 `--require-asset-identities`；但若 `gh` 不可用、API 查询失败或返回无法解析，当前候选脚本仅输出告警并降级为复核本地文件，候选检查仍可能通过（若团队要求身份查询失败时阻断候选发布，须另行修改 Registry 工作流）。
+`inspect` 检查单个 ZIP 的文件结构和 `manifest.json`。`verify-release` 还会检查 Git 标签、ZIP 中的插件版本、GitHub 发布页面的预发布选项、附件清单，以及同一发布页面上多个 ZIP 的信息是否一致。两条命令都要求 ZIP 中的 `manifest.json` 明确写入 `"protocol_version": "1"`。旧 ZIP 若缺少此字段，须补上字段并以新版本重新发布。预发布版本运行第二条命令时须添加 `--prerelease`。
 
-> **当前官方 Registry 工作流版本差异提示（截至 2026-12-08）**：本规范继续要求包内显式声明字符串 `"protocol_version": "1"`，V1 制品清单继续使用 `min_service_version` 和 `max_service_version`。但官方 Registry 候选 PR 工作流（`validate.yml`）当前仍固定在控制仓库旧提交 `f184c71`：该版本允许缺省 `protocol_version`，且控制侧 `verify-release` 只读取旧字段 `min_nas_version` 和 `max_nas_version`；当 V1 清单只提供现行键时，旧版控制侧会把这些制品的宿主区间当作无界。Registry 的发现脚本（`discover.py`）和附件复核脚本仅在旧键缺失或值为 `null` 时读取现行键（旧键为空字符串 `""` 时仍按无界处理），因此问题会出现在候选 PR 的控制侧验包步骤——例如同一版本下有两个 `windows/amd64` ZIP，宿主区间分别为 `1.0.0` 至 `1.9.0` 与 `2.0.0` 至 `2.9.0`，现行本地检查允许两者共存，旧版控制侧却会因按无界解析而以 `ARTIFACT_RANGE_OVERLAP` 拒绝。待 Registry 侧将 `validate.yml` 升级至包含现行契约的固定提交并统一脚本字段处理后，该差异将消除。
+这两条命令只检查文件和发布信息，不会启动插件。`runtime.check_args` 的实际运行结果和插件接口行为，须在目标 Lumichera 环境中验证。官方目录审核流程还会尝试从 GitHub 获取附件信息，并核对 GitHub 分配的附件 ID（Asset ID）和下载地址；成功获取时，会要求 `verify-release` 执行这项检查（`--require-asset-identities`）。如果 `gh` 命令不可用、GitHub 查询失败或返回内容无法解析，当前脚本只会显示警告，并改为检查本地文件，因此审核仍可能通过。若要求查询失败时停止发布，须修改官方目录工作流。
 
-- [ ] 本地静态验包通过，确认 `manifest.json` 位于 ZIP 根目录且显式声明 `"protocol_version": "1"`。测试缺失、格式错误及无效的令牌，核对健康接口的初始化、就绪及失败响应。
-- [ ] `external` 验证首次注册、掉线后的重注册、注销，以及独立服务与登记包的版本一致。`managed` 验证自检、动态端口、令牌、正常启动和停止。
-- [ ] 在声明支持的 Lumichera 版本和平台上实际调用业务接口。从上一版升级和显式回滚时核对数据是否可读。
-- [ ] 发布 Release 后，查看官方 Registry 候选检查运行日志，确认 GitHub 附件身份核对（Asset ID 与下载地址）实际执行并通过，同时确认本地制品的字节大小与 SHA-256 匹配登记。
-- [ ] 首次发布提交插件 ID 与仓库的登记 PR。版本获批并进入官方目录后，在 Lumichera 中验证浏览、下载、安装和运行。
+> **官方目录检查流程的版本差异（截至 2026-12-08）**：本规范要求每个 ZIP 都写入 `"protocol_version": "1"`，V1 附件清单使用 `min_service_version` 和 `max_service_version`。但官方目录审核 GitHub 变更申请（Pull Request，简称 PR）时，仍使用旧版检查流程 `validate.yml`（提交 `f184c71`）。旧版本允许缺少 `protocol_version`，并且只读取旧的版本边界字段 `min_nas_version` 和 `max_nas_version`。因此，如果 V1 附件清单只填写新版字段，旧检查流程会把 Lumichera 版本范围当作“不限版本”。
+>
+> 自动发现脚本 `discover.py` 和附件复核脚本会在旧字段缺失或为 `null` 时读取新版字段；但如果旧字段填写空字符串 `""`，它们仍会按“不限版本”处理。由此可能造成 GitHub 审核检查与本地检查结果不同。例如，同一版本的两个 `windows/amd64` ZIP 分别支持 Lumichera `1.0.0` 至 `1.9.0` 和 `2.0.0` 至 `2.9.0`：当前本地检查允许这两个不重叠的范围同时存在，旧版审核检查却会把二者都视为“不限版本”，并因范围重叠而报错 `ARTIFACT_RANGE_OVERLAP`。将 `validate.yml` 更新为支持当前规则的版本，并统一各脚本读取版本边界的方式后，这一差异才会消失。
 
-插件开发者负责插件代码、发布 ZIP 制品及测试结果。目录维护者负责审批、签名和撤销。Lumichera 负责验证目录和执行安装策略。
+- [ ] 本地检查命令通过。确认 `manifest.json` 位于 ZIP 顶层，并明确写入 `"protocol_version": "1"`。测试缺少、格式错误或无效的令牌，并检查服务在初始化、就绪和失败时返回的状态。
+- [ ] `external`：检查首次登记、断线后重新登记、退出时取消登记，并确认运行中的服务版本与 ZIP 中记录的版本一致。`managed`：检查自检、Lumichera 分配的端口和令牌，以及程序能否正常启动和停止。
+- [ ] 在声明支持的 Lumichera 版本和平台上调用业务接口。升级和回退后，确认原有数据仍可读取。
+- [ ] 发布 GitHub Release 后，查看官方目录检查日志，确认 GitHub 分配的附件编号（Asset ID）和下载地址检查已执行并通过，并确认文件大小和 SHA-256 与登记信息一致。
+- [ ] 首次发布时，提交申请，将插件 ID 与代码仓库绑定。版本获批并出现在官方目录后，在 Lumichera 中检查能否找到并下载 ZIP，再按 `external` 或 `managed` 模式检查安装和运行。
+
+插件开发者负责插件代码、发布 ZIP 和测试结果。官方目录维护人员负责审核、签名和撤销版本。Lumichera 负责检查官方目录并按安装规则处理插件。
 
 ## 关联文档
 
-- [插件中心命令行用法与 CI 验包](../README.md#命令行使用)
-- [GitHub 发布与 Registry 运维](./lumichera-github-plugin-registry-operations-plan.md)
-- [Lumichera 扩展 Manifest 规范][host-manifest]
+- [插件中心命令行用法和自动检查](../README.md#命令行使用)
+- [GitHub 发布和官方目录运维说明](./lumichera-github-plugin-registry-operations-plan.md)
+- [Lumichera 插件清单规范][host-manifest]
 - [Lumichera 插件集成指南][host-expand]
-- [Lumichera Registry 接入指南](https://github.com/Lumichera/lumichera_service/blob/main/docs/github-registry-integration.md)
+- [Lumichera 接入官方插件目录的说明](https://github.com/Lumichera/lumichera_service/blob/main/docs/github-registry-integration.md)
 
 [host-manifest]: https://github.com/Lumichera/lumichera_service/blob/main/docs/expand-manifest-spec.md
 [host-expand]: https://github.com/Lumichera/lumichera_service/blob/main/docs/lumichera-plugin-integration-guide.md
