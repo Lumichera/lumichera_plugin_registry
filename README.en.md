@@ -2,7 +2,7 @@
 
 [简体中文](README.md) | **English**
 
-Official plugin registry for Lumichera. Plugin repositories distribute Maizer ZIP packages via GitHub Releases, while this repository handles version registration, approval, and TUF-signed publishing. The server verifies the catalog and revocation list against the trust root shipped with the service, selects the highest compatible stable version based on revocation rules, host version, and platform, and downloads the asset from the plugin repository while verifying its exact byte size and SHA-256 digest. Approved prereleases are only available via explicit version selection.
+Official plugin registry for Lumichera. Plugin repositories publish plugin ZIP artifacts via GitHub Releases: `managed` ZIPs contain programs and resources managed by Lumichera, while `external` ZIPs are registration packages that record plugin identity and version; the deployer deploys the service independently. This repository handles version registration, approval, and TUF-signed publishing. The server verifies the catalog and revocation list against the trust root shipped with the service, selects the highest compatible stable version based on revocation rules, host version, and platform, and downloads the corresponding ZIP asset from the plugin repository while verifying its exact byte size and SHA-256 digest. Approved prereleases are only available via explicit version selection.
 
 Browse plugins, versions, and revocation records on GitHub Pages. [Public Plugin Panel](https://lumichera.github.io/lumichera_plugin_registry/)
 

@@ -2,7 +2,7 @@
 
 [简体中文](./lumichera-github-plugin-registry-operations-plan.md) | **English**
 
-GitHub serves two roles. Plugin repositories host source code and distribute Release packages, while the official Registry repository registers plugins, approves versions, signs metadata, and distributes the catalog. The Lumichera backend `lumichera_service` discovers versions from the official catalog and downloads assets from the corresponding Releases.
+GitHub serves two roles. Plugin repositories host source code and publish plugin ZIP artifacts with `release-assets.json`, while the official Registry repository registers plugins, approves versions, signs metadata, and distributes the catalog. The Lumichera backend `lumichera_service` discovers versions from the official catalog and downloads the plugin ZIP artifact from the corresponding Release.
 
 ## 1. Initial Setup
 
@@ -10,10 +10,10 @@ GitHub serves two roles. Plugin repositories host source code and distribute Rel
 | --- | --- |
 | Create the official Registry repository | The repository can be named `lumichera_plugin_registry`. Enable GitHub Actions and Pages, and protect the default branch with PR approvals and required checks. |
 | Select a pilot plugin repository | Start with one first-party plugin on one platform. ZIPs published to the official Registry must place `manifest.json` at the ZIP root and explicitly declare `"schema_version": 1` and `"protocol_version": "1"`. |
-| Configure the plugin release workflow | Trigger builds on Git tags and upload Lumichera ZIPs and `release-assets.json`. For example, tag `v1.0.0` corresponds to package version `1.0.0`. The asset manifest declares filenames, `os`, `arch`, and server compatibility ranges. |
+| Configure the plugin release workflow | Trigger builds on Git tags and upload plugin ZIPs and `release-assets.json`. For example, tag `v1.0.0` corresponds to package version `1.0.0`. The asset manifest declares filenames, `os`, `arch`, and server compatibility ranges. |
 | Configure Registry workflows | Configure scheduled and manual discovery, Release verification, candidate PR validation, signed publishing, and scheduled renewal. Discovery opens or updates candidate PRs via a scoped GitHub App; signed publishing runs in a protected environment. |
 | Establish trust and operational ownership | Store TUF root private keys offline and ship the initial public trust root with `lumichera_service`. Protect `targets` signing approvals in GitHub, and configure separate renewal permissions and expiration alerts for `snapshot` and `timestamp`. |
-| Merge the first plugin registration PR | Register the binding between the plugin ID and repository. After the first version passes validation, approval, and signing, verify a real installation in `lumichera_service`. |
+| Merge the first plugin registration PR | Register the binding between the plugin ID and repository. After the first version passes validation, approval, and signing, verify ZIP installation and mode-specific behavior in `lumichera_service`. |
 
 See [Plugins Control CLI Usage](../README.md#命令行使用) for CI verification commands and arguments. See the [Lumichera Registry Integration Guide](https://github.com/Lumichera/lumichera_service/blob/main/docs/github-registry-integration.md) for server trust root configuration, sync TTLs, and recovery behavior.
 

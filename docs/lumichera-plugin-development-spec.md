@@ -2,7 +2,7 @@
 
 **简体中文** | [English](./lumichera-plugin-development-spec.en.md)
 
-这份规范面向编写、测试和发布 Lumichera 扩展的开发者。安装包和服务接口以目标 Lumichera 版本的 Manifest 与运行时实现为准。本项目的 `verify-release` 已支持 `release-assets.json` V1。官方 Registry 工作流的联调和上线状态以发布仓库的验收结果为准。
+这份规范面向编写、测试和发布 Lumichera 扩展的开发者。插件 ZIP 格式和服务接口以目标 Lumichera 版本的 Manifest 与运行时实现为准。本项目的 `verify-release` 已支持 `release-assets.json` V1。官方 Registry 工作流的联调和上线状态以发布仓库的验收结果为准。
 
 ## 1. 选择扩展能力与运行模式
 
@@ -25,10 +25,10 @@
 
 每个插件有独立仓库。仓库应提供 README、许可证或授权说明、构建方式、环境依赖、安装说明和版本变更记录。发布版应能从对应 Git tag 重建。配置样例使用占位值，真实令牌、模型凭据和 Lumichera 服务地址由部署环境提供。
 
-- `id` 必须全局唯一且固定。长度不超过 128 字符，只允许 ASCII 字母、数字、下划线、连字符和点。禁止 `.`、`..` 和任何包含 `..` 的 ID。注册、安装包、Registry 和 Lumichera 本地插件目录都使用同一个 ID。
+- `id` 必须全局唯一且固定。长度不超过 128 字符，只允许 ASCII 字母、数字、下划线、连字符和点。禁止 `.`、`..` 和任何包含 `..` 的 ID。插件登记、ZIP、Registry 和 Lumichera 本地插件目录都使用同一个 ID。
 - `schema_version` 固定为整数 `1`，`kind` 固定为 `expand`。`type`、`mode` 必须与同 ID 的官方目录记录一致。变更类型或运行模式需要先与宿主和 Registry 维护方确定切换方案。
 - `name` 必填且不超过 32 UTF-8 字节。建议填写 `description`、`author` 和 `homepage`，包内图标用 `icon` 指定相对路径。官方目录使用合规 PNG，最多 1 MiB 且宽高均不超过 1024 像素。同一 Release 中各附件提供的合规 PNG 必须具有相同的 SHA-256。没有合规 PNG 时目录显示占位图。
-- 安装包的 `version` 必填且非空。官方发布要求 `manifest.version` 使用无 `v` 前缀、不带 `+build` 的 SemVer，如 `1.2.0` 或 `1.3.0-beta.1`。Git tag 使用小写 `v` 前缀。去掉 tag 的 `v` 后必须与包内版本一致。GitHub Release 的 Pre-release 标记必须与版本是否带预发布后缀一致。草稿 Release 不进入审批。
+- 插件 ZIP 内 `manifest.version` 必填且非空。官方发布要求版本使用无 `v` 前缀、不带 `+build` 的 SemVer，如 `1.2.0` 或 `1.3.0-beta.1`。Git tag 使用小写 `v` 前缀。去掉 tag 的 `v` 后必须与 ZIP 内版本一致。GitHub Release 的 Pre-release 标记必须与版本是否带预发布后缀一致。草稿 Release 不进入审批。
 - `compatibility.os` 和 `compatibility.arch` 为字符串数组，省略、空数组或包含 `any` 表示该维度不限。`compatibility.min_service_version` 和 `compatibility.max_service_version` 是包含端点的服务端宿主版本范围，省略或留空表示该方向不限。Manifest 的宿主版本边界允许小写 `v` 前缀和 `+build` 元数据，制品清单的边界写法见第 5.2 节。制品声明的平台和版本范围必须包含在包内兼容范围内。仅声明已验证的平台。
 - `protocol_version` 是插件与 Lumichera Service 的通信协议版本。每个 ZIP 的 `manifest.json` 顶层都必须显式声明字符串 `"1"`。验包时去除首尾空白后精确匹配，省略、`null`、空串、纯空白、非字符串或 `"2"` / `"1.0"` 等不支持的值均会被拒绝。插件发布版本、宿主版本范围及健康响应中的模型版本各自独立，Plugin SDK 版本由插件项目的依赖清单管理。同一 Release 的所有 ZIP 必须使用相同的 `id`、`type`、`version`、`mode`、`schema_version`、`protocol_version` 和 `name`。
 
@@ -80,8 +80,8 @@
 ### 4.1 `external` 外部服务
 
 1. 独立部署服务并先启动 HTTP 监听。注册时填写 Lumichera 能访问的基地址，并使用该实例独立的 Bearer 密钥。
-2. 使用宿主现有加密信封调用 `POST /appstore/expand/register`，在加密前的 JSON 顶层显式填写 `"protocol_version": "1"`。已安装插件填写的值须与已登记的包协议一致。协议校验通过后，主程序会回调 `/model/status`，`idle`、`loading` 或 `ready` 可通过存活检查。对暂时不可达或操作冲突做限频重试。退出前调用同路径的 `DELETE`，可省略该字段。信封、字段和凭据要求见 [Lumichera 插件集成指南][host-expand]。
-3. 对被官方 Registry 登记的 ID，先安装对应的登记包，再启动和反向注册外部服务。主程序按包内身份和版本登记，部署方保证实际运行服务与登记包对应。撤销或身份拒绝后按修复流程处理。
+2. 使用宿主现有加密信封调用 `POST /appstore/expand/register`，在加密前的 JSON 顶层显式填写 `"protocol_version": "1"`。已安装插件填写的值须与其登记 ZIP 中的 `protocol_version` 一致。协议校验通过后，主程序会回调 `/model/status`，`idle`、`loading` 或 `ready` 可通过存活检查。对暂时不可达或操作冲突做限频重试。退出前调用同路径的 `DELETE`，可省略该字段。信封、字段和凭据要求见 [Lumichera 插件集成指南][host-expand]。
+3. 对已在官方 Registry 登记的 ID，应先在 Lumichera 安装对应的登记 ZIP，以登记包内的插件 ID 和版本；该 ZIP 不会部署或启动 `external` 服务。随后由部署方启动并反向注册外部服务。主程序按包内身份和版本登记，部署方保证实际运行服务与登记包对应。撤销或身份拒绝后按修复流程处理。
 4. 推荐在登记包提供基础部署文档。大型模型、数据库和服务数据由部署方管理。`external` 的 `runtime` 可省略。如果保留运行信息，禁止声明 `runtime.env_type`。在 Lumichera 安装登记包后，服务部署和启动由插件部署方完成。
 
 ### 4.2 `managed` 托管进程
@@ -117,9 +117,9 @@
 
 ## 5. 打包与 Release
 
-### 5.1 安装 ZIP
+### 5.1 面向 Registry 发布的 ZIP 制品
 
-面向官方 Registry 发布的 ZIP 必须将 `manifest.json` 直接放在 ZIP 根目录（本地 `inspect` 与 `verify-release` 虽兼容无散落文件的唯一单层包装目录，但官方 Registry 发现脚本要求 ZIP 根目录存在 `manifest.json`）。托管包包含程序及声明的资源。外部登记包至少包含清单，可附图标和部署说明。
+面向官方 Registry 发布的插件 ZIP 必须将 `manifest.json` 直接放在 ZIP 根目录（本地 `inspect` 与 `verify-release` 虽兼容无散落文件的唯一单层包装目录，但官方 Registry 发现脚本要求 ZIP 根目录存在 `manifest.json`）。`managed` ZIP 包含由 Lumichera 管理的程序及声明资源；`external` ZIP 是用于登记插件身份和版本的登记包，至少包含清单，可附图标和部署说明，不负责部署或启动服务。
 
 ```text
 example-face-worker-1.0.0-windows-amd64.zip
@@ -132,7 +132,7 @@ example-face-worker-1.0.0-windows-amd64.zip
 
 - 压缩体积与实际解压总量各自最多 **512 MiB**，ZIP 条目最多 **10,000**。禁止符号链接、绝对路径和 `..` 路径穿越。`manifest.json` 使用 UTF-8 编码，最多 256 KiB。图标、包内模型和 `runtime.required_files` 使用包内相对路径。Unix 目标的包内托管可执行文件须保留执行权限位。
 - `bundled` 模型须声明包内路径。必选模型必须随包提供，并填写真实 SHA-256。模型随包提供时建议同时填写实际字节大小，验包工具会核对已声明的摘要和大于零的大小。大型模型可声明为 `source: external`，并在部署文档中说明获取、校验和加载方式。托管包禁止声明 `source: download` 且 `required: true` 的模型。省略 `required` 时默认为 `true`。
-- ZIP 以 GitHub Release 附件发布。GitHub 自动生成的源码归档不用于安装。附件文件名应稳定，建议采用 `<id>-<version>-<os>-<arch>.zip`。
+- 插件 ZIP 以 GitHub Release 附件发布。GitHub 自动生成的源码归档不作为插件制品。附件文件名应稳定，建议采用 `<id>-<version>-<os>-<arch>.zip`。
 
 ### 5.2 `release-assets.json` V1
 
@@ -179,7 +179,7 @@ python -m app.cli verify-release --plugin-id example-face-worker --release-asset
 - [ ] 发布 Release 后，查看官方 Registry 候选检查运行日志，确认 GitHub 附件身份核对（Asset ID 与下载地址）实际执行并通过，同时确认本地制品的字节大小与 SHA-256 匹配登记。
 - [ ] 首次发布提交插件 ID 与仓库的登记 PR。版本获批并进入官方目录后，在 Lumichera 中验证浏览、下载、安装和运行。
 
-插件开发者负责插件代码、安装包及测试结果。目录维护者负责审批、签名和撤销。Lumichera 负责验证目录和执行安装策略。
+插件开发者负责插件代码、发布 ZIP 制品及测试结果。目录维护者负责审批、签名和撤销。Lumichera 负责验证目录和执行安装策略。
 
 ## 关联文档
 

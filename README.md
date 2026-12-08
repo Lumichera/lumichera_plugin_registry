@@ -2,7 +2,7 @@
 
 **简体中文** | [English](README.en.md)
 
-Lumichera 官方插件注册表。插件仓库通过 GitHub Release 提供 Maizer ZIP 安装包，本仓库负责版本登记、审批和 TUF 签名发布。服务端以随服务交付的信任根验证目录和撤销清单，按撤销规则、宿主版本和平台选择最高兼容正式版，再从插件仓库下载附件并核对实际字节数和 SHA-256。获批的预发布版仅供显式选版。
+Lumichera 官方插件注册表。插件仓库通过 GitHub Release 发布插件 ZIP 制品：`managed` ZIP 包含由 Lumichera 管理的程序和资源，`external` ZIP 用于登记插件身份与版本，实际服务由部署方独立部署。本仓库负责版本登记、审批和 TUF 签名发布。服务端以随服务交付的信任根验证目录和撤销清单，按撤销规则、宿主版本和平台选择最高兼容正式版，再从插件仓库下载对应 ZIP 并核对实际字节数和 SHA-256。获批的预发布版仅供显式选版。
 
 在 GitHub Pages 上浏览插件、版本与撤销记录。[公开插件面板](https://lumichera.github.io/lumichera_plugin_registry/)
 

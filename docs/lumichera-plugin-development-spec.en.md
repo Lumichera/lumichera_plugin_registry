@@ -2,7 +2,7 @@
 
 [简体中文](./lumichera-plugin-development-spec.md) | **English**
 
-This specification is for developers who write, test, and publish Lumichera extensions. Package formats and service APIs are governed by the Manifest and runtime implementation of the target Lumichera version. This project's `verify-release` command already supports `release-assets.json` V1. Integration and rollout status for the official Registry workflows is governed by acceptance results in the publishing repository.
+This specification is for developers who write, test, and publish Lumichera extensions. Plugin ZIP formats and service APIs are governed by the Manifest and runtime implementation of the target Lumichera version. This project's `verify-release` command already supports `release-assets.json` V1. Integration and rollout status for the official Registry workflows is governed by acceptance results in the publishing repository.
 
 ## 1. Choosing Extension Capabilities and Runtime Modes
 
@@ -25,10 +25,10 @@ The initial official catalog accepts only first-party, trusted plugins. Services
 
 Each plugin lives in its own repository. The repository should provide a README, license or authorization notice, build instructions, environment dependencies, installation instructions, and a changelog. Published releases must be reproducible from the corresponding Git tag. Sample configs must use placeholder values; real tokens, model credentials, and the Lumichera service URL must be supplied by the deployment environment.
 
-- `id` must be globally unique and immutable. It must be at most 128 characters long and contain only ASCII letters, digits, underscores, hyphens, and dots. `.`, `..`, and any ID containing `..` are prohibited. Registration, packages, the Registry, and Lumichera's local plugin directory all share the same ID.
+- `id` must be globally unique and immutable. It must be at most 128 characters long and contain only ASCII letters, digits, underscores, hyphens, and dots. `.`, `..`, and any ID containing `..` are prohibited. Plugin registration, ZIPs, the Registry, and Lumichera's local plugin directory all share the same ID.
 - `schema_version` is fixed at integer `1`, and `kind` is fixed at `expand`. `type` and `mode` must match the official catalog entry for the same ID. Changing the type or runtime mode requires agreeing on a migration plan with the host and Registry maintainers first.
 - `name` is required and must not exceed 32 UTF-8 bytes. Providing `description`, `author`, and `homepage` is recommended; specify an in-package icon via a relative path in `icon`. The official catalog uses compliant PNGs up to 1 MiB with both width and height at most 1024 pixels. All compliant PNGs across assets in the same Release must have the same SHA-256. If no compliant PNG is provided, the catalog displays a placeholder icon.
-- Package `version` is required and non-empty. Official releases require `manifest.version` to be SemVer without a `v` prefix and without `+build` metadata, such as `1.2.0` or `1.3.0-beta.1`. Git tags must use a lowercase `v` prefix. Stripping the leading `v` from the tag must match the package version. The GitHub Release Pre-release flag must match whether the version has a prerelease suffix. Draft Releases are not eligible for approval.
+- `manifest.version` in each plugin ZIP is required and non-empty. Official releases require it to be SemVer without a `v` prefix and without `+build` metadata, such as `1.2.0` or `1.3.0-beta.1`. Git tags must use a lowercase `v` prefix. Stripping the leading `v` from the tag must match the ZIP version. The GitHub Release Pre-release flag must match whether the version has a prerelease suffix. Draft Releases are not eligible for approval.
 - `compatibility.os` and `compatibility.arch` are string arrays; omitting them, leaving them empty, or including `any` means unbounded on that dimension. `compatibility.min_service_version` and `compatibility.max_service_version` define an inclusive server host version range; omitting or leaving either empty means unbounded on that side. Manifest host version bounds allow a lowercase `v` prefix and `+build` metadata; see Section 5.2 for artifact manifest bound syntax. Platform and version ranges declared by an artifact must fall within the package's compatibility range. Declare only verified platforms.
 - `protocol_version` is the communication protocol version between the plugin and Lumichera Service. Every ZIP's `manifest.json` must explicitly declare the top-level string `"1"`. Verification trims leading/trailing whitespace and requires an exact match; omitting it or passing `null`, an empty string, whitespace-only string, non-string, or unsupported values such as `"2"` or `"1.0"` will be rejected. Plugin release version, host version range, and the model version reported in health responses are independent; Plugin SDK versions are managed by the plugin project's dependency manifest. All ZIPs in the same Release must share identical `id`, `type`, `version`, `mode`, `schema_version`, `protocol_version`, and `name`.
 
@@ -80,9 +80,9 @@ Even when `health.path` is configured, `/model/status` must still be retained fo
 ### 4.1 `external` Services
 
 1. Deploy the service independently and start HTTP listening first. Provide a base URL reachable by Lumichera when registering, along with a dedicated Bearer key for that instance.
-2. Call `POST /appstore/expand/register` using the host's existing encrypted envelope, explicitly including `"protocol_version": "1"` at the top level of the pre-encryption JSON. For installed plugins, the value must match the registered package protocol. After protocol validation succeeds, the host calls back `/model/status`, accepting `idle`, `loading`, or `ready` for liveness. Use rate-limited retries for transient unreachability or conflicts. Before exiting, send `DELETE` to the same path (this field may be omitted on delete). See the [Lumichera Plugin Integration Guide][host-expand] for envelope, field, and credential requirements.
-3. For IDs registered in the official Registry, install the corresponding registration package first before starting and reverse-registering the external service. The host records the package's identity and version, and the deployer is responsible for ensuring the running service matches the registered package. Handle revocations or identity rejections through the remediation process.
-4. Including basic deployment documentation in the registration package is recommended. Large models, databases, and service data are managed by the deployer. `runtime` may be omitted for `external` plugins; if runtime info is kept, declaring `runtime.env_type` is prohibited. After installing the registration package in Lumichera, the plugin deployer handles deploying and starting the service.
+2. Call `POST /appstore/expand/register` using the host's existing encrypted envelope, explicitly including `"protocol_version": "1"` at the top level of the pre-encryption JSON. For installed plugins, the value must match `protocol_version` in their registration ZIP. After protocol validation succeeds, the host calls back `/model/status`, accepting `idle`, `loading`, or `ready` for liveness. Use rate-limited retries for transient unreachability or conflicts. Before exiting, send `DELETE` to the same path (this field may be omitted on delete). See the [Lumichera Plugin Integration Guide][host-expand] for envelope, field, and credential requirements.
+3. For IDs registered in the official Registry, first install the corresponding registration ZIP in Lumichera to record the plugin ID and version from the package. This ZIP does not deploy or start the `external` service; the deployer then starts and reverse-registers that service. The host records the package identity and version, and the deployer is responsible for ensuring the running service matches the registered package. Handle revocations or identity rejections through the remediation process.
+4. Including basic deployment documentation in the registration package is recommended. Large models, databases, and service data are managed by the deployer. `runtime` may be omitted for `external` plugins; if runtime info is kept, declaring `runtime.env_type` is prohibited. After the registration package is installed in Lumichera, the plugin deployer handles deploying and starting the service.
 
 ### 4.2 `managed` Processes
 
@@ -117,9 +117,9 @@ An example Manifest for a `windows/amd64` managed package is shown below. It ass
 
 ## 5. Packaging and Releases
 
-### 5.1 Installation ZIP
+### 5.1 ZIP Artifacts Published to the Registry
 
-ZIPs published to the official Registry must place `manifest.json` directly at the ZIP root (although local `inspect` and `verify-release` tolerate a single wrapper directory with no stray files, the official Registry discovery script requires `manifest.json` at the ZIP root). Managed packages contain the executable and declared assets. External registration packages contain at least the manifest and may include an icon and deployment instructions.
+Plugin ZIPs published to the official Registry must place `manifest.json` directly at the ZIP root (although local `inspect` and `verify-release` tolerate a single wrapper directory with no stray files, the official Registry discovery script requires `manifest.json` at the ZIP root). `managed` ZIPs contain programs and declared assets managed by Lumichera. `external` ZIPs are registration packages for recording plugin identity and version; they contain at least the manifest and may include an icon and deployment instructions, but do not deploy or start the service.
 
 ```text
 example-face-worker-1.0.0-windows-amd64.zip
@@ -132,7 +132,7 @@ example-face-worker-1.0.0-windows-amd64.zip
 
 - Both compressed size and actual extracted size must each be at most **512 MiB**, with at most **10,000** ZIP entries. Symlinks, absolute paths, and `..` path traversal are forbidden. `manifest.json` must be UTF-8 encoded and at most 256 KiB. Icons, bundled models, and `runtime.required_files` must use relative paths within the package. Managed executables for Unix targets must preserve execute permission bits.
 - `bundled` models must declare an in-package path. Required models must be included in the package with their real SHA-256. Including actual byte size for bundled models is recommended; verification tools validate declared digests and sizes greater than zero. Large models may be declared with `source: external`, with acquisition, verification, and loading steps documented in deployment docs. Managed packages must not declare models with `source: download` and `required: true`. Omitting `required` defaults to `true`.
-- Publish ZIPs as GitHub Release assets. GitHub's auto-generated source archives are not used for installation. Asset filenames should be stable; `<id>-<version>-<os>-<arch>.zip` is recommended.
+- Publish plugin ZIPs as GitHub Release assets. GitHub's auto-generated source archives are not plugin artifacts. Asset filenames should be stable; `<id>-<version>-<os>-<arch>.zip` is recommended.
 
 ### 5.2 `release-assets.json` V1
 
@@ -179,7 +179,7 @@ python -m app.cli verify-release --plugin-id example-face-worker --release-asset
 - [ ] After publishing a Release, inspect the official Registry candidate check logs to confirm GitHub asset identity verification (Asset ID and download URL) actually ran and passed, and confirm local artifact byte size and SHA-256 match the registration.
 - [ ] For initial publication, submit a PR registering the plugin ID and repository. Once approved and published to the official catalog, verify browsing, downloading, installing, and running in Lumichera.
 
-Plugin developers are responsible for plugin code, packages, and test results. Catalog maintainers are responsible for approval, signing, and revocation. Lumichera is responsible for verifying the catalog and enforcing installation policies.
+Plugin developers are responsible for plugin code, release ZIP artifacts, and test results. Catalog maintainers are responsible for approval, signing, and revocation. Lumichera is responsible for verifying the catalog and enforcing installation policies.
 
 ## Related Documentation
 

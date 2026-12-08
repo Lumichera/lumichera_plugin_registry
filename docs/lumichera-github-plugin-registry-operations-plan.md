@@ -2,7 +2,7 @@
 
 **简体中文** | [English](./lumichera-github-plugin-registry-operations-plan.en.md)
 
-GitHub 承担两项工作。插件仓库发布源码和 Release 安装包，官方 Registry 仓库登记插件、审批版本、签名并分发目录。Lumichera 后端 `lumichera_service` 通过官方目录发现版本，从对应 Release 下载附件。
+GitHub 承担两项工作。插件仓库发布源码、插件 ZIP 制品和 `release-assets.json`，官方 Registry 仓库登记插件、审批版本、签名并分发目录。Lumichera 后端 `lumichera_service` 通过官方目录发现版本，从对应 Release 下载插件 ZIP 制品。
 
 ## 1. 首次设置
 
@@ -10,10 +10,10 @@ GitHub 承担两项工作。插件仓库发布源码和 Release 安装包，官�
 | --- | --- |
 | 创建官方 Registry 仓库 | 仓库可命名为 `lumichera_plugin_registry`。启用 GitHub Actions 和 Pages，用 PR 审批和必需检查保护默认分支。 |
 | 选定试点插件仓库 | 首轮使用一个自有插件、一个平台。面向官方 Registry 发布的 ZIP 必须将 `manifest.json` 放在 ZIP 根目录，并在包内显式声明 `"schema_version": 1` 和 `"protocol_version": "1"`。 |
-| 配置插件发布工作流 | 以 Git 标签触发构建，上传 Lumichera ZIP 和 `release-assets.json`。例如 tag `v1.0.0` 对应包内版本 `1.0.0`。附件清单标注文件名、`os`、`arch` 和服务端兼容范围。 |
+| 配置插件发布工作流 | 以 Git 标签触发构建，上传插件 ZIP 和 `release-assets.json`。例如 tag `v1.0.0` 对应包内版本 `1.0.0`。附件清单标注文件名、`os`、`arch` 和服务端兼容范围。 |
 | 配置 Registry 工作流 | 配置定时和手动发现、Release 验包、候选 PR 检查、签名发布、定时续签。发现流程通过限权 GitHub App 创建或更新候选 PR，签名发布在受保护环境执行。 |
 | 建立信任和运维责任 | 离线保管 TUF 根私钥，将初始公开信任根随 `lumichera_service` 发布。在 GitHub 保护 `targets` 签名审批，并为 `snapshot` 和 `timestamp` 配置独立的续签权限和到期提醒。 |
-| 合并首个插件登记 PR | 登记插件 ID 与仓库的绑定。首个版本通过检查、审批和签名后，在 `lumichera_service` 验证真实安装。 |
+| 合并首个插件登记 PR | 登记插件 ID 与仓库的绑定。首个版本通过检查、审批和签名后，在 `lumichera_service` 验证插件 ZIP 安装及对应运行模式的行为。 |
 
 CI 验包命令与参数见[插件中心命令行用法](../README.md#命令行使用)。服务端信任根配置、同步有效期和恢复行为见 [Lumichera Registry 接入指南](https://github.com/Lumichera/lumichera_service/blob/main/docs/github-registry-integration.md)。
 
