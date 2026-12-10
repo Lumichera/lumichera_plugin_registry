@@ -80,7 +80,9 @@
 ### 4.1 `external` 外部服务
 
 1. 在部署环境中单独安装并启动服务，确保 Lumichera 可以通过 HTTP 访问它。登记服务时，填写 Lumichera 可访问的服务地址，并为该服务设置独立的 Bearer 令牌。
-2. 按 [Lumichera 插件集成指南][host-expand]规定的加密格式，调用 `POST /appstore/expand/register`。加密前的 JSON 最外层必须包含 `"protocol_version": "1"`。对于已安装的插件，该值必须与 ZIP 中的 `protocol_version` 相同。协议检查通过后，Lumichera 会请求服务的 `/model/status`；服务返回 `idle`、`loading` 或 `ready` 都表示仍在运行。网络暂时不可用或请求冲突时，可以重试，但必须限制重试频率。服务退出前，向同一接口发送 `DELETE` 请求取消登记；此请求可以省略 `protocol_version`。加密格式、字段和凭据要求见上述集成指南。
+2. 调用 `POST /appstore/expand/register` 登记服务。加密前的 JSON 最外层必须包含 `"protocol_version": "1"`。对于已安装的插件，该值必须与 ZIP 中的 `protocol_version` 相同。协议检查通过后，Lumichera 会请求服务的 `/model/status`，返回 `idle`、`loading` 或 `ready` 都表示服务仍在运行。网络暂时不可用或请求冲突时，可以限频重试。登记和注销请求的加密格式、字段及凭据要求见 [Lumichera 插件集成指南][host-expand]。
+
+   服务退出前，调用 `POST /appstore/expand/register/delete` 注销登记。注销请求可以省略 `protocol_version`。参考项目 v1.0.0 曾使用 `DELETE /appstore/expand/register`，已发布的 v1.0.1 改用上述 `POST` 路由。对每个声明支持的 Lumichera 宿主版本，应实测注销路由并确认登记已移除。
 3. 对于已列入官方目录的插件 ID，必须先在 Lumichera 安装对应 ZIP，让 Lumichera 记录 ZIP 中的插件 ID 和版本。这个 ZIP 不会部署或启动 `external` 服务；部署人员必须另行启动服务，再调用登记接口向 Lumichera 提供服务地址。部署人员还须确保实际运行的服务与 ZIP 中记录的插件 ID 和版本相符。若官方目录撤销了该插件版本，或 Lumichera 拒绝其身份信息，按相应的处理流程解决。
 4. 建议在 `external` 插件的 ZIP 中附上基本部署说明。大型模型、数据库和服务数据由部署人员管理。`external` 插件可以不填写 `runtime`；如需填写，不得设置 `runtime.env_type`。在 Lumichera 安装 ZIP 后，部署人员仍须自行部署并启动服务。
 
@@ -180,7 +182,7 @@ python -m app.cli verify-release --plugin-id example-face-worker --release-asset
 > 自动发现脚本 `discover.py` 和附件复核脚本会在旧字段缺失或为 `null` 时读取新版字段；但如果旧字段填写空字符串 `""`，它们仍会按“不限版本”处理。由此可能造成 GitHub 审核检查与本地检查结果不同。例如，同一版本的两个 `windows/amd64` ZIP 分别支持 Lumichera `1.0.0` 至 `1.9.0` 和 `2.0.0` 至 `2.9.0`：当前本地检查允许这两个不重叠的范围同时存在，旧版审核检查却会把二者都视为“不限版本”，并因范围重叠而报错 `ARTIFACT_RANGE_OVERLAP`。将 `validate.yml` 更新为支持当前规则的版本，并统一各脚本读取版本边界的方式后，这一差异才会消失。
 
 - [ ] 本地检查命令通过。确认 `manifest.json` 位于 ZIP 顶层，并明确写入 `"protocol_version": "1"`。测试缺少、格式错误或无效的令牌，并检查服务在初始化、就绪和失败时返回的状态。
-- [ ] `external`：检查首次登记、断线后重新登记、退出时取消登记，并确认运行中的服务版本与 ZIP 中记录的版本一致。`managed`：检查自检、Lumichera 分配的端口和令牌，以及程序能否正常启动和停止。
+- [ ] 对于 `external`，检查首次登记和断线后重新登记，在目标宿主上验证退出时的注销请求确实移除了登记，并确认运行中的服务版本与 ZIP 中记录的版本一致。对于 `managed`，检查自检、Lumichera 分配的端口和令牌，以及程序能否正常启动和停止。
 - [ ] 在声明支持的 Lumichera 版本和平台上调用业务接口。升级和回退后，确认原有数据仍可读取。
 - [ ] 发布 GitHub Release 后，查看官方目录检查日志，确认 GitHub 分配的附件编号（Asset ID）和下载地址检查已执行并通过，并确认文件大小和 SHA-256 与登记信息一致。
 - [ ] 首次发布时，提交申请，将插件 ID 与代码仓库绑定。版本获批并出现在官方目录后，在 Lumichera 中检查能否找到并下载 ZIP，再按 `external` 或 `managed` 模式检查安装和运行。
