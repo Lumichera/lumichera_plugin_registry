@@ -31,9 +31,15 @@ jobs:
   discover:
     runs-on: ubuntu-latest
     steps:
+      # persist-credentials must stay off: checkout would otherwise persist
+      # the default GITHUB_TOKEN (contents: read in this workflow) in the
+      # local git config, shadowing the GitHub App token configured via
+      # `gh auth setup-git` below, and the candidate-branch push then fails
+      # with 403 as github-actions[bot] (runs #21-#24, 2026-12-10/11).
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Install PyYAML
         run: pip install pyyaml
