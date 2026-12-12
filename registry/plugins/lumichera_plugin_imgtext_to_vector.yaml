@@ -21,4 +21,21 @@ versions:
         arch: any
         min_service_version: ""
         max_service_version:
+  - version: "1.0.1"
+    tag: v1.0.1
+    mode: external
+    commit_sha: "267820c9021e842682ecc8dc0fa9587a6046aaf2"
+    release_id: 476052989
+    prerelease: false
+    approved: false
+    assets:
+      - file: candidate-lumichera_plugin_imgtext_to_vector-1.0.1-any-any.zip
+        asset_id: 858141361
+        download_url: "https://github.com/Lumichera/lumichera_plugin_imgtext_to_vector/releases/download/v1.0.1/candidate-lumichera_plugin_imgtext_to_vector-1.0.1-any-any.zip"
+        sha256: "7758361a6008b818f2bdd9f51fc0c84f67c63fd04b8df062e3daf1e7fbd65abc"
+        size: 116891
+        os: any
+        arch: any
+        min_service_version: 
+        max_service_version: 
 revocations: []
