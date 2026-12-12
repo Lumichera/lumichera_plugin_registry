@@ -1,5 +1,5 @@
 # 目录与撤销清单的 revision（服务端契约：正整数，每次发布已审批目录变更时递增）
 # 修改登记并准备签名发布的同一个 PR 里，把对应数字 +1 后一并合并。
 # 首次符合服务端契约的发布为 1（2026-12-02）。
-catalog_revision: 2
+catalog_revision: 3
 revocations_revision: 2
