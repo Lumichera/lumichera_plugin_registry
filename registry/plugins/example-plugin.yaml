@@ -1,4 +1,8 @@
 # 试点示例插件登记（linux/amd64）
+# 历史说明：1.0.0 为已批准的 managed + FaceDetect 组合；最新宿主已不再支持
+# 非 Storage 类型声明 managed（ErrManagedNonStorage）。该版本按 scripts/registry_rules.py
+# 中的精确指纹豁免保留，不追溯撤销/重发；请勿修改本文件任何字段值，否则豁免失效。
+# 新版本应迁移为合法组合（Storage + managed 或 external 类型 + external）。
 plugin_id: example-plugin
 repo: Lumichera/example-plugin
 schema_version: 1

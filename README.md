@@ -2,7 +2,7 @@
 
 **简体中文** | [English](README.en.md)
 
-Lumichera 官方插件注册表。插件仓库通过 GitHub Release 发布插件 ZIP 制品：`managed` ZIP 包含由 Lumichera 管理的程序和资源，`external` ZIP 用于登记插件身份与版本，实际服务由部署方独立部署。本仓库负责版本登记、审批和 TUF 签名发布。服务端以随服务交付的信任根验证目录和撤销清单，按撤销规则、宿主版本和平台选择最高兼容正式版，再从插件仓库下载对应 ZIP 并核对实际字节数和 SHA-256。获批的预发布版仅供显式选版。
+Lumichera 官方插件注册表。插件仓库通过 GitHub Release 发布插件 ZIP 制品：`Storage`（仅 `managed`）ZIP 包含由 Lumichera 管理的程序和资源；`FaceDetect` / `ImageTextToVector` / `GeoDetect` 为 `external` 类型（可选 `any/any`），ZIP 用于登记插件身份与版本，实际服务由部署方独立部署。本仓库负责版本登记、审批和 TUF 签名发布。服务端以随服务交付的信任根验证目录和撤销清单，按撤销规则、宿主版本和平台选择最高兼容正式版，再从插件仓库下载对应 ZIP 并核对实际字节数和 SHA-256。获批的预发布版仅供显式选版。
 
 在 GitHub Pages 上浏览插件、版本与撤销记录。[公开插件面板](https://lumichera.github.io/lumichera_plugin_registry/)
 
@@ -19,7 +19,9 @@ Lumichera 官方插件注册表。插件仓库通过 GitHub Release 发布插件
 4. **签名发布。** 候选 PR 合并后，从 `main` 手动运行 **Sign and publish**，填写 `reason` 并通过 `signing` 环境审批。空站点首次播种时启用 `bootstrap=true`。已有旧版站点首次发布完整面板时，保留 `bootstrap=false` 和 `persist_approved_only=false`。工作流复核 Release 附件，在工作区标记获批版本并生成签名目录与完整面板。独立部署作业在上传成功后使用本次运行尝试的产物。部署完成后，工作流用全新客户端核对本批次的角色版本、目标摘要和完整面板，已有发布的站点还会使用发布前的客户端缓存复验。部署作业失败时从 `main` 发起新运行，重新获取线上基线。[签名发布工作流](.github/workflows/sign-publish.yml)
 5. **回写审批状态。** 线上验签通过后，工作流在有待回写版本时创建 `approved` 持久化 PR，由维护者审核合并。已发布且只需补开回写 PR 时启用 `persist_approved_only=true`，工作流会以已验签的线上目录为准。`bootstrap` 和 `persist_approved_only` 互斥。[运维流程](docs/operations.md)
 
-新版本的 `release-assets.json` 使用 V1 对象格式，顶层包含 `schema_version: 1` 和 `artifacts` 数组。每个制品声明 `file`、`os`、`arch`、`min_nas_version` 和 `max_nas_version`。空字符串表示无界，两侧边界均须显式声明。登记中分别映射为 `min_service_version` 和 `max_service_version`。`managed` 制品须使用具体 `os`，`os=any` 须搭配 `arch=any`，同版本、同平台的宿主兼容闭区间不得重叠（含端点）。
+新版本的 `release-assets.json` 使用 V1 对象格式，顶层包含 `schema_version: 1` 和 `artifacts` 数组。每个制品声明 `file`、`os`、`arch`、`min_service_version` 和 `max_service_version`（严格字符串 SemVer，空字符串/省略表示无界；为兼容历史版本，读取时优先采用新版字段，缺失则回退旧 `min_nas_version`/`max_nas_version`；`fetch_candidate_assets.py` 目前仅把旧顶层数组格式翻译为 V1 对象）。`managed` 仅允许 `Storage` 类型，且必须使用具体 `os`/`arch`；`FaceDetect`/`ImageTextToVector`/`GeoDetect` 仅允许 `external`，可使用 `any/any`（`os=any` 须搭配 `arch=any`）。同版本、同平台的宿主兼容闭区间不得重叠（含端点）。`Storage` 版本还须声明版本级 `storage_type`、`storage_protocol_version: "1"` 与对象形态 `transport`（`grpc`/`1`/`mtls`），制品 `min_service_version` 须 >= 1.5.0 且与包内清单一致。
+
+已批准历史版本不追溯：`example-plugin` 1.0.0（`FaceDetect` + `managed`）按 `scripts/registry_rules.py` 的精确指纹豁免保留；`lumichera_plugin_imgtext_to_vector` 1.0.0 保持不变。候选 PR 审批时，只有日志明确显示 GitHub 附件身份核对（`asset_id`/`download_url` 与真实 Release 附件）已实际执行并通过才可批准合并；出现降级/未执行警告时不得批准。当前控制侧 pin（`validate.yml` 的 `f184c71`、面板/签名/续签的 `6e284a97`）尚不支持 `Storage`/新字段：相关固定提交升级可并行，但首个 `Storage` 插件上线前必须全部完成且回归检查通过（详见[开发规范](./docs/lumichera-plugin-development-spec.md)与[运维方案](./docs/lumichera-github-plugin-registry-operations-plan.md)）。
 
 ### 自动发现
 

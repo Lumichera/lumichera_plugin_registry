@@ -1,28 +1,36 @@
 # 示例登记（不是真实登记，勿合并为真）
-plugin_id: example-plugin
-repo: Lumichera/example-plugin
+plugin_id: example-geo-service
+repo: Lumichera/example-geo-service
 schema_version: 1
-type: FaceDetect             # 服务端支持的公开扩展类型（与包内 Manifest 一致）
-name: Example Plugin         # 展示名，非空
+type: GeoDetect               # Storage（仅 managed）| FaceDetect / ImageTextToVector / GeoDetect（external）
+name: Example Plugin          # 展示名，非空（与包内 Manifest 一致，<= 32 UTF-8 字节）
 
 versions:
   - version: "1.0.0"
     tag: v1.0.0
-    mode: managed            # managed | external（来自包内 Manifest）
+    mode: external            # Storage 必须 managed；其余公开类型必须 external
     commit_sha: "0000000000000000000000000000000000000000"
-    release_id: 0
-    prerelease: false        # 必须与版本预发布后缀相符；草稿 Release 不登记
-    approved: false          # 审批合并后由签名发布流程置 true，勿手工改
+    release_id: 1             # 正整数
+    prerelease: false         # 必须与版本预发布后缀相符；草稿 Release 不登记
+    approved: false           # 审批合并后由签名发布流程置 true，勿手工改
     assets:
-      - file: example-plugin-1.0.0-linux-amd64.zip
-        asset_id: 0
-        download_url: "https://github.com/Lumichera/example-plugin/releases/download/v1.0.0/example-plugin-1.0.0-linux-amd64.zip"
+      - file: example-geo-service-1.0.0-any-any.zip
+        asset_id: 1           # 正整数
+        download_url: "https://github.com/Lumichera/example-geo-service/releases/download/v1.0.0/example-geo-service-1.0.0-any-any.zip"
         sha256: "0000000000000000000000000000000000000000000000000000000000000000"
-        size: 0
-        os: linux            # managed 必须具体 os；external 可 any/any
-        arch: amd64
-        min_service_version: "1.0.0"   # 与 release-assets.json 一致；空 = 无界
-        max_service_version:           # 空 = 无界（字段必须显式声明）
+        size: 1024            # > 0 且 <= 512 MiB
+        os: any               # external 可用 any/any；managed 必须具体 os/arch
+        arch: any
+        min_service_version: ""    # 与 release-assets.json 一致；空 = 无界
+        max_service_version:       # 空 = 无界（字段必须显式声明）
+
+# Storage（managed）版本还需在版本条目下声明：
+#   storage_type: s3                  # 规范化小写，禁止 local
+#   storage_protocol_version: "1"
+#   transport:
+#     protocol: grpc
+#     version: "1"
+#     security: mtls
 
 # 撤销规则（格式见 registry/plugins/README.md）；无规则时为空列表
 revocations: []

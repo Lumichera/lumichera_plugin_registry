@@ -45,6 +45,11 @@ import urllib.error
 import urllib.request
 from datetime import datetime, timezone
 
+_SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+if _SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPT_DIR)
+import registry_rules as _registry_rules
+
 UA = {"User-Agent": "lumichera-registry-tuf-publish"}
 HTTP_TIMEOUT = 120
 
@@ -1178,6 +1183,13 @@ def _version_matches_catalog(reg_v, cat_v):
         or reg_v.get("mode") != cat_v.get("mode")
         or reg_v.get("commit_sha") != cat_v.get("commit_sha")
         or reg_v.get("release_id") != cat_v.get("release_id")
+    ):
+        return False
+    reg_storage = _registry_rules.canonical_storage_meta(reg_v)
+    cat_storage = _registry_rules.canonical_storage_meta(cat_v)
+    if any(
+        reg_storage.get(key) != cat_storage.get(key)
+        for key in ("storage_type", "storage_protocol_version", "transport")
     ):
         return False
     expected_channel = "prerelease" if reg_v.get("prerelease") else "stable"

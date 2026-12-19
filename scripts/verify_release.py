@@ -9,14 +9,17 @@
 
 检查（总修订计划 §2.1）：
 - 登记中每个制品在目录里有同名文件，实际字节数与 SHA-256 与登记一致；
-- 文件是可打开的 ZIP，条目无重复、无绝对路径/路径穿越；
+- 文件是可打开的 ZIP，容量/条目数/路径安全合规（无重复、无绝对路径/
+  路径穿越、无符号链接、<=512 MiB/10,000 项）；
 - release-assets.json 在登记含版本时必须在目录中（缺失记入 problems
   ——候选版本缺清单会绕过全部兼容性核对；无版本的身份登记无制品
   可验，不要求），逐条与登记比对（file/os/arch/区间）。
   支持两种清单格式：旧格式（顶层数组，字段 min/max_service_version）与
-  插件规范 V1（顶层对象 {schema_version: 1, artifacts: [...]}，字段为
+  插件规范 V1（顶层对象 {schema_version: 1, artifacts: [...]}）；V1 区间
+  优先采用新版 min/max_service_version（存在即用），缺失时回退旧字段
   min/max_nas_version，空字符串表示无界；映射到登记的
-  min/max_service_version 比对）。格式不合法时记入 problems，不崩溃。
+  min/max_service_version 比对。格式不合法时记入 problems，不崩溃。
+  本脚本不新增 Manifest 语义校验，保持历史已批准版本可通过 verify-assets。
 
 包内检查（ZIP 内 Manifest 的 ID/版本/模式、图标、Unix 可执行位）由
 Lumichera/lumichera_plugins_control 的 verify-release 负责（复用其
@@ -36,6 +39,11 @@ try:
 except ImportError:
     print(json.dumps({"ok": False, "error": "PyYAML 未安装"}))
     sys.exit(2)
+
+_SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+if _SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPT_DIR)
+import registry_rules as rules
 
 
 def sha256_of(path):
@@ -78,40 +86,48 @@ def main(argv):
         with open(ra_path, encoding="utf-8") as f:
             raw = json.load(f)
         records = None
+        is_v1 = False
         if isinstance(raw, list):
             records = raw  # 旧格式：顶层数组，字段 min/max_service_version
-            field_map = {"os": "os", "arch": "arch",
-                         "min_service_version": "min_service_version",
-                         "max_service_version": "max_service_version"}
         elif isinstance(raw, dict):
-            # 插件规范 V1：{schema_version: 1, artifacts: [...]}，
-            # 宿主区间字段名为 min/max_nas_version（空字符串 = 无界）
-            if raw.get("schema_version") != 1:
+            # 插件规范 V1：{schema_version: 1, artifacts: [...]}。
+            # 区间字段优先采用新版 min/max_service_version（存在即用），
+            # 缺失时回退旧字段 min/max_nas_version。
+            is_v1 = True
+            if not rules.is_strict_int(raw.get("schema_version")) or raw.get("schema_version") != 1:
                 problems.append(
                     f"release-assets.json: schema_version 必须是 1（实际 {raw.get('schema_version')!r}）")
             records = raw.get("artifacts")
             if not isinstance(records, list):
                 problems.append("release-assets.json: artifacts 必须是数组")
                 records = None
-            field_map = {"os": "os", "arch": "arch",
-                         "min_service_version": "min_nas_version",
-                         "max_service_version": "max_nas_version"}
         else:
             problems.append("release-assets.json: 顶层必须是数组（旧格式）或对象（V1）")
-            field_map = {}
         for rec in records or []:
-            if not isinstance(rec, dict) or not rec.get("file"):
+            if not isinstance(rec, dict) or not isinstance(rec.get("file"), str) or not rec.get("file"):
                 problems.append(f"release-assets.json: 清单条目不合法：{rec!r}")
                 continue
             if rec["file"] in declared:
                 problems.append(f"release-assets.json: 文件 {rec['file']} 重复声明")
-            norm = {"os": rec.get(field_map.get("os", "os")),
-                    "arch": rec.get(field_map.get("arch", "arch"))}
-            for reg_field in ("min_service_version", "max_service_version"):
-                src = field_map.get(reg_field, reg_field)
-                val = rec.get(src)
-                if val is None and src != reg_field:
-                    val = rec.get(reg_field)  # V1 里若误用 service 字段名也认
+            norm = {"os": rec.get("os"), "arch": rec.get("arch")}
+            if norm["os"] is not None and not isinstance(norm["os"], str):
+                problems.append(f"release-assets.json: {rec['file']} 的 os 必须是字符串")
+            if norm["arch"] is not None and not isinstance(norm["arch"], str):
+                problems.append(f"release-assets.json: {rec['file']} 的 arch 必须是字符串")
+            for reg_field, old_field in (
+                ("min_service_version", "min_nas_version"),
+                ("max_service_version", "max_nas_version"),
+            ):
+                val = rules.resolve_release_bound(
+                    rec, reg_field, old_field, v1=is_v1
+                )
+                if val not in (None, ""):
+                    if not isinstance(val, str):
+                        problems.append(
+                            f"release-assets.json: {rec['file']} 的 {reg_field} 必须是字符串")
+                    elif rules.parse_strict_semver(val) is None:
+                        problems.append(
+                            f"release-assets.json: {rec['file']} 的 {reg_field}={val!r} 不是严格 SemVer")
                 norm[reg_field] = val if val not in ("",) else None
             declared[rec["file"]] = norm
 
@@ -143,13 +159,13 @@ def main(argv):
             if not zipfile.is_zipfile(path):
                 problems.append(f"{name}: 不是合法 ZIP")
                 continue
-            with zipfile.ZipFile(path) as z:
-                names = z.namelist()
-                if len(names) != len(set(names)):
-                    problems.append(f"{name}: ZIP 内条目重复")
-                for n in names:
-                    if n.startswith("/") or ".." in n.split("/"):
-                        problems.append(f"{name}: ZIP 条目路径不安全：{n}")
+            try:
+                with zipfile.ZipFile(path) as z:
+                    for p in rules.zip_safety_problems(z, compressed_size=size):
+                        problems.append(f"{name}: {p}")
+            except zipfile.BadZipFile:
+                problems.append(f"{name}: 不是合法 ZIP")
+                continue
             if records is not None:
                 rec = declared.get(name)
                 if rec is None:

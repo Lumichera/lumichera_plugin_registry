@@ -16,22 +16,26 @@ Unix 可执行位与宿主区间。两步都必须通过。
 - 每版本目录：<out>/<plugin_id>/<version>/（内含该版本制品 ZIP）；
 - 直接放制品 ZIP 的目录（与 verify_release.py 同一种调用方式）。
 
-检查（总修订计划 §2.1；Manifest 核对逻辑与 scripts/discover.py 的
-validate_package_zip 完全一致，另加两项）：
-- 每个版本每个制品 ZIP 能打开，根部有 manifest.json；
-- Manifest 的 id / version / mode / type / name 与登记一致，
-  schema_version == 1（discover.py 原逻辑）；
-- Manifest 的 mode 还须等于该版本登记的 mode；
-- version 是严格 SemVer（禁止 +build 元数据）；
+检查（最新插件开发指南 2026-12-18 / 总修订计划 §2.1；复用
+scripts/registry_rules.py 的共享规则）：
+- 每个版本每个制品 ZIP 能打开，根部有 manifest.json，ZIP 结构/容量安全
+  （<=512 MiB、<=10,000 项、无符号链接/路径穿越/重名条目）；
+- Manifest 语义自校验：schema_version==1、kind=="expand"、
+  protocol_version=="1"、type/mode 配对、name <=32 UTF-8 字节、
+  Storage 字段/runtime/health/config_schema/兼容区间、图标 PNG 规范；
+- Manifest 的 id / version / mode / type / name 与登记一致；
+- Manifest 的 Storage 版本级字段（storage_type、storage_protocol_version、
+  transport）与登记一致；同版本多个 ZIP 的上述字段与图标 SHA-256 一致；
+- 制品兼容范围不超出包内 compatibility；声明 transport 时每条制品
+  min_service_version 非空、>=1.5.0 且与包内 compatibility 下界语义相等；
 - Manifest 声明的图标文件（icon 字段，若有）在 ZIP 内存在；
-  无 icon 声明时，若 ZIP 根部有 icon.png 也视为图标存在（不强制）。
+  无 icon 声明时，若 ZIP 根部有 icon.png 也按规范校验；
+- 历史 example-plugin 1.0.0 仅按精确指纹豁免类型↔模式规则。
 
 输出与 verify_release.py 同格式的 JSON 结果，任一问题返回非零退出码。
 """
-import io
 import json
 import os
-import re
 import sys
 import zipfile
 
@@ -41,42 +45,43 @@ except ImportError:
     print(json.dumps({"ok": False, "error": "PyYAML 未安装"}))
     sys.exit(2)
 
-_PRERELEASE_ID = r"(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)"
-SEMVER = re.compile(
-    rf"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)"
-    rf"(?:-({_PRERELEASE_ID}(?:\.{_PRERELEASE_ID})*))?\Z",
-    re.ASCII,
-)
+_SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+if _SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPT_DIR)
+import registry_rules as rules
+
+SEMVER = rules.STRICT_SEMVER_RE
+
+
+def _validate_with_info(data, *, plugin_id, version, reg_type, reg_name,
+                        reg_mode, legacy_exempt=False):
+    try:
+        return rules.validate_package_zip(
+            data,
+            plugin_id=plugin_id,
+            version=version,
+            reg_type=reg_type,
+            reg_name=reg_name,
+            reg_mode=reg_mode,
+            legacy_exempt=legacy_exempt,
+        )
+    except rules.RegistryRuleError as e:
+        raise RuntimeError(str(e)) from e
 
 
 def validate_package_zip(data, *, plugin_id, version, reg_type, reg_name,
-                         reg_mode):
-    """核对 ZIP 内 Manifest 与登记（与 discover.py 同逻辑，另核 mode 一致）。
-
-    data 为 ZIP 字节；返回解析后的 manifest dict；不一致抛 RuntimeError。
-    """
-    with zipfile.ZipFile(io.BytesIO(data)) as zf:
-        names = zf.namelist()
-        if "manifest.json" not in names:
-            raise RuntimeError("package ZIP: manifest.json missing at ZIP root")
-        manifest = json.loads(zf.read("manifest.json").decode("utf-8"))
-    problems = []
-    if manifest.get("id") != plugin_id:
-        problems.append(f"manifest id {manifest.get('id')!r} != {plugin_id!r}")
-    if str(manifest.get("version")) != version:
-        problems.append(
-            f"manifest version {manifest.get('version')!r} != {version!r}")
-    if manifest.get("mode") not in ("managed", "external"):
-        problems.append(f"manifest mode {manifest.get('mode')!r} is invalid")
-    if manifest.get("type") != reg_type:
-        problems.append(f"manifest type {manifest.get('type')!r} != {reg_type!r}")
-    if str(manifest.get("name") or "").strip() != reg_name:
-        problems.append(f"manifest name {manifest.get('name')!r} != {reg_name!r}")
-    if manifest.get("schema_version") != 1:
-        problems.append("manifest schema_version must be 1")
-    if problems:
-        raise RuntimeError("package ZIP manifest mismatch: " + "; ".join(problems))
-    return manifest, names
+                         reg_mode, legacy_exempt=False):
+    """核对 ZIP 内 Manifest 与登记；返回 (manifest, zip 原始条目名列表)。"""
+    manifest, info = _validate_with_info(
+        data,
+        plugin_id=plugin_id,
+        version=version,
+        reg_type=reg_type,
+        reg_name=reg_name,
+        reg_mode=reg_mode,
+        legacy_exempt=legacy_exempt,
+    )
+    return manifest, info["names"]
 
 
 def resolve_version_dir(asset_dir, version):
@@ -122,12 +127,26 @@ def main(argv):
         if not versions:
             problems.append(f"登记中无版本 {only_version}")
     for v in versions:
-        version = str(v.get("version"))
-        if not SEMVER.fullmatch(version):
+        if not isinstance(v, dict):
+            problems.append("版本条目不是映射")
+            continue
+        raw_ver = v.get("version")
+        version = raw_ver if isinstance(raw_ver, str) else str(raw_ver)
+        if not isinstance(raw_ver, str) or not SEMVER.fullmatch(version):
             problems.append(f"{version}：不是严格 SemVer（含 +build 或格式非法）")
             continue
+        legacy_exempt = rules.is_legacy_exempt(
+            plugin_id, version, v, v.get("assets"), reg_type=reg_type
+        )
+        reg_meta, reg_meta_problems = rules.normalize_registration_storage(v)
+        for msg in reg_meta_problems:
+            problems.append(f"{version}：{msg}")
+        version_infos = []
         vdir = resolve_version_dir(asset_dir, version)
         for a in v.get("assets") or []:
+            if not isinstance(a, dict):
+                problems.append(f"{version}：制品条目不是映射")
+                continue
             name = a.get("file")
             path = os.path.join(vdir, name or "")
             checked += 1
@@ -144,22 +163,49 @@ def main(argv):
                 problems.append(f"{name}：不是合法 ZIP")
                 continue
             try:
-                manifest, names = validate_package_zip(
+                manifest, info = _validate_with_info(
                     blob, plugin_id=plugin_id, version=version,
                     reg_type=reg_type, reg_name=reg_name,
-                    reg_mode=v.get("mode"))
+                    reg_mode=v.get("mode"), legacy_exempt=legacy_exempt)
             except (RuntimeError, ValueError, KeyError) as e:
                 problems.append(f"{name}：{e}")
                 continue
+            version_infos.append((name, info))
             if manifest.get("mode") != v.get("mode"):
                 problems.append(
                     f"{name}：manifest mode {manifest.get('mode')!r} "
                     f"!= 登记 mode {v.get('mode')!r}")
-            icon = manifest.get("icon")
-            if icon:
-                if icon not in names:
+            if reg_type == "Storage":
+                manifest_meta = {
+                    "storage_type": info.get("storage_type"),
+                    "storage_protocol_version": info.get("storage_protocol_version"),
+                    "transport": info.get("transport"),
+                }
+                diff = rules.first_storage_diff(manifest_meta, reg_meta)
+                if diff:
                     problems.append(
-                        f"{name}：manifest 声明的图标 {icon!r} 不在 ZIP 内")
+                        f"{name}：manifest Storage 字段与登记不一致（{diff}）")
+            has_transport = info.get("transport") is not None
+            for p in rules.check_artifact_range(
+                a.get("min_service_version"),
+                a.get("max_service_version"),
+                info.get("compatibility") or {},
+                has_transport=has_transport,
+                label=f"{name} ",
+            ):
+                problems.append(f"{version}：{p}")
+        if len(version_infos) > 1:
+            base_name, base_info = version_infos[0]
+            for other_name, other_info in version_infos[1:]:
+                for key in (
+                    "id", "type", "version", "mode", "schema_version",
+                    "protocol_version", "name", "storage_type",
+                    "storage_protocol_version", "transport", "icon_sha256",
+                ):
+                    if base_info.get(key) != other_info.get(key):
+                        problems.append(
+                            f"{version}：{other_name} 与 {base_name} 的 {key} 不一致"
+                        )
     result = {"plugin_id": plugin_id, "checked": checked,
               "ok": not problems, "problems": problems}
     print(json.dumps(result, ensure_ascii=False, indent=2))

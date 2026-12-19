@@ -7,7 +7,7 @@
 | 阶段 | 人的操作 | GitHub Actions 的操作 |
 | --- | --- | --- |
 | 发新版 | 提交插件修改，更新 Manifest 版本，打对应 tag（`v1.0.0` ↔ 包内 `1.0.0`，拒绝 `+build`）。试用版用 SemVer 预发布后缀并标记 Pre-release。 | 构建各平台 ZIP 及 `release-assets.json`，生成 GitHub Release（插件仓库的工作流）。 |
-| 批准上架 | 审阅候选 PR 和验包结果，通过后合并。 | 定时/手动发现 Release（跳过草稿）、下载校验、记录 commit SHA、Release ID、Asset ID 和实际 SHA-256，创建或更新候选 PR（`discover.yml`，限权 GitHub App 令牌）。 |
+| 批准上架 | 审阅候选 PR、验包结果与日志；仅当日志显示 GitHub 附件身份核对已实际执行并通过（登记的 `asset_id`/`download_url` 与真实 Release 附件一致）时才可批准合并；出现降级/未执行警告时不得批准。 | 定时/手动发现 Release（跳过草稿）、下载校验、记录 commit SHA、Release ID、Asset ID 和实际 SHA-256，创建或更新候选 PR（`discover.yml`，限权 GitHub App 令牌）。 |
 | 签名与交付 | 按配置批准受保护的签名发布（环境 `signing`）。 | 只读已合并记录，复核附件与批准身份/摘要一致，生成目录、撤销清单和面板产物，TUF 签名后部署到 Pages，最后从线上验签探测（`sign-publish.yml`）。 |
 
 ## 撤销
@@ -16,6 +16,15 @@
 - 修复版本以新版本发布和审批（不要原地改包）。
 - 误判解除通过新的签名修订显式引用原规则 ID；普通刷新或规则缺项不解除已生效撤销。
 - 恢复重发上一份可用目录时，已生效撤销全部保留。
+
+## 最新插件规范同步（2026-12-18）
+
+- 本仓库脚本已按最新插件开发指南强制：类型/模式配对（`Storage` 仅 `managed`；`FaceDetect`/`ImageTextToVector`/`GeoDetect` 仅 `external`；`Backup` 禁止；非 Storage 声明 managed 返回 `ErrManagedNonStorage`）、`kind: expand`、`protocol_version: "1"`、Storage 版本级 `storage_type`/`storage_protocol_version`/`transport`（`{"protocol":"grpc","version":"1","security":"mtls"}`）、`runtime`/`health`/`config_schema` 约束、制品字段严格类型与区间不交叠、V1 `release-assets.json` 新版 `min/max_service_version` 优先读取（缺失回退旧 `min/max_nas_version`）。
+- `Storage` 无 HTTP 接口（无 `/model/status`/`/model/load`/`/shutdown`），健康通过 gRPC `Health.Check`；external 的 `/model/status`、向量 512 维、L2 ±0.001、60 秒超时、模型未加载 503 见开发规范。
+- 归档验收时区分：external 检查 `/model/status` 与业务接口；Storage 检查 `--bootstrap-stdin`/`${PORT}`、`config_schema`、宿主安装握手与 gRPC `Health.Check`，并执行 mTLS 正反向验收——有效客户端证书可连接并通过 `Health.Check` 返回 `ready`；缺少客户端证书或使用无效/不受信证书时连接与健康检查必须被拒绝。验收记录须注明测试的目标宿主版本与平台。
+- 候选 PR 审批规则：工作流在 `gh` 不可用、GitHub 查询失败或结果无法解析时会降级为警告并继续本地复核。审核者必须查看日志，只有明确显示 GitHub 附件身份核对已实际执行并通过（登记的 `asset_id` 与 `download_url` 和真实 Release 附件一致）时才可批准合并；出现降级/未执行警告时视为身份核验未完成，不得批准或合并。
+- 历史豁免与不变更：`example-plugin` 1.0.0（`FaceDetect` + `managed`）按 `scripts/registry_rules.py` 精确指纹豁免保留（修改任一字段即失效）；`lumichera_plugin_imgtext_to_vector` 1.0.0 保持不变，候选制品/兼容范围注意事项仅在文档记录。
+- **跨仓库阻塞项（升级顺序与放行条件）**：以下控制侧固定提交升级可以并行，但必须在首个 `Storage` 插件上线前全部完成并通过回归检查：① `panel-ci.yml`/`sign-publish.yml`/`renew.yml` 的 `6e284a97` 升级到 `PUBLISHABLE_EXPAND_TYPES` 包含 `Storage` 且支持新字段的提交，并同步面板测试夹具/验证；② `validate.yml` 的 `f184c71` 升级到支持 `protocol_version`、`Storage` 与 V1 字段的提交。只有相关固定提交全部升级且回归检查通过后，才能批准/发布首个 `Storage` 插件；随后再移除 `fetch_candidate_assets.py` 的旧字段翻译兼容层。
 
 ## 续签（总修订计划 §2.2）
 
@@ -87,6 +96,16 @@
 PLUGINS_CONTROL_DIR=../lumichera_plugins_control python3 -m unittest discover -s tests -v
 ```
 
+最新规则单测（不依赖控制仓库/go-tuf，含 `tests/test_registry_rules.py`）：
+
+```powershell
+$regs = @(Get-ChildItem registry\plugins -Filter *.yaml -File | Select-Object -ExpandProperty FullName)
+python scripts\check_registration.py @regs
+python scripts\check_registration.py --no-repack --base-ref origin/main @regs
+python scripts\check_revision.py --base-ref origin/main
+python -m unittest discover -s tests -p "test_registry_rules.py" -v
+```
+
 2026-12-07 实测通过结果（使用固定上游 `b2dd8fb680e5cc472a421af6370673395bc83a78`、本地 `go-tuf` CLI、`python-tuf 7.0.1` 与本机 HTTP 服务）：
 - `python -m unittest discover -s tests -v`：`Ran 11 tests in 144.096s — OK`（覆盖首次播种、`1 -> 2` 发布、同字节续签、同版本不同字节 `root`/`targets`/`snapshot` 拦截、独立修订回退、同修订改字节、历史无摘要状态、严格 `--expected-state` 结构与模式矛盾拦截、完整面板模式缺 `--control-dir` 拦截、`Updater` 内部根链接与不同封装合法远端同版本根核对、显式 `--prev-state` 缺文件/空对象/预期模式错配（`--expected-prev-mode`）及不完整 `root_chain`（缺 `1..N` 或与 `metadata.root` 不符）拦截、签名图标目标与旧摘要 `targets/icons/` 别名上传前与发布后缺失/篡改拦截、已有站点升级缺 `--prev-metadata-dir` 缓存及面对已启动站点将候选/篡改缓存误作旧缓存拦截、URL/跨批/HTML/JS/CSS/清单/图标/旧摘要负例、有无清单的双入口 404、Pages 返回旧批次、合法根轮换 `1 -> 2`、同版本远端根内容不符拦截、过期 `timestamp` 与过期 `snapshot` 恢复路径、真实合规 PNG 图标与占位图回退、控制侧 `sync-preview` 与工作流契约；Linux/Ubuntu POSIX 符号链接实机行为待 PR 合入前在 `ubuntu-latest` 的 `panel-ci.yml` 复跑确认）。
 - `python scripts/check_registration.py registry/plugins/example-plugin.yaml registry/plugins/lumichera_plugin_imgtext_to_vector.yaml`：通过。
@@ -129,5 +148,6 @@ PLUGINS_CONTROL_DIR=../lumichera_plugins_control python3 -m unittest discover -s
 
 - [ ] 测试撤销演练：审批 → 签名 → 服务端 阻断 → 重启后的持久化（试点验收的收尾项，从未执行）
 - [ ] 后端触发 `POST /appstore/v2/registry/refresh` 后的状态确认（总修订计划验收项 9，等后端回复）
-- [ ] 试点 `example-plugin` 发布 1.0.1 合规版本：Manifest 补 `runtime.env_type`、`release-assets.json` 升 V1 对象格式（1.0.0 按现行控制规范不合规，现靠「已批准历史版本不追溯」的豁免规则兜底）
+- [ ] 试点 `example-plugin` 发布 1.0.1 合规版本：改为合法类型/模式（推荐 `Storage` + `managed` 或 external 类型 + `external`）、`manifest.json` 补 `kind`/`protocol_version`/Storage 字段与 `runtime` 约束、`release-assets.json` 升 V1 对象格式（1.0.0 按最新宿主规范不合规，现靠「已批准历史版本精确指纹豁免」兜底）
+- [ ] 首个 `Storage` 插件上线前完成控制侧固定提交升级与回归（升级可并行，但须全部完成且回归通过后才可批准/发布首个 Storage 插件）：`panel-ci.yml`/`sign-publish.yml`/`renew.yml`（`6e284a97` -> `PUBLISHABLE_EXPAND_TYPES` 含 `Storage` 且支持新字段的提交）与 `validate.yml`（`f184c71` -> 支持 `protocol_version`/`Storage`/V1 字段的提交）；随后移除 `fetch_candidate_assets.py` 的旧字段翻译兼容层
 - [ ] 根轮换演练（持旧信任根跨版本逐级轮换）与插件中心停机时服务端独立安装验证

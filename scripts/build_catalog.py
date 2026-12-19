@@ -21,6 +21,9 @@
 目录记录（总修订计划 §2）：插件 ID、版本、渠道（stable/prerelease）、
 commit SHA、Release ID、Asset ID，以及每个制品的下载地址、平台
 （os/arch）、宿主兼容范围（min/max_service_version）、大小和 SHA-256。
+type=="Storage" 的已批准版本还输出版本级 storage_type、
+storage_protocol_version 与对象形态 transport（缺少必填字段直接失败）；
+非 Storage 版本不输出这些字段。
 未审批版本永不进产物。启用 consistent snapshots 后，带摘要的
 目标文件名由签名步骤的 TUF 工具生成，本脚本只产逻辑目标。
 """
@@ -32,26 +35,26 @@ import json
 import os
 import re
 import shutil
-import struct
 import sys
 import urllib.error
 import urllib.request
 import zipfile
-import zlib
 
 try:
     import yaml
 except ImportError:
     raise SystemExit("PyYAML 未安装：pip install pyyaml")
 
+_SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+if _SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPT_DIR)
+import registry_rules as rules
+from registry_rules import registry_icon_problem
+
 REGISTRY_DIR = "registry/plugins"
 REVISION_FILE = os.path.join("registry", "revision.yaml")
 OUT_DIR = "dist"
 DOWNLOAD_TIMEOUT = 180
-
-_PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
-ICON_MAX_BYTES = 1024 * 1024
-ICON_MAX_DIM = 1024
 
 _SEMVER_RE = re.compile(
     r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)"
@@ -86,31 +89,6 @@ def _version_sort_key(version_entry):
         else:
             pre_parts.append((1, 0, ident))
     return (is_stable, 1, (major, minor, patch), 0, tuple(pre_parts), ver_str)
-
-
-def registry_icon_problem(icon_name, data):
-    """官方静态目录图标规范（与控制侧 validate_registry_png_icon 同
-    一套规则）：扩展名须为 png、字节须为合法 PNG（签名 + IHDR 块
-    CRC32 正确）、体积 <= 1 MiB、宽高在 1..1024 之间。合格返回
-    None，否则返回问题描述。"""
-    if os.path.splitext(str(icon_name or ""))[1].lower() != ".png":
-        return "图标不是 .png 文件"
-    if len(data) > ICON_MAX_BYTES:
-        return "图标超过 1 MiB"
-    if len(data) < 33 or not data.startswith(_PNG_SIGNATURE):
-        return "图标不是合法 PNG（文件头损坏）"
-    chunk_len = struct.unpack(">I", data[8:12])[0]
-    chunk_type = data[12:16]
-    if chunk_len != 13 or chunk_type != b"IHDR":
-        return "图标 PNG 缺少有效的 IHDR 块"
-    ihdr_body = data[16:29]
-    expected_crc = struct.unpack(">I", data[29:33])[0]
-    if zlib.crc32(chunk_type + ihdr_body) & 0xFFFFFFFF != expected_crc:
-        return "图标 PNG 的 IHDR 块 CRC32 校验失败"
-    width, height = struct.unpack(">II", ihdr_body[:8])
-    if width <= 0 or height <= 0 or width > ICON_MAX_DIM or height > ICON_MAX_DIM:
-        return f"图标尺寸 {width}x{height} 不在 1..{ICON_MAX_DIM} 范围内"
-    return None
 
 
 def _load_artifact_zip_bytes(
@@ -253,29 +231,49 @@ def load_registrations(registry_dir=REGISTRY_DIR):
             continue
         with open(path, encoding="utf-8") as f:
             data = yaml.safe_load(f) or {}
+        reg_type = data.get("type")
         versions = []
         for v in data.get("versions") or []:
             if not v.get("approved"):
                 continue
-            versions.append({
+            version_entry = {
                 "version": v.get("version"),
                 "channel": "prerelease" if v.get("prerelease") else "stable",
                 "mode": v.get("mode"),
                 "tag": v.get("tag"),
                 "commit_sha": v.get("commit_sha"),
                 "release_id": v.get("release_id"),
-                "artifacts": [{
-                    "file": a.get("file"),
-                    "asset_id": a.get("asset_id"),
-                    "download_url": a.get("download_url"),
-                    "os": a.get("os"),
-                    "arch": a.get("arch"),
-                    "min_service_version": a.get("min_service_version") or None,
-                    "max_service_version": a.get("max_service_version") or None,
-                    "size": a.get("size"),
-                    "sha256": a.get("sha256"),
-                } for a in v.get("assets") or []],
-            })
+            }
+            if reg_type == "Storage":
+                try:
+                    version_entry["storage_type"] = rules.normalize_storage_type(
+                        v.get("storage_type")
+                    )
+                    version_entry["storage_protocol_version"] = (
+                        rules.normalize_storage_protocol_version(
+                            v.get("storage_protocol_version")
+                        )
+                    )
+                    version_entry["transport"] = rules.normalize_transport(
+                        v.get("transport")
+                    )
+                except ValueError as e:
+                    raise SystemExit(
+                        f"build_catalog: {path} 版本 {v.get('version')!r} "
+                        f"Storage 元数据无效：{e}"
+                    ) from e
+            version_entry["artifacts"] = [{
+                "file": a.get("file"),
+                "asset_id": a.get("asset_id"),
+                "download_url": a.get("download_url"),
+                "os": a.get("os"),
+                "arch": a.get("arch"),
+                "min_service_version": a.get("min_service_version") or None,
+                "max_service_version": a.get("max_service_version") or None,
+                "size": a.get("size"),
+                "sha256": a.get("sha256"),
+            } for a in v.get("assets") or []]
+            versions.append(version_entry)
         plugins.append({
             "plugin_id": data.get("plugin_id"),
             "repo": data.get("repo"),
