@@ -8,8 +8,8 @@ Lumichera 官方插件注册表。插件仓库通过 GitHub Release 发布插件
 
 ## 相关文档
 
-- [Lumichera 插件开发规范 V1](docs/lumichera-plugin-development-spec.md) — 面向插件开发者，涵盖 Manifest、运行模式、打包和发布要求。
-- [GitHub 插件发布与 Registry 运维方案](docs/lumichera-github-plugin-registry-operations-plan.md) — 涵盖 Registry 初始化、GitHub Release 发布、候选审批、签名和日常运维。
+- [Lumichera 插件开发与调试指南](docs/lumichera-plugin-development-debugging-guide.md) — 面向插件开发者，涵盖 Manifest、运行模式、打包发布、安装和调试。
+- [Registry 发布与日常运维手册](docs/operations.md) — 涵盖候选审批、签名发布、撤销、续签和验收。
 
 ## 登记与发布插件
 
@@ -21,7 +21,7 @@ Lumichera 官方插件注册表。插件仓库通过 GitHub Release 发布插件
 
 新版本的 `release-assets.json` 使用 V1 对象格式，顶层包含 `schema_version: 1` 和 `artifacts` 数组。每个制品声明 `file`、`os`、`arch`、`min_service_version` 和 `max_service_version`（严格字符串 SemVer，空字符串/省略表示无界；为兼容历史版本，读取时优先采用新版字段，缺失则回退旧 `min_nas_version`/`max_nas_version`；`fetch_candidate_assets.py` 目前仅把旧顶层数组格式翻译为 V1 对象）。`managed` 仅允许 `Storage` 类型，且必须使用具体 `os`/`arch`；`FaceDetect`/`ImageTextToVector`/`GeoDetect` 仅允许 `external`，可使用 `any/any`（`os=any` 须搭配 `arch=any`）。同版本、同平台的宿主兼容闭区间不得重叠（含端点）。`Storage` 版本还须声明版本级 `storage_type`、`storage_protocol_version: "1"` 与对象形态 `transport`（`grpc`/`1`/`mtls`），制品 `min_service_version` 须 >= 1.5.0 且与包内清单一致。
 
-已批准历史版本不追溯：`example-plugin` 1.0.0（`FaceDetect` + `managed`）按 `scripts/registry_rules.py` 的精确指纹豁免保留；`lumichera_plugin_imgtext_to_vector` 1.0.0 保持不变。候选 PR 审批时，只有日志明确显示 GitHub 附件身份核对（`asset_id`/`download_url` 与真实 Release 附件）已实际执行并通过才可批准合并；出现降级/未执行警告时不得批准。当前控制侧 pin（`validate.yml` 的 `f184c71`、面板/签名/续签的 `6e284a97`）尚不支持 `Storage`/新字段：相关固定提交升级可并行，但首个 `Storage` 插件上线前必须全部完成且回归检查通过（详见[开发规范](./docs/lumichera-plugin-development-spec.md)与[运维方案](./docs/lumichera-github-plugin-registry-operations-plan.md)）。
+已批准历史版本不追溯：`example-plugin` 1.0.0（`FaceDetect` + `managed`）按 `scripts/registry_rules.py` 的精确指纹豁免保留；`lumichera_plugin_imgtext_to_vector` 1.0.0 保持不变。候选 PR 审批时，只有日志明确显示 GitHub 附件身份核对（`asset_id`/`download_url` 与真实 Release 附件）已实际执行并通过才可批准合并；出现降级/未执行警告时不得批准。当前控制侧 pin（`validate.yml` 的 `f184c71`、面板/签名/续签的 `6e284a97`）尚不支持 `Storage`/新字段：相关固定提交升级可并行，但首个 `Storage` 插件上线前必须全部完成且回归检查通过（详见[插件开发与调试指南](./docs/lumichera-plugin-development-debugging-guide.md)与[Registry 日常运维手册](./docs/operations.md)）。
 
 ### 自动发现
 

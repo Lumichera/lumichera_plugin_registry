@@ -2,7 +2,7 @@
 
 每个插件一个文件：`registry/plugins/<plugin-id>.yaml`。字段依据最新插件开发指南（2026-12-18）、总修订计划 §2 / §2.1 与运维方案：登记插件 ID 与仓库的绑定，记录已批准的提交 SHA、Release ID、Asset ID 和实际 SHA-256。
 
-合法组合（新版本）：`Storage` + `managed`；`FaceDetect` / `ImageTextToVector` / `GeoDetect` + `external`。`Backup` 已收回内置；非 Storage 声明 `managed` 会被拒绝（`ErrManagedNonStorage`）。公开类型见 [开发规范](../../docs/lumichera-plugin-development-spec.md)。
+合法组合（新版本）：`Storage` + `managed`；`FaceDetect` / `ImageTextToVector` / `GeoDetect` + `external`。`Backup` 已收回内置；非 Storage 声明 `managed` 会被拒绝（`ErrManagedNonStorage`）。公开类型与模式见[插件开发与调试指南](../../docs/lumichera-plugin-development-debugging-guide.md)。
 
 ## 合法 external 示例（GeoDetect）
 

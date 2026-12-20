@@ -8,8 +8,8 @@ Browse plugins, versions, and revocation records on GitHub Pages. [Public Plugin
 
 ## Related Documentation
 
-- [Lumichera Plugin Development Specification V1](docs/lumichera-plugin-development-spec.en.md) — Manifest, runtime modes, packaging, and release requirements for plugin developers.
-- [GitHub Plugin Publishing and Registry Operations Plan](docs/lumichera-github-plugin-registry-operations-plan.en.md) — Registry setup, GitHub Releases, candidate review, signing, and routine operations.
+- [Lumichera Plugin Development and Debugging Guide (Chinese)](docs/lumichera-plugin-development-debugging-guide.md) — Manifest, runtime modes, packaging, release, installation, and debugging.
+- [Registry Publishing and Operations Guide (Chinese)](docs/operations.md) — Candidate review, signing, revocation, renewal, and verification.
 
 ## Registering and Publishing Plugins
 
@@ -21,7 +21,7 @@ Browse plugins, versions, and revocation records on GitHub Pages. [Public Plugin
 
 New releases use the V1 object format for `release-assets.json`, with top-level `schema_version: 1` and an `artifacts` array. Each artifact declares `file`, `os`, `arch`, `min_service_version`, and `max_service_version` (strict string SemVer; empty string/omitted means unbounded; for historical compatibility, reading prefers the new fields and falls back to legacy `min_nas_version`/`max_nas_version`; `fetch_candidate_assets.py` currently translates only the legacy top-level array format into the V1 object). `managed` is allowed only for type `Storage` and requires concrete `os`/`arch`; `FaceDetect`/`ImageTextToVector`/`GeoDetect` are `external` only and may use `any/any` (`os=any` must be paired with `arch=any`). Closed host compatibility ranges for the same version and platform must not overlap (including endpoints). `Storage` versions must also declare version-level `storage_type`, `storage_protocol_version: "1"`, and object-form `transport` (`grpc`/`1`/`mtls`); artifact `min_service_version` must be >= 1.5.0 and match the package manifest.
 
-Approved historical versions are not retroactively changed: `example-plugin` 1.0.0 (`FaceDetect` + `managed`) is retained by exact-fingerprint exemption in `scripts/registry_rules.py`; `lumichera_plugin_imgtext_to_vector` 1.0.0 remains unchanged. When approving a candidate PR, approve and merge only when logs explicitly show GitHub asset identity verification (`asset_id`/`download_url` against the real Release assets) executed and passed; do not approve if logs show fallback/not-executed warnings. Current control-side pins (`validate.yml` at `f184c71`; panel/sign/renew at `6e284a97`) do not yet support `Storage`/new fields: the upgrades may run in parallel, but all must complete and pass regression checks before the first `Storage` plugin ships (see the [Development Specification](./docs/lumichera-plugin-development-spec.en.md) and [Operations Plan](./docs/lumichera-github-plugin-registry-operations-plan.en.md)).
+Approved historical versions are not retroactively changed: `example-plugin` 1.0.0 (`FaceDetect` + `managed`) is retained by exact-fingerprint exemption in `scripts/registry_rules.py`; `lumichera_plugin_imgtext_to_vector` 1.0.0 remains unchanged. When approving a candidate PR, approve and merge only when logs explicitly show GitHub asset identity verification (`asset_id`/`download_url` against the real Release assets) executed and passed; do not approve if logs show fallback/not-executed warnings. Current control-side pins (`validate.yml` at `f184c71`; panel/sign/renew at `6e284a97`) do not yet support `Storage`/new fields: the upgrades may run in parallel, but all must complete and pass regression checks before the first `Storage` plugin ships (see the [Development and Debugging Guide (Chinese)](./docs/lumichera-plugin-development-debugging-guide.md) and [Registry Operations Guide (Chinese)](./docs/operations.md)).
 
 ### Automated Discovery
 

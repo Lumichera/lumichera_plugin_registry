@@ -1,6 +1,8 @@
 # 日常发布、撤销、续签与验收
 
-依据：运维方案 + 总修订计划 §2 / §2.1 / §2.2。
+**语言**: 中文 | [English](./operations.en.md)
+
+本手册是 Lumichera Plugin Registry 的中文日常发布、撤销、续签与验收指南。插件开发、清单、打包、安装和宿主侧调试见[插件开发与调试指南](./lumichera-plugin-development-debugging-guide.md)。
 
 ## 日常发布分工
 
