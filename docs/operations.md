@@ -12,10 +12,134 @@
 
 ## 撤销
 
-- 有问题的版本通过 Registry PR 新增撤销规则（格式见 `registry/plugins/README.md`），由签名发布流程交付给 服务端。
+- 有问题的版本通过 Registry PR 新增撤销规则（格式见 [registry/plugins/README.md](../registry/plugins/README.md#撤销规则格式)），由签名发布流程交付给服务端。
 - 修复版本以新版本发布和审批（不要原地改包）。
-- 误判解除通过新的签名修订显式引用原规则 ID；普通刷新或规则缺项不解除已生效撤销。
-- 恢复重发上一份可用目录时，已生效撤销全部保留。
+- 误判解除不能只删行了事，必须在**同一个 PR** 中完成以下三步：
+  1. 从登记文件的 `revocations` 中移除原规则；
+  2. 将该规则 ID 加入登记文件顶层的 `revocation_releases` 列表；
+  3. 递增 `registry/revision.yaml` 中的 `revocations_revision`。
+  发布后确认生成的 `revocations.json` 中 `releases` 数组已包含该规则 ID。
+- 普通刷新或规则缺项不解除已生效撤销；恢复重发上一份可用目录时，已生效撤销全部保留。
+
+### 目录与撤销文件格式
+
+`catalog.json`（`format: "lumichera-registry-catalog/1"`）与 `revocations.json`（`format: "lumichera-registry-revocations/1"`）顶层都必须包含 `schema_version: 1` 和各自独立递增的正整数 `revision`。
+
+#### `catalog.json` 完整示例
+
+```json
+{
+  "format": "lumichera-registry-catalog/1",
+  "schema_version": 1,
+  "revision": 1,
+  "plugins": [
+    {
+      "plugin_id": "example-s3-storage",
+      "repo": "Lumichera/example-s3-storage",
+      "type": "Storage",
+      "name": "Example S3 Storage",
+      "icon": {
+        "path": "icons/<64-lowercase-hex>.png",
+        "sha256": "<64-lowercase-hex>"
+      },
+      "versions": [
+        {
+          "version": "1.0.0",
+          "channel": "stable",
+          "mode": "managed",
+          "tag": "v1.0.0",
+          "commit_sha": "<40-char-sha1>",
+          "release_id": 1,
+          "storage_type": "s3",
+          "storage_protocol_version": "1",
+          "transport": {
+            "protocol": "grpc",
+            "version": "1",
+            "security": "mtls"
+          },
+          "artifacts": [
+            {
+              "asset_id": 1,
+              "file": "example-s3-storage-1.0.0-linux-amd64.zip",
+              "download_url": "https://github.com/Lumichera/example-s3-storage/releases/download/v1.0.0/example-s3-storage-1.0.0-linux-amd64.zip",
+              "os": "linux",
+              "arch": "amd64",
+              "min_service_version": "1.5.0",
+              "max_service_version": "2.0.0",
+              "size": 1,
+              "sha256": "<64-lowercase-hex>"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "plugin_id": "example-face-detect",
+      "repo": "Lumichera/example-face-detect",
+      "type": "FaceDetect",
+      "name": "Example Face Detect",
+      "versions": [
+        {
+          "version": "1.0.0",
+          "channel": "stable",
+          "mode": "external",
+          "tag": "v1.0.0",
+          "commit_sha": "<40-char-sha1>",
+          "release_id": 2,
+          "artifacts": [
+            {
+              "asset_id": 2,
+              "file": "example-face-detect-1.0.0-any-any.zip",
+              "download_url": "https://github.com/Lumichera/example-face-detect/releases/download/v1.0.0/example-face-detect-1.0.0-any-any.zip",
+              "os": "any",
+              "arch": "any",
+              "min_service_version": null,
+              "max_service_version": null,
+              "size": 1,
+              "sha256": "<64-lowercase-hex>"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
+```
+
+关键要求：
+
+- `Storage` 版本使用 `mode: "managed"` 并包含版本级 `storage_type`、`storage_protocol_version: "1"` 与对象形态 `transport`（`grpc`/`1`/`mtls`）；`external` 版本不得声明这三个字段。
+- 每条制品必须显式包含 `asset_id`、`file`、`download_url`（严格 `https://github.com/{repo}/releases/download/v{version}/{file}` 且无查询串）、`os`、`arch`、`size`（`> 0` 且 `<= 512 MiB`）、`sha256`（64 位小写十六进制）、`min_service_version` 与 `max_service_version`（无界时显式使用 `null`）。
+
+#### `revocations.json` 完整示例
+
+```json
+{
+  "format": "lumichera-registry-revocations/1",
+  "schema_version": 1,
+  "revision": 1,
+  "rules": [
+    {
+      "id": "rev-example-001",
+      "plugin_id": "example-plugin",
+      "scope": "version",
+      "version_range": ">=1.0.0,<1.0.3",
+      "reason": "公开撤销原因说明"
+    }
+  ],
+  "releases": []
+}
+```
+
+#### 三种撤销范围与字段要求
+
+`rules[].id` 与 `releases[]` 中的 ID 均须为非空、无首尾空白的字符串，各自不得重复，同一个 ID 不能同时出现在两处。每条规则必须包含 `id`、`plugin_id`、`scope` 和面向用户的非空 `reason`。
+
+| `scope` | `version_range` | `sha256` |
+| --- | --- | --- |
+| `plugin` | 省略（不得填写） | 省略（不得填写） |
+| `version` | 必填，严格 SemVer 范围（如 `1.0.0` 或 `>=1.0.0,<1.0.3`；禁止 `v` 前缀与 `+build`） | 省略（不得填写） |
+| `sha256` | 可选（填写时语法同上） | 必填，64 位小写十六进制 |
 
 ## 最新插件规范同步（2026-12-18）
 
