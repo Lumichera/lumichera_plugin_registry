@@ -9,11 +9,10 @@ This guide covers all plugin forms currently supported by Lumichera, taking you 
 
 ### Quick Navigation by Role
 
-- **Only want to develop a Go storage plugin**: Read [Chapters 1–3](#sec-1) + [Appendix B (Playbook)](#sec-appendix-b); consult [Appendix A](#sec-appendix-a) when you need low-level protocol details.
-- **Only want to integrate an external AI / Geo HTTP service**: Read [Chapters 1, 2, 4, 5, and 7](#sec-1); Appendices A–C can be skipped.
-- **Only want to deploy the existing image-text vector registration package**: Read [Section 4.2](#sec-4-2) + [Appendix D](#sec-appendix-d).
+- **Only want to develop a Go storage plugin**: Read [Chapters 1–3](#sec-1); consult [Appendix A](#sec-appendix-a) when you need the full protocol contract, config schema, error model, or OAuth writeback details.
+- **Only want to integrate an external AI / Geo HTTP service**: Read [Chapters 1, 2, 4, 5, and 7](#sec-1); Appendices A–B can be skipped.
+- **Only want to deploy the existing image-text vector registration package**: Read [Section 4.2](#sec-4-2) + [Appendix B](#sec-appendix-b).
 - **Preparing to package and publish a plugin to the official catalog**: Read [Chapter 2](#sec-2), [Chapter 6](#sec-6), and [Chapter 8 (Release Acceptance)](#sec-8-sub5); for ops approval, revocation, and signed publishing, see the [Official Catalog Daily Operations Manual](./operations.en.md).
-- **Investigating historical refactors or maintaining the host itself**: See [Appendix C](#sec-appendix-c).
 
 ### Plain-Language Glossary
 
@@ -26,7 +25,7 @@ This guide covers all plugin forms currently supported by Lumichera, taking you 
 | **Bootstrap Frame** | After launching a managed storage plugin, the host quietly sends encrypted config (temporary certificates and session token) over standard input (`stdin`) so secrets are not exposed on the command line |
 | **Circuit Breaker (`circuit_open`)** | When a managed plugin crashes 5 times within 5 minutes, the host pauses auto-restart to protect the system; an administrator manually restarts it after fixing the issue |
 
-> **Documentation Maintenance Convention**: The main text keeps the shortest integration path; Appendix A centralizes storage protocol rules, parameters, exit codes, and error semantics; Appendix B provides copy-pasteable operational steps. When the main text or Appendix B references specific constraints, Appendix A is authoritative; when documentation conflicts with source code, the current source code is authoritative.
+> **Documentation Maintenance Convention**: The main text keeps the shortest integration path and copy-pasteable debugging examples; Appendix A centralizes the protocol contract, config schema, parameters, exit codes, error semantics, and upgrade constraints for managed storage plugins; Appendix B documents the external image-text vector registration package and standalone deployment. When the main text references storage plugin details, Appendix A is authoritative; when documentation conflicts with source code, the current source code is authoritative.
 
 ---
 
@@ -93,23 +92,9 @@ This guide covers all plugin forms currently supported by Lumichera, taking you 
   - [15. Prohibited Items Quick Reference](#sec-app-a-15)
   - [Table A-1: Existing Managed Storage Plugins and Entrypoints](#sec-app-a-appendix-a)
   - [Table A-2: Cross-Language Implementation Policy and Checklist](#sec-app-a-appendix-b)
-- [Appendix B: Storage Plugin Development Guide (Playbook)](#sec-appendix-b)
-  - [1. Define Plugin Boundaries First](#sec-app-b-1)
-  - [2. Build and Verify the Reference Plugin](#sec-app-b-2)
-  - [3. Create Your Own Go Plugin](#sec-app-b-3)
-  - [4. Debug Storage Protocol v1 (gRPC)](#sec-app-b-4)
-  - [5. Add Capabilities as Needed](#sec-app-b-5)
-  - [6. Publish, Enable, and Bind](#sec-app-b-6)
-  - [7. Acceptance and Troubleshooting](#sec-app-b-7)
-- [Appendix C: Storage Driver Pluginization Implementation Flow and Verification Records](#sec-appendix-c)
-  - [1. Pre-Implementation Checks and Baseline Confirmation](#sec-app-c-1)
-  - [2. Phased Implementation Flow and Code Locations](#sec-app-c-2)
-  - [3. Issues Found and Fixed During Implementation](#sec-app-c-3)
-  - [4. Verification Records and Results](#sec-app-c-4)
-  - [5. Transition Retentions and Next Release Steps](#sec-app-c-5)
-- [Appendix D: External Image-Text Vector Registration Package](#sec-appendix-d)
-  - [D.1 Registration Package Description (README)](#sec-appendix-d-1)
-  - [D.2 Standalone Deployment Guide](#sec-appendix-d-2)
+- [Appendix B: External Image-Text Vector Registration Package](#sec-appendix-b)
+  - [B.1 Registration Package Description (README)](#sec-appendix-b-1)
+  - [B.2 Standalone Deployment Guide](#sec-appendix-b-2)
 
 <a id="sec-1"></a>
 ## 1. Plugin Forms Overview
@@ -119,7 +104,7 @@ This guide covers all plugin forms currently supported by Lumichera, taking you 
 
 | Form | `type` | `mode` | Host Discovery | Runtime & Communication | Current Repo Examples |
 | --- | --- | --- | --- | --- | --- |
-| Managed Storage Plugin | `Storage` | `managed` | Local package dir scan or Registry install | Host launches executable child process; stdin bootstrap frame delivers mTLS credentials; local gRPC/HTTP2 + mTLS | [webdav](https://github.com/Lumichera/lumichera_service/blob/main/plugins/storage/webdav/manifest.json), [s3](https://github.com/Lumichera/lumichera_service/blob/main/plugins/storage/s3/manifest.json), [onedrive](https://github.com/Lumichera/lumichera_service/blob/main/plugins/storage/onedrive/manifest.json), [googledrive](https://github.com/Lumichera/lumichera_service/blob/main/plugins/storage/googledrive/manifest.json) |
+| Managed Storage Plugin | `Storage` | `managed` | Local package dir scan or Registry install | Host launches executable child process; stdin bootstrap frame delivers mTLS credentials; local gRPC/HTTP2 + mTLS | [Standalone storage plugins](#sec-app-a-appendix-a) |
 | External Face Plugin | `FaceDetect` | `external` | Reverse registration, or import `external` package then register endpoint | Standalone HTTP service; Bearer Token; `/model/status` + `/detect_faces` | [face manifest](https://github.com/Lumichera/lumichera_service/blob/main/plugins/ai/face/manifest.json), [face/ai.py](https://github.com/Lumichera/lumichera_service/blob/main/plugins/ai/face/ai.py) |
 | External Image-Text Vector Plugin | `ImageTextToVector` | `external` | Same as external face plugin | Standalone HTTP service; Bearer Token; `/model/status` + `/text_to_vector` + `/image_to_vector` | [imgtext manifest](https://github.com/Lumichera/lumichera_service/blob/main/plugins/ai/imgtext-to-vector/manifest.json), [imgtext/ai.py](https://github.com/Lumichera/lumichera_service/blob/main/plugins/ai/imgtext-to-vector/ai.py), [external registration package example](https://github.com/Lumichera/lumichera_service/blob/main/src/app/expand/lumichera_plugin_imgtext_to_vector/manifest.json) |
 | External Geo Plugin | `GeoDetect` | `external` | Same as external plugins | Standalone HTTP service; health probed via `/model/status` | No standalone example implementation in current repo |
@@ -277,7 +262,7 @@ Currently only `type: "Storage"` + `mode: "managed"` can be published and run. `
 <a id="sec-3-2"></a>
 ### 3.2 Key Manifest Rules
 
-Referencing the [WebDAV plugin manifest](https://github.com/Lumichera/lumichera_service/blob/main/plugins/storage/webdav/manifest.json), a minimal managed storage plugin manifest looks like:
+The following uses the standalone plugin `acme_storage` as an example. Manifests for existing plugins reside in [their respective repositories](#sec-app-a-appendix-a).
 
 ```json
 {
@@ -340,7 +325,7 @@ Key validations:
 <a id="sec-3-3"></a>
 ### 3.3 Process Entrypoint and Driver Implementation
 
-Reuse the host-provided `storage.RunManagedPlugin`:
+The plugin process is implemented and built in its own standalone repository. The Go example below assumes module name `acme_storage` and follows the in-repo runner layout used by [existing standalone plugins](#sec-app-a-appendix-a).
 
 ```go
 package main
@@ -349,8 +334,8 @@ import (
     _ "embed"
     "os"
 
-    "lumichera_service/core/storage"
-    "lumichera_service/core/storage/driver/acme"
+    "acme_storage/internal/acme"
+    "acme_storage/internal/sdk/core/storage"
 )
 
 //go:embed config.schema.json
@@ -360,10 +345,9 @@ func main() {
     os.Exit(storage.RunManagedPlugin(storage.ManagedPluginConfig{
         PluginID:        "acme_storage",
         Version:         "1.0.0",
+        StorageType:     acme.DriverType,
+        Caps:            acme.DriverCaps,
         ConfigSchemaRaw: configSchemaRaw,
-        DriverCaps: map[string]storage.Caps{
-            acme.DriverType: acme.DriverCaps,
-        },
         Builders: map[string]storage.PluginDriverBuilder{
             acme.DriverType: buildInstance,
         },
@@ -385,7 +369,7 @@ func buildInstance(req storage.InstanceInitRequest) (storage.PluginBuiltInstance
 
 `ManagedPluginConfig` has no `HealthPath` field; process health is reported through standard gRPC `grpc.health.v1.Health`.
 
-When `config_schema` is declared in `manifest.json`, Go plugins must pass the exact same bytes as the packaged `config.schema.json` via `ManagedPluginConfig.ConfigSchemaRaw` (`//go:embed` is recommended; official built-in plugins use `storageschema.MustBuiltinRaw(...)`). `RunManagedPlugin` automatically parses and validates the schema and computes its raw-byte SHA-256 during both `--check` and startup, then reports it to the host during the `GetCapabilities` handshake; see [Appendix A §2.3](#sec-app-a-2-3).
+When `config_schema` is declared in `manifest.json`, the runner in the example receives bytes identical to the packaged `config.schema.json` via `ManagedPluginConfig.ConfigSchemaRaw`. `RunManagedPlugin` validates the schema and reports its digest in `GetCapabilities` for host verification. See [Appendix A §2.3](#sec-app-a-2-3) for configuration requirements.
 
 `Builders` selects a constructor by `driver_type`. `GRPCPluginServer` automatically performs type assertions on the built instance to detect these optional capability interfaces:
 
@@ -414,7 +398,7 @@ Implementation notes:
 <a id="sec-3-4"></a>
 ### 3.4 Startup Handshake and Communication Flow
 
-> **Tip for Go developers**: If you reuse `storage.RunManagedPlugin` above, bootstrap-frame parsing, mTLS certificate verification, certificate rotation, and the health check framework are all handled automatically. You only need to understand the overall flow; implementing the transport contract item by item per [Appendix A](#sec-appendix-a) is only needed for non-Go languages.
+> The bundled runner in existing Go plugins handles bootstrap frames, mTLS sessions, and health checks. When implementing your own runner, verify every item against [Appendix A](#sec-appendix-a).
 
 ```mermaid
 sequenceDiagram
@@ -448,27 +432,9 @@ Key points:
 <a id="sec-3-5"></a>
 ### 3.5 Local Development and Integration
 
-1. **Prepare the local plugin package directory** (below uses the repo's built-in WebDAV plugin, whose manifest declares `windows/amd64` only. `acme_storage` in §3.2–§3.3 is a template for creating a new plugin and does not exist in the repo):
-   - **Create directory and copy manifest & schema**: under `<app_dir>/expand/`, create a regular folder named `lumichera_storage_webdav` (must match `id` in `manifest.json` exactly), then copy `plugins/storage/webdav/manifest.json` and `plugins/storage/webdav/config.schema.json` into it (keep UTF-8 LF line endings, matching embedded bytes).
-   - **Place the executable**: the Windows manifest sets `runtime.command` to `storage-plugin-webdav.exe`. From the repo root, build with CGO disabled directly into the plugin folder (replace `$AppDir` with your actual `<app_dir>`; keep quotes if paths have spaces):
-     ```powershell
-     $AppDir = 'C:\path\to\app'
-     $env:CGO_ENABLED = '0'
-     go build -o "$AppDir/expand/lumichera_storage_webdav/storage-plugin-webdav.exe" ./src/cmd/storage-plugin-webdav
-     ```
-     For local build and self-check on Linux / macOS only, make a separate copy of the manifest, update `compatibility.os` / `arch` to your target platform, and change `storage-plugin-webdav.exe` in `runtime.command` and `runtime.required_files` to `storage-plugin-webdav`, then run (replace `app_dir` with your actual `<app_dir>`):
-     ```sh
-     app_dir="/path/to/app"
-     CGO_ENABLED=0 go build -o "$app_dir/expand/lumichera_storage_webdav/storage-plugin-webdav" ./src/cmd/storage-plugin-webdav
-     ```
-   - **Run local self-check**: in the plugin directory run `.\storage-plugin-webdav.exe --check` (`./storage-plugin-webdav --check` on Linux / macOS). Exit code should be `0` with output:
-
-```text
-ok plugin=lumichera_storage_webdav version=1.0.0 storage_protocol=1 transport=grpc/1/mtls config_schema_version=1
-```
-
-2. Verify `<app_dir>` configuration (`[plugin] app_dir` in `src/app.toml`, or default `./app` under the host working directory).
-3. Restart the host so it scans and imports `<app_dir>/expand/lumichera_storage_webdav/`.
+1. At the root of the [standalone WebDAV plugin repository](#sec-app-a-appendix-a), run `.\build.ps1` to build and self-check (automatically runs driver tests, compiles the plugin, verifies a real child-process handshake and `--check`, and writes the ZIP containing `manifest.json`, `config.schema.json`, and `storage-plugin-webdav.exe` along with its SHA-256 into `dist/`), or build manually per [Build and Self-Check](#sec-app-a-12-1), or obtain a WebDAV ZIP artifact matching the host platform.
+2. Confirm the host `<app_dir>` (`[plugin].app_dir`, defaulting to `./app` under the actual working directory). Unpack `manifest.json`, `config.schema.json`, and the executable from the package into `<app_dir>/expand/lumichera_storage_webdav/`. The directory name must match `id` in the manifest.
+3. Restart the host so it scans and imports that directory.
 
    > **Two notes when building the host from source locally**:
    > - **Version gate**: `src/version/version.go` currently defaults to `Version = "1.5.0"`, already satisfying the Managed gRPC minimum `>= 1.5.0`, so you can build directly. Only if the actual host version is lower than the manifest's `compatibility.min_service_version` do you need to upgrade the host or inject a higher version via `-ldflags` (e.g., `-ldflags "-X lumichera_service/version.Version=1.5.0"`); otherwise new packages are skipped with `service version ... is lower than required min ...` and registered plugins report `incompatible_host` at startup.
@@ -527,15 +493,7 @@ POST /storage/drivers/dav_demo/test
 
 **Managed plugins cannot be started manually like normal services**: passing only `--port` exits immediately with code `2` (missing `--bootstrap-stdin`); passing both `--port` and `--bootstrap-stdin` reads the first stdin frame and exits with code `1` if the pipe closes early, the frame is invalid, or 30 seconds elapse. Use the test harnesses during development:
 
-- In-process real mTLS: see [WebDAV plugin_e2e_test.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/driver/webdav/plugin_e2e_test.go) and `core/storage/plugintest`
-- Real child process + bootstrap frame: see `TestManagedPluginProcessServesGRPCOverBootstrapPipe` in [plugin_grpc_process_test.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/plugin_grpc_process_test.go)
-
-Run these cross-platform test commands from the repo root (Linux / macOS / Windows):
-
-```sh
-go test ./src/core/storage/driver/webdav -run "^TestWebDAVManagedPluginE2ESwitchAndRollback$" -count=1 -v
-go test ./src/core/storage -run "^TestManagedPluginProcessServesGRPCOverBootstrapPipe$" -count=1 -v
-```
+Run `go test -mod=vendor -run '^TestManagedWebDAV$' -count=1 .` at the root of the standalone WebDAV plugin repository to cover real child-process startup, gRPC handshake, and driver calls. For the host-side startup flow, refer to [plugin_grpc_process_test.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/plugin_grpc_process_test.go).
 
 <a id="sec-3-6"></a>
 ### 3.6 Iteration, Packaging, and Data Directory
@@ -1144,7 +1102,7 @@ For complete Registry admission, TUF signing, upgrade/rollback, and error code d
 | Managed plugin starts as `incompatible_host` / log `service version ... is lower than required min ...` | Host version is below plugin `compatibility.min_service_version` (Managed gRPC requires `>= 1.5.0`); current source defaults to `version.Version = "1.5.0"` | Build directly from current source; if running an older host, upgrade it or inject a higher version via `-ldflags` per §3.5 |
 | Install/start returns `ErrTransportRequired` / `ErrLegacyManagedArg` / `ErrManagedMinVersionRequired` | Is `transport` `grpc/1/mtls`? Do `args` contain `--bootstrap-stdin` and `${PORT}`? Are `health.path`, `--token`, `--service-url` still present? Is `min_service_version >= 1.5.0`? | Fix manifest per §3.2 |
 | Managed plugin preflight passes but startup fails or exits after 30s | Uses `RunManagedPlugin`? Missing `--bootstrap-stdin`? Listening on `127.0.0.1:<port>`? Reading first frame within 30s? | Check `/appstore/expand/logs/:id` and exit code; reproduce with the process bootstrap-frame test |
-| Status `handshake_failed` | Do `PluginControl.Describe` identity/version/type/transport match? Is `grpc.health.v1.Health` SERVING? Are required services registered? Do `StorageInstance.GetCapabilities` `drivers` and `config_schema_version`/`config_schema_sha256` match? | Fix `NewGRPCPluginServer` config and manifest; ensure embedded schema bytes match packaged file exactly (LF endings); do not invent an HTTP health path |
+| Status `handshake_failed` | Do `PluginControl.Describe` identity/version/type/transport match? Is `grpc.health.v1.Health` SERVING? Are required services registered? Do `StorageInstance.GetCapabilities` `storage_type` and `config_schema_version`/`config_schema_sha256` match, and is the session OAuth callback enabled when `oauth_provider=true` is declared? | Fix `NewGRPCPluginServer` config and manifest; ensure embedded schema bytes match packaged file exactly (LF endings); do not invent an HTTP health path |
 | Status `config_schema_invalid` / `config_schema_mismatch` or API returns `503 SchemaUnavailable` / `SchemaDigestMismatch` | Packaged `config.schema.json` missing, symlinked, > 32 KiB, invalid JSON, or modified / converted to CRLF after install so digest drifts from Catalog | Restore the exact UTF-8 LF `config.schema.json` matching the binary, or repackage and restart/upgrade; never edit only the file on disk without rebuilding |
 | Status `preflight_failed` | `runtime.env_type` / `runtime.command` resolution; `required_files` exist; `check_args` exits 0 within 5s | Fix manifest or package files; run `--check` standalone first |
 | Repeated retries after `process_exited` | Runtime panic, logs, config/remote connectivity; failure count within 5 minutes | Fix root cause and call `POST /appstore/expand/restart` to reset circuit breaker |
@@ -1182,9 +1140,9 @@ For complete Registry admission, TUF signing, upgrade/rollback, and error code d
 - [ ] When `config_schema` is declared, `config.schema.json` is UTF-8 LF, ≤ 32 KiB, listed in `runtime.required_files`, byte-for-byte SHA-256 identical to embedded binary bytes, and correctly sets `secret`/`managed` and `location_role`
 - [ ] `runtime.env_type`, `command`, and `required_files` resolve cleanly in preflight
 - [ ] First frame read within 30s; subsequent rotation frames handled; process exit/pipe error triggers shutdown
-- [ ] Required gRPC services and `Describe` identity/version/drivers match completely
+- [ ] Required gRPC services, `Describe` identity/version, and `GetCapabilities` `storage_type` match completely
 - [ ] mTLS, session token, 4 MiB message limit, streaming frames, and error details conform to spec
-- [ ] Two instances bound to the same plugin stay isolated; object R/W, range read, delete, resume/OAuth (if supported) pass E2E
+- [ ] Binding two instances to the same plugin and writing different content to the same key do not interfere with each other, and a `testconfig` with the same name does not replace the live instance; empty objects, unknown length, range reads, special-character keys, single-object deletion, read/write cancellation, and resumable upload/OAuth (if supported) all pass E2E
 - [ ] Logs never leak keys/certs; business data written only to `LUMICHERA_PLUGIN_DATA_DIR`
 
 <a id="sec-8-sub3"></a>
@@ -1223,11 +1181,9 @@ For complete Registry admission, TUF signing, upgrade/rollback, and error code d
 <a id="sec-9"></a>
 ## 9. References
 
-- [Storage Plugin Development and Integration Specification](#sec-appendix-a)
-- [Storage Plugin Development Guide (Playbook)](#sec-appendix-b)
-- [Storage Driver Pluginization Implementation Record](#sec-appendix-c)
-- [Storage Plugin Config Schema Plan](https://github.com/Lumichera/lumichera_service/blob/main/docs/storage-plugin-config-schema-plan.md)
-- [Storage Plugin Config Schema Implementation and Verification](https://github.com/Lumichera/lumichera_service/blob/main/docs/storage-plugin-config-schema-implementation.md)
+- [Storage Plugin Development and Integration Specification (Appendix A)](#sec-appendix-a)
+- [Storage Plugin Config Schema Specification](#sec-app-a-2-3)
+- [External Image-Text Vector Registration Package (Appendix B)](#sec-appendix-b)
 - [Storage OAuth Authorization Frontend Guide](https://github.com/Lumichera/lumichera_service/blob/main/docs/storage-oauth-frontend-guide.md)
 - [Storage Config Schema Core Package and Built-in Sources](https://github.com/Lumichera/lumichera_service/tree/main/src/core/storageschema)
 - [Managed Transport and Bootstrap Frames](https://github.com/Lumichera/lumichera_service/tree/main/src/core/plugintransport)
@@ -1255,13 +1211,12 @@ For complete Registry admission, TUF signing, upgrade/rollback, and error code d
 > - Config Schema parsing and built-in sources: [core/storageschema](https://github.com/Lumichera/lumichera_service/tree/main/src/core/storageschema)
 > - Transport layer (mTLS, bootstrap frames, rotation, callback listener): [core/plugintransport](https://github.com/Lumichera/lumichera_service/tree/main/src/core/plugintransport)
 > - Protocol definitions: [storage.proto](https://github.com/Lumichera/lumichera_service/blob/main/src/proto/plugin/storage/v1/storage.proto) · [common.proto](https://github.com/Lumichera/lumichera_service/blob/main/src/proto/plugin/common/v1/common.proto)
-> **Companion Content**: The [Storage Plugin Development Guide (Playbook)](#sec-appendix-b) is integrated as Appendix B; remaining historical docs are not retained in the current repo.
 
-This document defines the complete contract for developing, self-checking, packaging, registering, installing, and binding **managed storage plugins** (`type: "Storage"` + `mode: "managed"` + `transport: grpc/1/mtls`). All rules follow the current source code; when conflicts occur, source code wins.
+This appendix defines the complete contract for developing, self-checking, packaging, registering, installing, and binding **managed storage plugins** (`type: "Storage"` + `mode: "managed"` + `transport: grpc/1/mtls`). All rules follow the current source code; when conflicts occur, source code wins.
 
 > **Transport model completely replaced**: Managed plugins expose **native gRPC over HTTP/2 + TLS 1.3 mutual auth (mTLS)** only—there is no REST/JSON listener, and `Authorization: Bearer <token>` and `/storage/v1/*` routes are no longer used. The legacy HTTP prototype (`PluginServer` in `plugin_server.go`) remains solely for historical unit tests; **do not** build new plugins on it.
 >
-> **v1 official support scope**: Managed v1 officially supports **Go** plugin development only (reusing `core/storage`, `core/plugintransport`, and generated code in `src/proto/plugin/**`). No cross-language SDK is provided and non-Go implementations are not officially certified; if another language is required, implement the full transport contract yourself per [Table A-2](#sec-app-a-appendix-b).
+> **Independent builds and protocol compatibility**: Storage plugins are built and released in their own repositories. The host launches the built executable according to the plugin manifest and communicates with it over the Managed v1 gRPC protocol. Existing Go plugins include their own runner; see [Table A-2](#sec-app-a-appendix-b) for implementation and verification requirements.
 
 ---
 
@@ -1272,8 +1227,8 @@ This document defines the complete contract for developing, self-checking, packa
 |---|---|---|
 | **Plugin process** | Driver implementation, plugin-side gRPC server, own OAuth refresh, in-instance session cache | Deliverable of this specification |
 | **Host (Lumichera Service)** | `blob`/`cache` routing, logical object keys, replica tables, resumable upload session tables, local hot cache/temp files, local thumbnail persistence, OAuth token persistence, instance binding & switching, policy & revocation, mTLS sessions & cert rotation | Plugin **must not** take over |
-| **Transport layer** | Per-session ephemeral CA, mTLS certs, anonymous pipe bootstrap frames, session token, cert rotation & shared callback trust set | Implemented in `core/plugintransport`; Go plugins get it automatically via `RunManagedPlugin` |
-| **Permanently built-in** | `local` driver, WebDAV local-directory mode ([webdav_local.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/webdav_local.go)) | Cannot be split out or bound to `plugin_id` |
+| **Transport layer** | Per-session ephemeral CA, mTLS certs, anonymous pipe bootstrap frames, session token, cert rotation & shared callback trust set | Host and plugin each implement the protocol requirements. Existing Go plugins handle this via their in-repo `internal/sdk` |
+| **Built-in driver** | `local` | Local directories use `Type=local` and `Root`; binding `plugin_id` is prohibited |
 
 Hard constraints:
 
@@ -1293,37 +1248,27 @@ Hard constraints:
 <a id="sec-app-a-1-1"></a>
 #### 1.1 Directory Layout and Module Integration
 
-Actual layout of existing implementations in the repo:
+Existing Go plugins each maintain their own `go.mod`, `main.go`, `manifest.json`, and `config.schema.json`. Taking WebDAV as an example:
 
 ```text
-src/
-├── cmd/storage-plugin-<type>/main.go        # Plugin process entrypoint (main package)
-├── core/storage/driver/<type>/              # Driver implementation, unit tests / plugin_e2e_test.go
-└── proto/plugin/
-    ├── common/v1/{common.proto,common.pb.go,common_grpc.pb.go}
-    └── storage/v1/{storage.proto,storage.pb.go,storage_grpc.pb.go}
-plugins/storage/<type>/manifest.json         # Release manifest
+lumichera_storage_webdav/
+├── go.mod
+├── main.go
+├── manifest.json
+├── config.schema.json
+├── build.ps1
+├── internal/
+│   ├── sdk/                 # This plugin's runner and protocol implementation
+│   └── webdav/              # Driver implementation and tests
+└── vendor/
 ```
 
-The repo root has `go.work` (`use ./src`), so from the repo root you can run `go build ./src/cmd/storage-plugin-<type>` directly.
-
-**Standalone repository development**: the Go module path is `lumichera_service`, **not** a publicly `go get`-able module. If developing in a separate repo:
-
-1. Include this repo's `src/` as a local module (or vendored copy) and add to `go.mod`:
-
-```go
-require lumichera_service v0.0.0
-
-replace lumichera_service => ../lumichera_service/src
-```
-
-2. Also depend on `google.golang.org/grpc`, `google.golang.org/protobuf`, `github.com/google/uuid`, etc. (matching versions in `src/go.mod`).
-3. Alternatively, add `<type>` directly inside the main repo following the layout above and maintain `plugins/storage/<type>/manifest.json`.
+Build from the plugin repository root. Host and plugin maintain their own dependencies independently and verify interoperability against Managed v1.
 
 <a id="sec-app-a-1-2"></a>
 #### 1.2 Process Entrypoint
 
-Reuse `storage.RunManagedPlugin`: it handles `--port` / `--bootstrap-stdin` / `--check` parsing, reading bootstrap frames, creating the mTLS session, wiring `GRPCPluginServer`, handling cert rotation frames, and graceful shutdown.
+[Section 3.3](#sec-3-3) shows an entrypoint using the plugin repository's bundled runner. `RunManagedPlugin` in existing Go plugins handles startup argument parsing, handshake, and process exit.
 
 ```go
 package main
@@ -1332,8 +1277,8 @@ import (
 	_ "embed"
 	"os"
 
-	"lumichera_service/core/storage"
-	mydriver "lumichera_service/core/storage/driver/<type>"
+	mydriver "acme_storage/internal/acme"
+	"acme_storage/internal/sdk/core/storage"
 )
 
 //go:embed config.schema.json
@@ -1341,12 +1286,11 @@ var configSchemaRaw []byte
 
 func main() {
 	os.Exit(storage.RunManagedPlugin(storage.ManagedPluginConfig{
-		PluginID:        "lumichera_storage_<type>",
+		PluginID:        "acme_storage",
 		Version:         "1.0.0",
+		StorageType:     mydriver.DriverType,
+		Caps:            mydriver.DriverCaps,
 		ConfigSchemaRaw: configSchemaRaw,
-		DriverCaps: map[string]storage.Caps{
-			mydriver.DriverType: mydriver.DriverCaps,
-		},
 		Builders: map[string]storage.PluginDriverBuilder{
 			mydriver.DriverType: buildInstance,
 		},
@@ -1369,7 +1313,7 @@ func buildInstance(req storage.InstanceInitRequest) (storage.PluginBuiltInstance
 }
 ```
 
-Note: `ManagedPluginConfig` has **no** `HealthPath` field; process health is reported by gRPC `grpc.health.v1.Health`, and `health.path` is neither needed nor allowed in the manifest. If `config_schema` is declared in the manifest, `ConfigSchemaRaw` must come from compile-time embedded bytes (e.g., `//go:embed config.schema.json`; official built-in plugins reuse `storageschema.MustBuiltinRaw(...)`)—never read an external file from disk at runtime.
+Process health is reported via standard gRPC `grpc.health.v1.Health`. `ConfigSchemaRaw` in the example directly uses this plugin's compile-time embedded schema.
 
 `Builders` maps driver type → instance constructor. `GRPCPluginServer` looks up the constructor by `driver_type` and **automatically** asserts optional interfaces (`StreamPutter` / `MultipartUploader` / `FragmentUploader` / `ThumbRenderer` / `Sizer`) without a manual capability list. `AllowThumbRender *bool` allows disabling `ThumbRenderer` per instance (S3 uses it for the `render_thumb` switch).
 
@@ -1420,7 +1364,7 @@ Implementation conventions:
 | `protocol_version` | Yes | Required string, trimmed and non-empty (omitted, `null`, empty, whitespace-only, or non-string rejected as invalid manifest); host supports only `"1"`, other values (e.g., `"1.0"`, `"2"`) return `ErrIncompatible` + `ErrUnsupportedProtocolVersion` |
 | `storage_protocol_version` | Yes | Exactly `"1"`; missing returns `ErrStorageProtocolVersionRequired`, unsupported returns `ErrIncompatible` + `ErrUnsupportedStorageProtocolVersion` |
 | `storage_type` | Yes | **Exactly one** normalized driver type (`^[a-z][a-z0-9_-]{0,63}$`, no `"local"`); missing `ErrStorageDriversRequired`, invalid `ErrInvalidStorageDriver`, multiple distinct `ErrMultipleStorageDrivers` |
-| `config_schema` | No (strongly recommended) | Relative in-package path (e.g., `"config.schema.json"`); allowed on any `mode == "managed"` plugin (not on `external`); `Storage` additionally requires schema `driver_type` to match `storage_type[0]`; no `..`, absolute paths, or symlinks/reparse points; valid UTF-8 JSON (LF recommended) ≤ 32 KiB; see [§2.3](#sec-app-a-2-3) |
+| `config_schema` | No (strongly recommended) | Relative in-package path (e.g., `"config.schema.json"`); allowed on any `mode == "managed"` plugin (not on `external`); `Storage` additionally requires schema `driver_type` to match `storage_type`; no `..`, absolute paths, or symlinks/reparse points; valid UTF-8 JSON (LF recommended) ≤ 32 KiB; see [§2.3](#sec-app-a-2-3) |
 | `mode` | Yes | `"managed"` only; `external` returns `ErrStorageModeUnsupported` |
 | `transport` | Yes (new plugins) | Fixed `{"protocol":"grpc","version":"1","security":"mtls"}` (trimmed/lowercased). Under strict admission: missing returns `ErrTransportRequired`, non-`grpc/1/mtls` returns `ErrUnsupportedTransport`, non-managed Storage returns `ErrTransportNotAllowed` (see note below for legacy transition) |
 | `compatibility.os` / `.arch` | No | Blank means any; official managed currently certifies `windows` / `amd64` only—test each platform before declaring |
@@ -1440,7 +1384,7 @@ Implementation conventions:
 > `ParseManifest` keeps transitional parsing for legacy packages lacking `transport`. Install staging calls `ValidateManagedTransport()` strictly whenever **either the catalog or the package declares `transport`** (legacy REST prototype packages where neither declares it are still provisionally allowed during transition). New plugins must declare `transport` and `--bootstrap-stdin` completely and must not rely on this fallback.
 
 <a id="sec-app-a-2-2"></a>
-#### 2.2 Recommended Manifest (Aligned with `plugins/storage/onedrive/manifest.json`)
+#### 2.2 Recommended Manifest
 
 ```json
 {
@@ -1451,7 +1395,7 @@ Implementation conventions:
   "name": "<Type> Storage Driver",
   "version": "1.0.0",
   "author": "Lumichera",
-  "homepage": "https://github.com/Lumichera/lumichera_service",
+  "homepage": "https://github.com/owner/plugin-repo",
   "description": "Managed <type> storage driver plugin",
   "protocol_version": "1",
   "storage_protocol_version": "1",
@@ -1563,7 +1507,7 @@ Managed storage plugins ship a static `config.schema.json` (identical raw UTF-8 
 | Encoding & line endings | Valid UTF-8 JSON with strict `DisallowUnknownFields` and no trailing tokens; **LF** line endings (`.gitattributes` enforces `*.schema.json eol=lf`) |
 | Size & count caps | File ≤ **32 KiB (32,768 bytes)**; `fields` ≤ **64**; `groups` ≤ **16**; `aliases` per field ≤ **8**; `enum_options` ≤ **64**; `pattern` ≤ **256 bytes**; `label`/`placeholder` ≤ **128 bytes**; `description` ≤ **512 bytes** |
 | `schema_version` | Required; currently `1` only |
-| `driver_type` | Required for `Storage` and must match `storage_type[0]` (`^[a-z][a-z0-9_-]{0,63}$`); optional for other `managed` types (same format when set) |
+| `driver_type` | Required for `Storage` and must match `storage_type` (`^[a-z][a-z0-9_-]{0,63}$`); optional for other `managed` types (same format when set) |
 | `auth_mode` | Optional: `"none"` / `"static"` / `"oauth"`, default `"static"` |
 | `root` | Optional `{ supported, required, label, label_i18n, description, description_i18n, placeholder }`; defaults to `supported=true, required=false`. Submitting non-empty `Root` when `supported=false` returns `400 InvalidSetting (root/unsupported)`; empty `Root` when `required=true` returns `400 InvalidSetting (root/required)` |
 
@@ -1661,8 +1605,8 @@ After starting a session, the host executes these steps (any failure prevents pu
 4. Host opens **control and data connections** (two independent mTLS connections carrying the session token) and completes within `health.ready_timeout_sec` (default 120s):
    * `PluginControl.Describe`: verifies `plugin_id`, `session_id`, `plugin_type` (`Storage`), `package_version`, `protocol_version`, `storage_protocol_version`, `transport` (`grpc`/`1`/`mtls`), and required services (`StorageInstance`, `StorageObject`, `PluginControl`, `grpc.health.v1.Health`);
    * `grpc.health.v1.Health.Check`: service `""` returns `SERVING`;
-   * `StorageInstance.GetCapabilities`: `storage_protocol_version` matches manifest, normalized `drivers` equals manifest `storage_type` (exactly one item).
-5. On handshake success, ready; if process exits before handshake completes (e.g., port race), host retries up to 3 times (50ms backoff); other failures become `handshake_failed`.
+   * `StorageInstance.GetCapabilities`: `storage_protocol_version` matches manifest, normalized `storage_type` equals manifest `storage_type`; when `config_schema` is declared, `config_schema_version`/`config_schema_sha256` are cross-checked bidirectionally; when `oauth_provider=true` is declared, verify the session has the OAuth callback channel enabled.
+5. On handshake success, publish `ready`; if process exits before handshake completes (e.g., port race), host retries up to 3 times (50ms backoff); other failures become `handshake_failed`.
 
 <a id="sec-app-a-3-5"></a>
 #### 3.5 Shutdown, Crashes, and Lifecycle
@@ -1713,7 +1657,7 @@ The plugin process exposes these gRPC services (`package lumichera.plugin.storag
 
 | Service | RPC | Request → Response | Notes / Required Capability |
 |---|---|---|---|
-| `StorageInstance` | `GetCapabilities` | `GetCapabilitiesRequest` → `GetCapabilitiesResponse` | Plugin ID, version, `storage_protocol_version`, `drivers`, `driver_caps`; `config_schema_version` / `config_schema_sha256` have bidirectional verification (`0` / `""` when undeclared) |
+| `StorageInstance` | `GetCapabilities` | `GetCapabilitiesRequest` → `GetCapabilitiesResponse` | Plugin ID, version, `storage_protocol_version`, `storage_type`, `caps`, `oauth_provider`; `config_schema_version` / `config_schema_sha256` have bidirectional verification (`0` / `""` when undeclared) |
 | `StorageInstance` | `CreateInstance` | `CreateInstanceRequest` → `CreateInstanceResponse` | Creates instance and returns capability snapshot and upload strategies |
 | `StorageInstance` | `CloseInstance` | `CloseInstanceRequest` → `CloseInstanceResponse` | Releases instance; unknown handle succeeds idempotently |
 | `StorageInstance` | `CheckInstance` | `CheckInstanceRequest` → `CheckInstanceResponse` | Calls driver `Health` to diagnose remote config errors independently |
@@ -1727,6 +1671,7 @@ The plugin process exposes these gRPC services (`package lumichera.plugin.storag
 | `StorageMultipart` | `CreateMultipart` / `UploadPart`(stream) / `ListParts` / `CompleteMultipart` / `AbortMultipart` | See §6.2 | Requires `MultipartUploader` |
 | `StorageFragment` | `CreateFragment` / `QueryOffset` / `UploadRange`(stream) / `AbortFragment` | See §6.3 | Requires `FragmentUploader` |
 | `StorageOAuth` | `PushTokenUpdate` | `PushTokenUpdateRequest` → `PushTokenUpdateResponse` | Host pushes `REFRESH` / `CLEAR` to plugin |
+| `StorageOAuthProvider` | `BuildAuthorizeURL` / `ExchangeCode` / `RefreshToken` | See `storage.proto` | Optional; generates authorization URL, exchanges code, and refreshes tokens without an instance; strictly paired with `GetCapabilities.oauth_provider=true` |
 | `PluginControl` | `Describe` / `GetTransportStatus` / `VerifyTransport` / `Shutdown` | See `common.proto` | Process identity, transport status, rotation diagnostics, shutdown. `VerifyTransport` always returns `verified=false` on the production server (used only on temporary rotation listeners) |
 | `grpc.health.v1.Health` | `Check` | `HealthCheckRequest` → `HealthCheckResponse` | Service `""`; `SERVING` / `NOT_SERVING` |
 | `HostOAuth` (listener on host, not plugin) | `PersistToken` / `VerifyCallback` | See §10 | Plugin calls host's shared callback listener with session-scoped mTLS callback client |
@@ -1750,7 +1695,7 @@ sequenceDiagram
     S->>P: Write INIT bootstrap frame over stdin (mTLS / session_token)
     P->>P: NewServerSession → NewGRPCPluginServer → listen 127.0.0.1:<port>
     S->>P: mTLS Describe / Health.Check(SERVING)
-    S->>P: mTLS GetCapabilities (check protocol version & drivers)
+    S->>P: mTLS GetCapabilities (check protocol version & storage_type)
     H->>P: mTLS CreateInstance(handle, driver_type, settings…)
     P-->>H: caps / optional / multipart_strategy / fragment_strategy
     H->>R: Publish PluginProxy (static wrapper selected by optional)
@@ -1817,13 +1762,14 @@ The host verifies every field and checks that all required services appear in `s
 
 ```text
 plugin_id, version, storage_protocol_version="1",
-drivers=[...], driver_caps={...},
+storage_type, caps, oauth_provider,
 config_schema_version=1, config_schema_sha256="<64-hex-sha256>"
 ```
 
-* Sorted `drivers` must exactly match manifest `storage_type` (currently a single type).
+* Normalized `storage_type` must exactly match manifest `storage_type` (legacy fields `drivers`/`driver_caps` have been reserved and removed in `storage.proto`).
 * `storage_protocol_version` must equal the manifest value (currently `"1"`).
-* `driver_caps` is **informational** (capability preview); runtime capabilities come from `CreateInstanceResponse.caps`.
+* `caps` is an **informational** static capability preview; the host does not replace runtime capabilities with it; runtime capabilities come from `CreateInstanceResponse.caps`.
+* When `oauth_provider` is `true`, the server must also register `StorageOAuthProvider` (`BuildAuthorizeURL` / `ExchangeCode` / `RefreshToken`), and the plugin schema must trigger the session OAuth callback channel (`auth_mode: "oauth"` or any field with `managed: "oauth"`), otherwise the handshake fails immediately.
 * `config_schema_version` / `config_schema_sha256` (strict bidirectional verification enabled):
   * If manifest omits `config_schema` (legacy compatibility), both must return `0` and `""`;
   * If manifest declares `config_schema`, return `config_schema_version` (currently `1`) and the 64-char lowercase hex `config_schema_sha256` of the raw UTF-8 LF `config.schema.json` bytes. The host verifies both sides during startup handshake and candidate validation; any mismatch or one-sided omission blocks `Ready`;
@@ -1989,7 +1935,7 @@ Rules:
 | `atomic_move` | Supports atomic rename | HLS segments write directly to final key |
 | `local_path` | Object is a local file whose real path can go to vips/ffmpeg | Must support `Materialize` to a local file |
 
-**Plugin drivers must set `LocalPath` to `false`** (remote objects are never local paths); local directory semantics belong exclusively to built-in `local` and WebDAV local-directory mode.
+**Plugin drivers must set `LocalPath` to `false`**. Local directories use the host built-in `local` driver.
 
 <a id="sec-app-a-8-2"></a>
 #### 8.2 Optional Interfaces and Host Wrappers
@@ -2130,7 +2076,7 @@ Therefore all retryable RPCs should be idempotent where possible:
 <a id="sec-app-a-10"></a>
 ### 10. OAuth Loopback Writeback and Active Push
 
-Needed only by OAuth drivers (OneDrive, Google Drive, and similar). Currently the host enables session callback credentials only for `onedrive` and `googledrive` (`driversNeedCallback`); new OAuth types require adding that toggle plus authorization, callback, and persistence support on the host.
+The host enables session callback credentials based on the plugin package's config schema. Declaring `auth_mode: "oauth"` or any field with `managed: "oauth"` enables it. A plugin also needs to declare `oauth_provider` in `GetCapabilities` and implement authorization URL generation and code exchange to integrate with the host's generic browser authorization flow.
 
 <a id="sec-app-a-10-1"></a>
 #### 10.1 Callback Lease and Transport
@@ -2145,7 +2091,7 @@ Needed only by OAuth drivers (OneDrive, Google Drive, and similar). Currently th
 | `endpoint` | `commonv1.CallbackEndpoint`; must match the session's authenticated callback endpoint (address + server identity), else `CreateInstance` rejects with `InvalidArgument` (`INVALID_ARGUMENT`, `BEFORE_DRIVER`) |
 
 * **Ephemeral instances (`ephemeral=true`) never receive a lease**; rejected immediately by the server. Candidate probes also omit `refresh_token`.
-* Go SDK: construct `storage.NewPluginOAuthWriteback(pluginID, req, nil)` inside your builder (see `src/cmd/storage-plugin-onedrive/main.go`); `GRPCPluginServer` injects the session's mTLS callback channel into `req.CallbackWriter`. Bypassing the SDK with a bare loopback address and no `CallbackWriter` returns `ErrOAuthWritebackRequiresGRPC`—falling back to HTTP is **forbidden**.
+* Go SDK: construct `storage.NewPluginOAuthWriteback(pluginID, req, nil)` inside your builder (refer to `main.go` in the standalone OneDrive plugin repository `lumichera_storage_onedrive`; the host repository no longer bundles the OneDrive plugin entrypoint); `GRPCPluginServer` injects the session's mTLS callback channel into `req.CallbackWriter`. Bypassing the SDK with a bare loopback address and no `CallbackWriter` returns `ErrOAuthWritebackRequiresGRPC`—falling back to HTTP is **forbidden**.
 * Go plugins **do not hand-write** callback dialing, cert rotation, or trust updates; `plugintransport.ServerSession` handles `ROTATE_*` / `UPDATE_CALLBACK_TRUST` frames and runs read-only `VerifyCallback` probes (failures are logged as diagnostics for the host to act on).
 
 <a id="sec-app-a-10-2"></a>
@@ -2241,21 +2187,21 @@ instance_handle, action(REFRESH|CLEAR), auth_generation, token_version, token?
 <a id="sec-app-a-12-1"></a>
 #### 12.1 Build and Self-Check
 
-Compile the plugin as a standalone executable and run `--check` to verify. Storage plugins do not depend on host CGO (`ffmpeg` / `magick` / `vips`), so static builds with CGO disabled are recommended:
+Build from the plugin repository root, then run `--check`. The following example uses a Go plugin with in-repo `vendor/`:
 
 - **Linux / macOS**:
 
 ```sh
-CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o storage-plugin-<type> ./src/cmd/storage-plugin-<type>
-./storage-plugin-<type> --check
+CGO_ENABLED=0 go build -mod=vendor -trimpath -ldflags "-s -w" -o storage-plugin-acme .
+./storage-plugin-acme --check
 ```
 
 - **Windows (PowerShell)**:
 
 ```powershell
 $env:CGO_ENABLED = "0"
-go build -trimpath -ldflags "-s -w" -o storage-plugin-<type>.exe ./src/cmd/storage-plugin-<type>
-.\storage-plugin-<type>.exe --check
+go build -mod=vendor -trimpath -ldflags "-s -w" -o storage-plugin-acme.exe .
+.\storage-plugin-acme.exe --check
 ```
 
 * `--check` must exit `0` and output (with `config_schema_version=1` when `ConfigSchemaRaw` is set):
@@ -2287,7 +2233,7 @@ In signed `catalog.json`, `type == "Storage"` versions must declare version-leve
   "plugin_id": "lumichera_storage_<type>",
   "type": "Storage",
   "name": "<Type> Storage Driver",
-  "repo": "Lumichera/lumichera_service",
+  "repo": "<owner>/<plugin-repo>",
   "versions": [
     {
       "version": "1.0.0",
@@ -2302,7 +2248,7 @@ In signed `catalog.json`, `type == "Storage"` versions must declare version-leve
         {
           "asset_id": 987654321,
           "file": "storage-plugin-<type>-1.0.0-windows-amd64.zip",
-          "download_url": "https://github.com/Lumichera/lumichera_service/releases/download/v1.0.0/storage-plugin-<type>-1.0.0-windows-amd64.zip",
+          "download_url": "https://github.com/owner/plugin-repo/releases/download/v1.0.0/storage-plugin-<type>-1.0.0-windows-amd64.zip",
           "os": "windows",
           "arch": "amd64",
           "min_service_version": "1.5.0",
@@ -2338,7 +2284,7 @@ Key points:
 For local development you can skip Registry: unpack into `<app_dir>/expand/<id>/` (dir name = `manifest.id`), restart host to scan and import, then enable explicitly; `Storage` does not support manual reverse registration.
 
 <a id="sec-app-a-12-5"></a>
-#### 12.5 Binding to a Storage Instance
+#### 12.5 Binding, Switching, and Upgrade/Rollback
 
 In `app.toml`:
 
@@ -2352,17 +2298,28 @@ plugin_id = 'lumichera_storage_<type>'
 # driver-private settings
 ```
 
-* `plugin_id` has **tri-state** semantics on update forms: omitted = keep current binding; empty string `""` (explicit `PluginID=`) = unbind back to a registered compatible static implementation (rejected if no static implementation exists, preserving binding); non-empty = bind/switch. Plugin-only drivers (like `acme` with no static fallback) cannot roll back via `PluginID=`; roll back to a verified compatible plugin version or switch to a compatible plugin keeping instance name, driver type, and backend location identical. Tri-state applies to updates only; omitting `PluginID` on create selects the static implementation.
+* `PluginID` on update forms follows tri-state semantics:
+
+| Scenario | Action and Expected Behavior |
+| --- | --- |
+| Update config while keeping existing binding | Omit `PluginID` |
+| Auto-bind when creating a new remote instance | `PluginID` may be omitted when exactly one installed provider exists for this type; specify explicitly when multiple exist |
+| Rebind or roll back a remote instance | Install a verified compatible plugin version or rebind to a compatible plugin; explicitly submitting `PluginID=` is rejected |
+
 * Built-in `local` and local-directory `webdav` **cannot** bind `plugin_id` (rejected at config layer).
-* Prefer online switching via `PUT /storage/drivers/:name`; the host executes these safe steps (any failure preserves the old binding, restores write admission and old proxy, returns `409` on conflict):
+* Rebinding keeps the same instance name, type, and backend location; `Force=true` skips only the remote connectivity check while binding, protocol, handshake, and location checks still apply.
+* Prefer online switching via `PUT /storage/drivers/:name`; the host executes these safe steps (any failure preserves the old binding, restores write admission and old proxy, and returns `409` on conflict or drain timeout; on drain timeout, check long-lived unclosed read streams first and retry):
   1. Initialize candidate instance with an ephemeral handle and validate config;
   2. Sample `Stat` on existing objects and probe connectivity;
   3. Pause new business writes for this instance, wait for admitted writes and DB transactions to finish, and drain in-flight requests on the old proxy;
   4. **Once writes are completely quiescent**, paginate through all open (`false` and `committing`) `Multipart` / `Fragment` upload sessions verifying they can resume with existing credentials;
   5. Atomically write config to disk and hot-swap the runtime proxy.
-  When a compatible static implementation exists, explicit `PluginID=` rolls back; otherwise recover with a compatible plugin version or plugin swap.
-* Stopping, disabling, or uninstalling a plugin still bound to any instance is forbidden (`409 Conflict`).
-* Before upgrading, the new version must cover **all** currently bound driver types with compatible protocol/transport, or staging rejects it and the old version keeps serving.
+* Stopping, disabling, or uninstalling a plugin still bound to any instance is forbidden (`409 Conflict`); before deleting an instance, you must also remove routing, disaster-recovery backup, and existing data references.
+* **Version compatibility and upgrade/rollback order**:
+  * **Legacy REST host + new gRPC plugin is unsupported**: legacy hosts do not send stdin bootstrap frames or establish mTLS sessions; managed gRPC plugins can only be installed and run on hosts `>= 1.5.0`.
+  * **Upgrade and rollback order**: when upgrading, upgrade the host to `>= 1.5.0` first, then install or upgrade gRPC plugins; when rolling back, restore a compatible plugin version first, then downgrade the host.
+  * The target version of an upgrade or downgrade must cover **all** currently bound driver types (including offline instances) and maintain `grpc/1/mtls` transport and protocol compatibility; otherwise it is rejected during staging without stopping the old process or replacing artifacts.
+* **Orphan object cleanup**: because v1 no longer provides object listing or prefix deletion, interrupted remote upload sessions or timed-out physical deletes may leave orphan objects or temporary upload sessions; the host makes a best effort to abort unfinished upload sessions and logs ops records, and configuring remote lifecycle rules (e.g., S3 Lifecycle to auto-clean unfinished multipart uploads and expired orphan objects) is recommended. Local transient temp files continue to be reclaimed by host `autoclear` based on age rules.
 
 ---
 
@@ -2375,7 +2332,7 @@ plugin_id = 'lumichera_storage_<type>'
 | Item | Approach |
 |---|---|
 | Driver interface | Cover normal, `ErrNotExist`, and `ctx` cancel for every `Storage` method |
-| gRPC E2E | Follow [driver/webdav/plugin_e2e_test.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/driver/webdav/plugin_e2e_test.go): `plugintest.Start` (in-process real mTLS server) + `Dial` + `CreateInstanceGRPC` + `NewGRPCPluginClient` + `NewPluginProxyCore`/`WrapPluginProxy` |
+| gRPC E2E | Refer to `TestManagedWebDAV` in the standalone WebDAV plugin to verify plugin process handshake, instance creation, and remote object operations |
 | Process bootstrap frame | Follow [plugin_grpc_process_test.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/plugin_grpc_process_test.go): `plugintransport.StartWithBootstrap` + child `RunManagedPlugin` |
 | Optional capability consistency | Assert `OptionalCapabilities` matches actual implemented interfaces (declare means implement) |
 | Streaming frame protocol | First-frame header, duplicate header rejected, short/over-length rejected, empty `GetObject` still sends header first, oversized chunk rejected by gRPC |
@@ -2406,13 +2363,14 @@ plugin_id = 'lumichera_storage_<type>'
 #### 13.3 Post-Integration Ops Verification
 
 1. `GET /storage/support` shows accurate `InstallablePlugins` / `InstalledPlugins` / `ReadyPlugins` and `HasConfigSchema` / `ConfigSchemaVersion` / `ConfigSchemaSHA256`; `GET /storage/schema?type=...&plugin_id=...` returns schema, `ETag`, and `304`;
-2. After `PUT /storage/drivers/:name`, `GET /storage/drivers` `Diagnostics` starts as `ready` / `bound` / `ready` / `unknown`; after `POST /storage/drivers/:name/test` passes, `BackendHealth` updates to `healthy`;
-3. Round-trip large-file multipart upload + resume through `blob` routing;
-4. Stop plugin process → instance enters offline diagnostic state and reads fall back to replicas; restart → auto-recovers;
-5. When a compatible static implementation is registered, explicit `PluginID=` unbinds successfully; when none exists, unbind is rejected preserving the binding; plugin-only drivers recover via compatible plugin version or swap;
-6. Restart host → plugin re-handshakes over bootstrap frame and restores binding automatically.
+2. After `PUT /storage/drivers/:name`, `GET /storage/drivers` `Diagnostics` (`ProcessState` / `BindingState` / `InstanceState` / `BackendHealth`) starts as `ready` / `bound` / `ready` / `unknown`; after `POST /storage/drivers/:name/test` passes, `BackendHealth` updates to `healthy`;
+3. Bind two instances to the same plugin and write different content to the same key to verify isolation; confirm a `testconfig` with the same name does not replace the live instance; under an isolated prefix, verify empty objects, unknown length, range reads, special-character keys, single-object deletion, and connection release on mid-read/write cancellation;
+4. Round-trip large-file multipart upload + resume through `blob` routing; restart, rebind, or roll back the plugin mid-upload and confirm final size and content match; if OAuth is supported, cover re-authorization, clearing authorization (verifying late refreshes do not restore old authorization), and restart recovery;
+5. Stop plugin process → instance enters offline diagnostic state, reads fall back to replicas while routes remain preserved; restart → auto-recovers, stale handles rebuild, and old objects remain readable;
+6. Explicitly submitting `PluginID=` on a remote instance is rejected while preserving the existing binding; verify existing data remains readable after installing a compatible plugin version or rebinding to a compatible plugin;
+7. Restart host → plugin re-handshakes over bootstrap frame and restores binding automatically (no manual confirmation required).
 
-> **Known limitation**: `/storage/support`'s capability matrix comes from in-host `storage.DriverCapsOf` (static registration) and is **not** backfilled from handshake `driver_caps`. Thus a plugin-only new driver type without static registration may show empty `Caps` there. Runtime behavior uses `CreateInstanceResponse.caps` and is unaffected.
+> **Capability matrix display note**: `StoragePlugins[]` in `/storage/support` displays each ready plugin's `Caps` and `OAuthSupported` reported via `GetCapabilities` from session cache; for plugin-only driver types, `Drivers[].Caps` is backfilled from that plugin's capabilities only when **exactly one ready plugin** exists for that type; when multiple ready plugins or none exist, rely on per-plugin capabilities in `StoragePlugins[]`. Runtime capabilities are always governed by `CreateInstanceResponse.caps` and are unaffected.
 
 ---
 
@@ -2430,14 +2388,14 @@ plugin_id = 'lumichera_storage_<type>'
 | No listener / exits after 30s `read bootstrap frame: timed out` | Launched manually without bootstrap frame or missing `--bootstrap-stdin` | Host (or `StartWithBootstrap` in tests) must write INIT over stdin pipe |
 | `handshake_failed` / `describe ...` | `Describe` plugin_id, session_id, type, version, protocol, transport, or services mismatch; or early exit | Check `/appstore/expand/logs/:id`; align `RunManagedPlugin` `PluginID`/`Version` with manifest |
 | Handshake hangs on health | Process never enters `SERVING` (`NewGRPCPluginServer` incomplete or first frame failed); `grpc.health.v1.Health` missing | Use `RunManagedPlugin`/`NewGRPCPluginServer` without overriding health service |
-| `capabilities ...` fails (`Unsupported`) | `GetCapabilities.storage_type` mismatches manifest, `storage_protocol_version` ≠ `"1"`, or schema version/sha256 mismatch | Check `Builders` keys and manifest `storage_type`; verify `ConfigSchemaRaw` matches UTF-8 LF `config.schema.json` byte-for-byte |
+| `capabilities ...` fails (`Unsupported`) | `GetCapabilities.storage_type` mismatches manifest, `storage_protocol_version` ≠ `"1"`, schema version/sha256 mismatch, or `oauth_provider=true` declared when the session does not have the OAuth callback channel enabled | Check `StorageType` / `Builders` keys and manifest `storage_type` (exactly one), verify `ConfigSchemaRaw` matches UTF-8 LF `config.schema.json` byte-for-byte, and check the OAuth plugin schema declaration |
 | `config_schema_invalid` / `config_schema_mismatch` or `503 SchemaUnavailable` / `SchemaDigestMismatch` | Packaged `config.schema.json` missing, traversed, symlinked, > 32 KiB, invalid, tampered, or converted to CRLF | Restore exact UTF-8 LF file matching embedded bytes or rebuild; never edit only on disk |
 | Process `ready` but instance `init_failed` | `CreateInstance` failed; missing `settings` key; bad remote creds; builder error; ephemeral with `oauth_callback` | Reproduce via `POST /storage/drivers/:name/testconfig`; check `Diagnostics.Message` |
 | Host reports `ErrPluginUnavailable` with clean plugin logs | Bare gRPC status code (`Unimplemented` / `ResourceExhausted` / `Unavailable` / `Internal` without `PluginError`), message > 4 MiB, or RPC mismatch vs `GetCapabilities` | Return errors via `PluginStatusError` (with `PluginError` detail); verify chunks < 4 MiB |
 | Large upload rejected `ResourceExhausted` | Single message > 4 MiB | Chunk at 256 KiB |
 | Cannot resume after interrupted upload | Session state kept only in memory; `upload_id`/`upload_url` depends on in-process map | Use remote/persistent resumable tokens |
 | `UploadRange` returns `InvalidArgument` + `field=fragment_size` | Range exceeds strategy cap (`max(default,min,max)`, unset=0, `0` or >1 GiB→1 GiB), or byte count ≠ `end-start+1` | Check strategy values and client range slicing |
-| OAuth writeback rejected in `CreateInstance` (`InvalidArgument`) | Ephemeral instance has lease, `oauth_callback.endpoint` mismatches session endpoint/identity, or session lacks callback capability | Ensure driver is in host callback allowlist (`onedrive`/`googledrive`), non-ephemeral, endpoint from session |
+| OAuth writeback rejected in `CreateInstance` (`InvalidArgument`) | Ephemeral instance has lease, `oauth_callback.endpoint` mismatches session endpoint/identity, or session lacks callback capability | Check the plugin schema's OAuth declaration, and confirm the instance is a formal instance and the endpoint comes from the current session |
 | OAuth writeback rejected `FailedPrecondition` / `PermissionDenied` / `Unauthenticated` | `stale_generation`/`stale_handle`/`stale_auth_generation`/`stale_token_version`; lease bound to another session; bad callback token | Follow persist-before-publish; never reuse client across handles/sessions; do not retry host rejection codes (§10.2) |
 | Plugin policy-blocked / upgrade failed | Hit `revocations.json`; new version omits bound driver type or breaks protocol/transport; drain timeout | Lift revocation and re-enable; ensure new package covers bound instances; check stuck open streams |
 | Windows tests fail with `0xc0000135` | Main program tests need FFmpeg DLLs not in `PATH` | Add `plugins\ffmpeg\n7.0.2\bin` to `PATH` (pure `CGO_ENABLED=0` plugin builds unaffected) |
@@ -2468,42 +2426,42 @@ plugin_id = 'lumichera_storage_<type>'
 <a id="sec-app-a-appendix-a"></a>
 ### Table A-1: Existing Managed Storage Plugins and Entrypoints
 
-| Plugin ID | Driver Type | Entrypoint | Driver | Manifest | Config Schema |
-|---|---|---|---|---|---|
-| `lumichera_storage_webdav` | `webdav` | [src/cmd/storage-plugin-webdav/main.go](https://github.com/Lumichera/lumichera_service/blob/main/src/cmd/storage-plugin-webdav/main.go) | [src/core/storage/driver/webdav](https://github.com/Lumichera/lumichera_service/tree/main/src/core/storage/driver/webdav) | [plugins/storage/webdav/manifest.json](https://github.com/Lumichera/lumichera_service/blob/main/plugins/storage/webdav/manifest.json) | [plugins/storage/webdav/config.schema.json](https://github.com/Lumichera/lumichera_service/blob/main/plugins/storage/webdav/config.schema.json) |
-| `lumichera_storage_s3` | `s3` | [src/cmd/storage-plugin-s3/main.go](https://github.com/Lumichera/lumichera_service/blob/main/src/cmd/storage-plugin-s3/main.go) | [src/core/storage/driver/s3](https://github.com/Lumichera/lumichera_service/tree/main/src/core/storage/driver/s3) | [plugins/storage/s3/manifest.json](https://github.com/Lumichera/lumichera_service/blob/main/plugins/storage/s3/manifest.json) | [plugins/storage/s3/config.schema.json](https://github.com/Lumichera/lumichera_service/blob/main/plugins/storage/s3/config.schema.json) |
-| `lumichera_storage_onedrive` | `onedrive` | [src/cmd/storage-plugin-onedrive/main.go](https://github.com/Lumichera/lumichera_service/blob/main/src/cmd/storage-plugin-onedrive/main.go) | [src/core/storage/driver/onedrive](https://github.com/Lumichera/lumichera_service/tree/main/src/core/storage/driver/onedrive) | [plugins/storage/onedrive/manifest.json](https://github.com/Lumichera/lumichera_service/blob/main/plugins/storage/onedrive/manifest.json) | [plugins/storage/onedrive/config.schema.json](https://github.com/Lumichera/lumichera_service/blob/main/plugins/storage/onedrive/config.schema.json) |
-| `lumichera_storage_googledrive` | `googledrive` | [src/cmd/storage-plugin-googledrive/main.go](https://github.com/Lumichera/lumichera_service/blob/main/src/cmd/storage-plugin-googledrive/main.go) | [src/core/storage/driver/googledrive](https://github.com/Lumichera/lumichera_service/tree/main/src/core/storage/driver/googledrive) | [plugins/storage/googledrive/manifest.json](https://github.com/Lumichera/lumichera_service/blob/main/plugins/storage/googledrive/manifest.json) | [plugins/storage/googledrive/config.schema.json](https://github.com/Lumichera/lumichera_service/blob/main/plugins/storage/googledrive/config.schema.json) |
+All plugins below are maintained in standalone repositories. Each plugin's entrypoint, manifest, config schema, and build script reside at its respective repository root. See the [migration artifacts inventory](https://github.com/Lumichera/lumichera_service/blob/main/docs/storage-plugin-only-architecture-implementation.md) to locate these projects.
 
-All four share the same entrypoint pattern: `storage.RunManagedPlugin` + `Builders` + `ConfigSchemaRaw: storageschema.MustBuiltinRaw(...)` + `plugins/storage/<type>/manifest.json` (with `config_schema`, `transport: grpc/1/mtls`, and `--bootstrap-stdin`); the single source of truth for built-in schemas is [src/core/storageschema/builtin](https://github.com/Lumichera/lumichera_service/tree/main/src/core/storageschema/builtin). The `webdav` plugin rejects local directory paths (handled permanently by host [webdav_local.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/webdav_local.go)).
+| Plugin ID | Driver Type | Driver Implementation Directory |
+| --- | --- | --- |
+| `lumichera_storage_webdav` | `webdav` | `internal/webdav` |
+| `lumichera_storage_s3` | `s3` | `internal/s3` |
+| `lumichera_storage_onedrive` | `onedrive` | `internal/onedrive` |
+| `lumichera_storage_googledrive` | `googledrive` | `internal/googledrive` |
 
 ---
 
 <a id="sec-app-a-appendix-b"></a>
 ### Table A-2: Cross-Language Implementation Policy and Checklist
 
-<a id="sec-app-a-b-1"></a>
-#### B.1 Official Policy
+<a id="sec-app-a-table2-1"></a>
+#### A-2.1 Development Components and Compatibility Verification
 
-* **v1 officially supports Go plugin development only**: reuse `lumichera_service/core/storage` (`RunManagedPlugin`, `PluginBuiltInstance`, `Storage`, optional interfaces) and `lumichera_service/core/plugintransport` (sessions, mTLS, bootstrap frames, rotation, callback client) so transport, rotation, error mapping, and OAuth writeback come free from the SDK.
-* No cross-language SDK is provided and non-Go implementations are not certified in v1. Other languages must independently implement the full frozen contract below and assume compatibility/security verification costs.
+* Existing Go plugins maintain their runner, driver interfaces, and transport implementation in `internal/sdk` within each module. `RunManagedPlugin` is those plugins' own process entrypoint implementation and does not require importing the host's Go module to build.
+* Plugins may choose their own implementation language and internal structure. When implementing from scratch, start from [Protocol Overview](#sec-app-a-4) ([storage.proto](https://github.com/Lumichera/lumichera_service/blob/main/src/proto/plugin/storage/v1/storage.proto) / [common.proto](https://github.com/Lumichera/lumichera_service/blob/main/src/proto/plugin/common/v1/common.proto)) and the process/transport conventions in the next section, and verify installation, startup, and driver instance operations against the target host version.
 
-<a id="sec-app-a-b-2"></a>
-#### B.2 Transport and Protocol Contract Non-Go Implementations Must Match
+<a id="sec-app-a-table2-2"></a>
+#### A-2.2 Transport and Protocol Contract Non-Go Implementations Must Match
 
 1. **Startup flags & stdin frames**: [plugin_runner.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/plugin_runner.go) + [bootstrap.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/plugintransport/bootstrap.go). `--port`, `--bootstrap-stdin`, `--check` (outputs `transport=grpc/1/mtls`); 4-byte BE length + `BootstrapEnvelope` protobuf (≤ 256 KiB, `version=1`, increasing `sequence`), `INIT` within 30s; handle `ROTATE_*` and `UPDATE_CALLBACK_TRUST`; shut down on pipe failure.
 2. **mTLS & session auth**: [server_session.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/plugintransport/server_session.go), [cert.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/plugintransport/cert.go), [tls.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/plugintransport/tls.go). TLS 1.3 + ALPN `h2`; URI SAN role/generation checks; constant-time `x-lumichera-session-token`; 4 MiB message cap; keepalive settings.
 3. **Status details & error mapping**: [plugin_errors.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/plugin_errors.go) and [common.proto](https://github.com/Lumichera/lumichera_service/blob/main/src/proto/plugin/common/v1/common.proto). Return gRPC status + `PluginError` detail (`reason`/`stage`/`side_effect_uncertain`/`field`/`message`) and handle streaming post-commit semantics.
-4. **All plugin-side services**: `StorageInstance`, `StorageObject`, `StorageMultipart`, `StorageFragment`, `StorageOAuth` in [storage.proto](https://github.com/Lumichera/lumichera_service/blob/main/src/proto/plugin/storage/v1/storage.proto); `PluginControl` (`Describe`/`GetTransportStatus`/`Shutdown`; `VerifyTransport` always false on prod server) in [common.proto](https://github.com/Lumichera/lumichera_service/blob/main/src/proto/plugin/common/v1/common.proto); `grpc.health.v1.Health` (`""`, SERVING/NOT_SERVING); streaming frame rules.
+4. **All plugin-side services**: `StorageInstance`, `StorageObject`, `StorageMultipart`, `StorageFragment`, `StorageOAuth` (and optional `StorageOAuthProvider` when `oauth_provider=true` is declared) in [storage.proto](https://github.com/Lumichera/lumichera_service/blob/main/src/proto/plugin/storage/v1/storage.proto); `PluginControl` (`Describe`/`GetTransportStatus`/`Shutdown`; `VerifyTransport` always false on prod server) in [common.proto](https://github.com/Lumichera/lumichera_service/blob/main/src/proto/plugin/common/v1/common.proto); `grpc.health.v1.Health` (`""`, SERVING/NOT_SERVING); streaming frame rules.
 5. **OAuth callbacks**: `CallbackPersistToken` / `CallbackVerifyRotation` / `PerformStagedCallbackVerification` / `PerformCallbackTrustVerification` in [server_session.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/plugintransport/server_session.go), plus `HostOAuth.PersistToken` / `VerifyCallback` and `StorageOAuth.PushTokenUpdate` (§10).
 6. **ConfigValue**: preserve string/bool/int64/double/list/map/explicit null and 64-bit integer precision (§4.5).
 7. **Process & data dir**: `LUMICHERA_PLUGIN_DATA_DIR`, stdout/stderr logs, exit codes, 30s first-frame deadline, graceful/forced shutdown (§3).
 8. **Config Schema embedding & handshake digest**: when `config_schema` is declared, embed raw bytes identical to packaged UTF-8 LF `config.schema.json`, compute lowercase hex SHA-256, return `config_schema_version=1` and `config_schema_sha256` from `GetCapabilities` (`0` and `""` when undeclared); never read external disk files at runtime (§2.3, §5.1).
 
-<a id="sec-app-a-b-3"></a>
-#### B.3 Go Plugin Review Checklist
+<a id="sec-app-a-table2-3"></a>
+#### A-2.3 Go Plugin Review Checklist
 
-- [ ] Uses `storage.RunManagedPlugin` with no `HealthPath`; entrypoint `PluginID`/`Version` match manifest
+- [ ] Plugin builds in a standalone module, and the plugin ID and version reported in handshake match the manifest
 - [ ] Manifest includes `transport: grpc/1/mtls`, `min_service_version >= 1.5.0`, `args: ["--port","${PORT}","--bootstrap-stdin"]`, no `health.path`/`--token`/`${TOKEN}`, exactly one `storage_type`
 - [ ] If `config_schema` declared: UTF-8 LF, ≤ 32 KiB, listed in `runtime.required_files`, byte-identical to `ManagedPluginConfig.ConfigSchemaRaw` (`//go:embed`), proper `secret`/`managed`, `location_role`, and `ui.visible_when`
 - [ ] `CGO_ENABLED=0` build passes; `--check` outputs `transport=grpc/1/mtls` (and `config_schema_version=1` if schema set)
@@ -2517,595 +2475,17 @@ All four share the same entrypoint pattern: `storage.RunManagedPlugin` + `Builde
 ---
 
 <a id="sec-appendix-b"></a>
-## Appendix B: Storage Plugin Development Guide (Playbook)
+## Appendix B: External Image-Text Vector Registration Package
 
-Applies to `type = Storage`, `mode = managed`, `transport = grpc/1/mtls`, `storage_protocol_version = "1"`. This playbook walks through building, testing, packaging, and binding remote WebDAV, then explains how to add your own backend. All steps are cross-platform (run from the repo root with Go 1.26; the currently certified runtime platform is `windows/amd64`, and Linux / macOS can build, self-check, and cross-compile).
+<a id="sec-appendix-b-1"></a>
+### B.1 Registration Package Description (README)
 
-> Full protocol details (gRPC services, streaming frames, error model and `Stage` semantics, OAuth mTLS writeback, manifest/catalog fields, prohibitions) are governed by [Appendix A](#sec-appendix-a); this appendix focuses on copy-pasteable steps. Managed plugins use native gRPC over HTTP/2 + mTLS exclusively—**no** REST/JSON, `/storage/v1/*` routes, `--token`, or `health.path`.
-
-<a id="sec-app-b-1"></a>
-### 1. Define Plugin Boundaries First
-
-The host owns driver instance configuration, `blob` / `cache` routing, replicas, upload sessions, temp files, local thumbnail caching, OAuth authorization & persistence, managed sessions, and mTLS/cert rotation. Plugins map logical keys to remote objects and implement single-object R/W, stat, single-object delete, and declared optional operations (`List` and `DeletePrefix` are no longer required or present in the protocol). `local` and local-directory WebDAV are handled by the host and cannot bind a plugin.
-
-| Identifier | WebDAV Example | Scope |
-| --- | --- | --- |
-| Plugin ID | `lumichera_storage_webdav` | Shared across store, manifest, handshake, and cert identity; keep stable across upgrades |
-| Driver Type | `webdav` | Selects constructor; v1 manifests declare exactly one driver type |
-| Instance Name | `dav_demo` | Admin-assigned name referenced by routes, replicas, and resume tables |
-| `instance_handle` | Host-assigned opaque value | Addressing key for one instance initialization; live and test instances can coexist |
-
-Pick your own plugin ID for new plugins. If replacing an existing implementation, preserve driver type, setting semantics, object keys, and backend session format. If adding a new type (e.g., `acme`), use it consistently in the manifest, `DriverCaps`, `Builders`, optional host static capability registration, and save forms, specifying `PluginID` explicitly when creating instances.
-
-New types should also ship `config.schema.json` (see [Appendix A §2.3](#sec-app-a-2-3)) declaring `location_role` (`endpoint` / `container` / `prefix`), `secret: true` (static secrets), and `managed: "oauth"` (OAuth tokens). The host uses this for form rendering, pre-flight type/range validation, masking & alias-group merging, rebind location comparison, and minimal-exposure field projection on cross-plugin rebinding (falling back to legacy [location comparison](https://github.com/Lumichera/lumichera_service/blob/main/src/service/storage/backend_location.go) only when neither side declares a schema). New OAuth providers still require host-side authorization, callback allowlist (currently `onedrive` / `googledrive`), callback, and persistence support.
-
-<a id="sec-app-b-2"></a>
-### 2. Build and Verify the Reference Plugin
-
-Using the repo's [WebDAV entrypoint](https://github.com/Lumichera/lumichera_service/blob/main/src/cmd/storage-plugin-webdav/main.go), [WebDAV driver](https://github.com/Lumichera/lumichera_service/tree/main/src/core/storage/driver/webdav), and [WebDAV manifest](https://github.com/Lumichera/lumichera_service/blob/main/plugins/storage/webdav/manifest.json), this section produces a standalone distributable ZIP in a temp folder (without installing or modifying host config).
-
-The bundled WebDAV manifest declares `windows/amd64` only with `runtime.command = "storage-plugin-webdav.exe"`. Thus only the Windows steps directly produce an installable/distributable ZIP; Linux / macOS steps are for local build and `--check` self-check only. Before publishing Unix artifacts, prepare a platform-specific manifest (`compatibility.os`/`arch`, `runtime.command`, `runtime.required_files`) and package separately.
-
-Follow these 4 steps:
-
-1. **Create a temp directory and copy manifest & schema**: create an empty folder (e.g., `dist/webdav`) and copy `plugins/storage/webdav/manifest.json` and `plugins/storage/webdav/config.schema.json` verbatim (preserving UTF-8 LF line endings).
-2. **Statically compile into that directory** from the repo root with CGO disabled:
-   - Windows (PowerShell, directly usable for `windows/amd64` packaging):
-     ```powershell
-     $env:CGO_ENABLED = "0"
-     go build -o dist/webdav/storage-plugin-webdav.exe ./src/cmd/storage-plugin-webdav
-     ```
-   - Linux / macOS (local build and self-check only; to package for release, first update the copied manifest to target platform and change `runtime.command` / `runtime.required_files` to extensionless `storage-plugin-webdav`):
-     ```sh
-     CGO_ENABLED=0 go build -o dist/webdav/storage-plugin-webdav ./src/cmd/storage-plugin-webdav
-     ```
-3. **Run self-check**: run with `--check` (`.\dist\webdav\storage-plugin-webdav.exe --check` on Windows; `./dist/webdav/storage-plugin-webdav --check` on Linux / macOS). Exit code should be `0` with output:
-
-```text
-ok plugin=lumichera_storage_webdav version=1.0.0 storage_protocol=1 transport=grpc/1/mtls config_schema_version=1
-```
-
-4. **Package as ZIP and compute SHA-256**:
-   - **Zip**: on Windows, pack `manifest.json`, `config.schema.json`, and `storage-plugin-webdav.exe`, e.g.:
-     ```powershell
-     Compress-Archive -Path dist/webdav/manifest.json, dist/webdav/config.schema.json, dist/webdav/storage-plugin-webdav.exe -DestinationPath webdav-windows-amd64.zip
-     ```
-     On Linux / macOS, package only after preparing a matching platform manifest and extensionless binary (e.g., `zip -j webdav-linux-amd64.zip dist/webdav/manifest.json dist/webdav/config.schema.json dist/webdav/storage-plugin-webdav`); never mix with the Windows manifest. The ZIP root must contain `manifest.json`, `config.schema.json`, and the executable (or at most one wrapper top-level folder).
-   - **SHA-256** (for Registry publishing): `sha256sum webdav-linux-amd64.zip` on Linux, `shasum -a 256 webdav-linux-amd64.zip` on macOS, `Get-FileHash webdav-windows-amd64.zip -Algorithm SHA256` on Windows PowerShell.
-
-`--check` validates non-empty `PluginID`, non-empty `Builders`, and embedded `ConfigSchemaRaw` (if non-empty)—it does not read stdin, listen on ports, or contact remotes. Real gRPC handshakes and R/W must also be tested.
-
-<a id="sec-app-b-h1"></a>
-#### Cannot Be Started Manually Like a Normal Service
-
-Managed plugins require the host (or `StartWithBootstrap` in tests) to send an `INIT` bootstrap frame (with per-session mTLS certs and session token) over the stdin anonymous pipe. Passing only `--port` exits immediately with code `2` (missing `--bootstrap-stdin`); passing both `--port` and `--bootstrap-stdin` without a valid frame exits with code `1` on failure or 30s timeout. Test using Go harnesses instead:
-
-- **In-process real mTLS E2E**: see [WebDAV switch test](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/driver/webdav/plugin_e2e_test.go), using `core/storage/plugintest` to start `GRPCPluginServer` with `CreateInstanceGRPC` + `NewGRPCPluginClient` + `NewPluginProxyCore`;
-- **Real child process + anonymous pipe bootstrap frame**: see `TestManagedPluginProcessServesGRPCOverBootstrapPipe` in [plugin_grpc_process_test.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/plugin_grpc_process_test.go), sending `INIT` with `plugintransport.StartWithBootstrap` then dialing for `Describe`, `Health`, `GetCapabilities`, `CreateInstance`, and `Shutdown`.
-
-Run from the repo root (Linux / macOS / Windows):
-
-```sh
-# Reference plugin in-process E2E (no host CGO required)
-go test ./src/core/storage/driver/webdav -run "^TestWebDAVManagedPluginE2ESwitchAndRollback$" -count=1 -v
-# Real child-process bootstrap frame, mTLS handshake, and forced shutdown
-go test ./src/core/storage -run "^TestManagedPluginProcessServesGRPCOverBootstrapPipe$" -count=1 -v
-```
-
-<a id="sec-app-b-3"></a>
-### 3. Create Your Own Go Plugin
-
-<a id="sec-app-b-3-1"></a>
-#### 3.1 Prepare the Manifest
-
-Copy the [WebDAV manifest](https://github.com/Lumichera/lumichera_service/blob/main/plugins/storage/webdav/manifest.json) to `plugins/storage/<type>/manifest.json`. Using `acme` as an example, update the fields below while keeping all remaining template fields. See [Appendix A](#sec-appendix-a) for complete constraints.
-
-| Field | Example or Constraint |
-| --- | --- |
-| `schema_version`, `kind`, `type`, `mode` | `1`, `expand`, `Storage`, `managed` |
-| `id`, `version` | `acme_storage`, `1.0.0`, matching process entrypoint; update name, author, homepage, and description |
-| `protocol_version`, `storage_protocol_version` | Both string `"1"` (extension protocol and storage data protocol) |
-| `storage_type` | `["acme"]`, non-empty, normalized to **exactly one** type matching `^[a-z][a-z0-9_-]{0,63}$`, no `local` |
-| `config_schema` | `"config.schema.json"` (optional, strongly recommended); UTF-8 LF file inside package ≤ 32 KiB, see [Appendix A §2.3](#sec-app-a-2-3) |
-| `transport` | `{"protocol":"grpc","version":"1","security":"mtls"}`; required for new plugins |
-| `compatibility.os`, `compatibility.arch` | `["windows"]`, `["amd64"]`, matching release artifact |
-| `compatibility.min_service_version` | `"1.5.0"` or higher (hard floor for `transport`, matching catalog artifact `min_service_version`) |
-| `health` | Only `interval_sec` / `timeout_sec` / `ready_timeout_sec`; **never set `health.path`** (triggers `ErrLegacyManagedArg`) |
-| `runtime.env_type`, `runtime.auto_start` | `binary`, `true` |
-| `runtime.command`, `runtime.required_files` | `storage-plugin-acme.exe`, `["storage-plugin-acme.exe", "config.schema.json"]` (include any extra dependencies) |
-| `runtime.args`, `runtime.check_args` | `["--port","${PORT}","--bootstrap-stdin"]`, `["--check"]`; no `--token` / `${TOKEN}` / `--service-url` / `${SERVICE_URL}` |
-
-<a id="sec-app-b-3-2"></a>
-#### 3.2 Implement the Driver and Constructor
-
-Implement [storage.Storage](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/storage.go) under `src/core/storage/driver/acme/`, and create package `main` under `src/cmd/storage-plugin-acme/`. Reuse [RunManagedPlugin](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/plugin_runner.go) and [GRPCPluginServer](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/plugin_grpc_server.go). Entrypoint skeleton (assuming your package provides `acme.New`, `acme.DriverType`, and `acme.DriverCaps`):
-
-```go
-package main
-
-import (
-    _ "embed"
-    "os"
-
-    "lumichera_service/core/storage"
-    "lumichera_service/core/storage/driver/acme"
-)
-
-//go:embed config.schema.json
-var configSchemaRaw []byte
-
-func main() {
-    os.Exit(storage.RunManagedPlugin(storage.ManagedPluginConfig{
-        PluginID:        "acme_storage",
-        Version:         "1.0.0",
-        ConfigSchemaRaw: configSchemaRaw,
-        DriverCaps:      map[string]storage.Caps{acme.DriverType: acme.DriverCaps},
-        Builders:        map[string]storage.PluginDriverBuilder{acme.DriverType: build},
-    }))
-}
-
-func build(req storage.InstanceInitRequest) (storage.PluginBuiltInstance, error) {
-    drv, err := acme.New(req.DriverName, storage.Options{
-        Type: acme.DriverType, Root: req.Root, Settings: req.Settings,
-    })
-    if err != nil {
-        return storage.PluginBuiltInstance{}, err
-    }
-    return storage.PluginBuiltInstance{Driver: drv}, nil
-}
-```
-
-`ManagedPluginConfig` has **no** `HealthPath` field; if `config_schema` is declared, ensure `//go:embed config.schema.json` matches the on-disk UTF-8 LF file byte-for-byte. Build an isolated instance per call with separate connections, caches, and auth state; do not reuse mutable instances keyed only by `DriverName`. The framework manages handles, ephemeral TTLs, and instance close; release your own background tasks and connections when closed.
-
-> Standalone repo development: the main module path is `lumichera_service` (not `go get`-able). Add `require lumichera_service v0.0.0` and `replace lumichera_service => ../lumichera_service/src` to your `go.mod`, aligning `google.golang.org/grpc` and `google.golang.org/protobuf` with `src/go.mod`; see [Appendix A](#sec-appendix-a).
-
-<a id="sec-app-b-3-3"></a>
-#### 3.3 Implement Base Behavior
-
-| Method | Implementation and Acceptance Notes |
-| --- | --- |
-| `Name`, `Caps`, `Health` | Return instance name and actual capabilities. Use a lightweight check for backend health. Remote objects never set `LocalPath`. `Health` must have no write side effects and honor `ctx` |
-| `Put` | Write full object from `io.Reader`, handle zero-byte and unknown length `size = -1`, propagate cancellation and timeouts |
-| `Get` | Return a closable stream. `offset < 0` reads from start, `length <= 0` to EOF. Seek and slice even when `RangeRead=false` |
-| `Stat`, `Exists` | Return logical `Key`, byte `Size`, Unix seconds `ModTime`, optional `ETag`. When missing: `Stat` returns `storage.ErrNotExist` (`os.ErrNotExist`), `Exists` returns `false, nil`. Return auth errors |
-| `Delete` | Delete a single object strictly within the instance root; return `storage.ErrNotExist` or `nil` if already absent (both treated as idempotent success). Internal path-to-ID lookups (Google Drive / OneDrive) are fine, but do not expose listing or prefix deletion |
-| `Materialize` | Required by Go interface to return local path and cleanup func. Cross-process downloads are landed by the host/client via `GetObject` without passing plugin file paths |
-
-Use POSIX logical keys uniformly. Keys from the host may keep leading `./` (e.g., `./file/Files/...`, for built-in `local` compatibility); remote drivers **must strip leading `./` and `.` segments** when mapping object keys or drive paths to avoid 404s, while returning the caller's original logical key in `ObjectInfo.Key`. For example, with `Root=photos` and `key=u1/a.jpg`, prepend `photos/u1/a.jpg` once at the driver boundary and return `u1/a.jpg` from `Stat`. Apply the same mapping to thumbnail checks, deletes, and resumes.
-
-Error handling: wrap `storage` sentinels with `%w` (`ErrNotExist`, `ErrUnsupported`, `ErrUploadSessionGone`, `ErrThumbUnsupported`, `ErrThumbTooLarge`, `ErrInstancePendingAuth`, `remote.ErrUnreachable`, `ErrClosed`, `context.Canceled`, `context.DeadlineExceeded`, etc.). `PluginStatusError` converts them into gRPC status + `PluginError` details (`reason` / `message` / `stage` / `side_effect_uncertain` / `field`). **Never** return bare `status.Error(...)` bypassing details, or the host classifies it as plugin unavailable. Use `storage.FieldError("settings.endpoint", err)` for field-level config errors. Strip credentials, signed URLs, and sensitive config from error messages.
-
-<a id="sec-app-b-4"></a>
-### 4. Debug Storage Protocol v1 (gRPC)
-
-All calls run over mTLS gRPC (TLS 1.3 + ALPN `h2`) on `127.0.0.1:<port>` with metadata `x-lumichera-session-token`. Fields and messages are governed by [storage.proto](https://github.com/Lumichera/lumichera_service/blob/main/src/proto/plugin/storage/v1/storage.proto), [common.proto](https://github.com/Lumichera/lumichera_service/blob/main/src/proto/plugin/common/v1/common.proto), and [Appendix A](#sec-appendix-a).
-
-| Service / RPC | Meaning |
-| --- | --- |
-| `PluginControl.Describe` | Returns plugin ID, type, version, protocol version, transport (`grpc/1/mtls`), services, session ID; verified by host |
-| `grpc.health.v1.Health.Check` | Service `""`: `SERVING` / `NOT_SERVING` (flipped to `NOT_SERVING` before shutdown) |
-| `StorageInstance.GetCapabilities` | Returns `plugin_id`, `version`, `storage_protocol_version`, `drivers`, `driver_caps`, etc. |
-| `StorageInstance.CreateInstance` | Takes `instance_handle`, `driver_name`, `driver_type`, `root`, `settings` (`ConfigValue`), generations, `ephemeral` / `ttl_seconds`, optional `oauth_callback`; returns `caps`, `optional`, `multipart_strategy` / `fragment_strategy` |
-| `StorageInstance.CheckInstance` | Calls driver `Health` to diagnose remote config errors independently |
-| `StorageInstance.CloseInstance` | Releases instance; unknown handle succeeds idempotently |
-| `StorageObject.PutObject` | Client streaming: `PutObjectHeader` (`mode`: `PUT` or `PUT_STREAM`, optional `size`) + 256 KiB `chunk`s; returns `PutObjectResponse.size` |
-| `StorageObject.GetObject` | Unary request with `offset` / `length`; server streaming: `GetObjectHeader` first (even for empty objects), then `chunk`s |
-| `StorageObject.Stat` / `Exists` / `Size` / `DeleteObject` | Single-object stat/exists/size/delete; `Size` requires `Sizer` |
-| `StorageObject.RenderThumbnail` | Server streaming `GetObjectResponse` (header `content_type` = requested `format`); requires `ThumbRenderer` |
-| `StorageMultipart.*` | `CreateMultipart`, `UploadPart`(stream), `ListParts`, `CompleteMultipart`, `AbortMultipart`; requires `MultipartUploader` |
-| `StorageFragment.*` | `CreateFragment`, `QueryOffset`, `UploadRange`(stream), `AbortFragment`; requires `FragmentUploader` |
-| `StorageOAuth.PushTokenUpdate` | Host pushes `REFRESH` / `CLEAR` with latest generation/token |
-| `PluginControl.Shutdown` | Graceful/forced shutdown; sets `NOT_SERVING` then exits asynchronously |
-
-Reverse writeback after `PushTokenUpdate` calls the host's shared callback listener (`HostOAuth.PersistToken` / `VerifyCallback`) over session-scoped mTLS—there is no HTTP callback endpoint.
-
-<a id="sec-app-b-h2"></a>
-#### Transport and Streaming Highlights
-
-- Flags are `--port <port> --bootstrap-stdin`; first `INIT` frame must arrive on stdin within 30s; `ROTATE_*` / `UPDATE_CALLBACK_TRUST` are handled by `RunManagedPlugin`, and pipe errors trigger shutdown.
-- Single gRPC message limit is 4 MiB; host chunks at 256 KiB both ways. Keep custom `chunk` frames well below 4 MiB or gRPC rejects them with bare `ResourceExhausted`.
-- Streaming requests must start with exactly one header frame; declared `size` mismatches return `InvalidArgument`; failures after bytes were consumed or during drain are tagged `Stage=AFTER_DRIVER` + `side_effect_uncertain=true` and are not auto-retried as pre-commit failures.
-- `UploadRange` buffers the entire `[start,end]` payload in plugin server memory, capped at the strategy max (`max(default,min,max)`, unset=0, `0` or >`1 GiB`→`1 GiB`); out-of-range/oversized returns `InvalidArgument` with `field=fragment_size`.
-- Legacy HTTP prototype (`PluginServer` in `plugin_server.go`, `/storage/v1/*`, `--token`, `health.path`) stays only for historical tests—**never** build new plugins on it.
-
-<a id="sec-app-b-h3"></a>
-#### Protocol Version and Upgrade/Rollback Constraints
-
-- Managed v1 fixes `storage_protocol_version = "1"` over gRPC + mTLS; manifests must set `transport: {"protocol":"grpc","version":"1","security":"mtls"}` and `compatibility.min_service_version >= "1.5.0"`.
-- **Old REST host + new gRPC plugin is unsupported**: old hosts do not send stdin bootstrap frames or open mTLS sessions. Install gRPC plugins only on hosts `>= 1.5.0`.
-- **New host + legacy REST package**: transitional parsing still accepts historical Managed versions lacking `transport`, but new plugins must not use this; `ValidateManagedTransport` rejects missing/unsupported `transport` on admission. Upgrade host to `>= 1.5.0` before installing/upgrading gRPC plugins; on rollback, restore compatible plugins before downgrading the host.
-- Upgrade/downgrade targets must cover all bound driver types with compatible protocol/transport, or staging rejects before stopping the old process.
-- Because object listing and prefix deletion are not in the protocol, interrupted uploads or timed-out deletes may leave orphan objects or open upload sessions. The host makes a best effort to abort open sessions and logs ops events; configure remote lifecycle rules (e.g., S3 Lifecycle to abort stale multipart uploads). Local temp files continue to be swept by host `autoclear`.
-
-<a id="sec-app-b-h4"></a>
-#### Preserving Error Semantics
-
-Go drivers wrap convention errors with `%w`, `PluginStatusError` emits gRPC status + `commonv1.PluginError` detail, and host `DecodePluginError` restores `errors.Is`. Custom gRPC servers must attach `PluginError` details.
-
-| `ErrorReason` | gRPC Status Code | How the Host Distinguishes It |
-| --- | --- | --- |
-| `NOT_EXIST` | `NotFound` | Object does not exist |
-| `INSTANCE_NOT_FOUND` / `UPLOAD_SESSION_GONE` / `PENDING_AUTH` | `FailedPrecondition` | Missing handle (rebuild) / expired upload session / awaiting auth |
-| `UNSUPPORTED` / `THUMB_UNSUPPORTED` | `Unimplemented` | Unsupported op / thumbnail unsupported |
-| `THUMB_TOO_LARGE` | `ResourceExhausted` | Source too large; fall back locally |
-| `BACKEND_UNREACHABLE` / `CLOSED` | `Unavailable` | Remote backend unreachable (replica fallback/defer) / driver closed |
-| `CANCELED` / `DEADLINE_EXCEEDED` | `Canceled` / `DeadlineExceeded` | Canceled or timed out |
-| `INVALID_ARGUMENT` / `CONFLICT` / `UNAUTHORIZED` / `INTERNAL` | `InvalidArgument` / `Aborted` / `Unauthenticated` (`PermissionDenied` for authz) / `Internal` | Arg, conflict, auth/authz, or internal error |
-
-Bare `Unimplemented` / `Unavailable` / `Internal` / `ResourceExhausted` without `PluginError` details are all classified as `ErrPluginUnavailable`—use `INTERNAL` (`Internal`) for internal faults.
-
-<a id="sec-app-b-5"></a>
-### 5. Add Capabilities as Needed
-
-`Caps` describes base features. The server asserts Go interfaces on the built `Driver` to produce the `optional` snapshot, which the host uses to pick proxy interfaces. Implement only interfaces you truly support—do not stub them returning `ErrUnsupported`.
-
-| Interface | Protocol & Implementation Notes | Reference |
-| --- | --- | --- |
-| `StreamPutter` | `PutObject` with `mode=PUT_MODE_PUT_STREAM`, explicit header `size`, streaming input | [GRPCPluginServer](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/plugin_grpc_server.go) |
-| `MultipartUploader` | `CreateMultipart`, `UploadPart`(stream), `ListParts`, `CompleteMultipart`, `AbortMultipart`; retain backend upload ID, part numbers, ETags; return `MultipartStrategy` | [S3 entrypoint](https://github.com/Lumichera/lumichera_service/blob/main/src/cmd/storage-plugin-s3/main.go) |
-| `FragmentUploader` | `CreateFragment`, `QueryOffset`, `UploadRange`(stream), `AbortFragment`; retain upload URL, expiry, next offset; return `FragmentStrategy` | [OneDrive](https://github.com/Lumichera/lumichera_service/blob/main/src/cmd/storage-plugin-onedrive/main.go), [Google Drive](https://github.com/Lumichera/lumichera_service/blob/main/src/cmd/storage-plugin-googledrive/main.go) |
-| `ThumbRenderer` | `RenderThumbnail` streams image; disable per instance via `AllowThumbRender`. Qiniu rendering ships with S3; OneDrive has built-in rendering | [S3 render](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/driver/s3/render.go) |
-| `Sizer` | `Size` returns byte length | [storage.proto](https://github.com/Lumichera/lumichera_service/blob/main/src/proto/plugin/storage/v1/storage.proto) |
-
-The host computes part sizes locally via `UploadStrategy.ComputePartSize`. Test around the simple-upload threshold and with large files; remember `UploadRange`'s single-range cap is the strategy max hard-capped at 1 GiB. Uploads must resume after restarts using backend sessions saved by the host, not old `instance_handle`s or in-memory maps.
-
-<a id="sec-app-b-h5"></a>
-#### OAuth Token Rotation
-
-1. The host owns user authorization and persistence. Non-ephemeral instances receive `OAuthCallbackLease` (`callback_token`, `auth_generation`, `token_version`, `endpoint`) in `CreateInstanceRequest.oauth_callback`; ephemeral instances never receive a lease. Currently only `onedrive` / `googledrive` sessions receive callback credentials.
-2. Following the [OneDrive constructor](https://github.com/Lumichera/lumichera_service/blob/main/src/cmd/storage-plugin-onedrive/main.go), create a writeback helper with `storage.NewPluginOAuthWriteback`. `GRPCPluginServer` injects the session's mTLS callback channel into `InstanceInitRequest.CallbackWriter`; without it, writeback returns `ErrOAuthWritebackRequiresGRPC`—HTTP fallback is **forbidden**.
-3. After refreshing, call [PersistBeforePublish](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/plugin_oauth.go) over mTLS `HostOAuth.PersistToken` before publishing the new token. Reuse the same `update_id` across retries; only `Unavailable` / `DeadlineExceeded` / `Internal` / `ResourceExhausted` are retryable—other status codes abort immediately without publishing.
-4. Implement `PluginOAuthUpdater` for `StorageOAuth.PushTokenUpdate` (`REFRESH` / `CLEAR`), rejecting stale pushes (`storage.IsStaleOAuthPush` / `TryAdvanceFromHostPush`). Verify that late refresh results after clearing authorization cannot restore old credentials.
-5. Cert rotation and callback trust updates are handled automatically by `RunManagedPlugin` + `plugintransport.ServerSession`; never persist or log private keys or certs.
-
-<a id="sec-app-b-6"></a>
-### 6. Publish, Enable, and Bind
-
-1. **Publish artifacts.** Compute byte size and lowercase SHA-256 of the final ZIP, declare `storage_type` (exactly one), `storage_protocol_version`, and `transport: {"protocol":"grpc","version":"1","security":"mtls"}` in `plugins[].versions[]` of the signed Registry; register platform, download URL, digest, size, and host range (`min_service_version >= 1.5.0` matching manifest `compatibility.min_service_version`). Store persistent data under `LUMICHERA_PLUGIN_DATA_DIR` because upgrades replace the install directory.
-2. **Install and enable.** Sync the catalog and install via store UI or `POST /appstore/expands/:id/install`. First-time installs default to disabled. Enable via `PATCH /appstore/expand/active` with `id=lumichera_storage_webdav&active=true`. Check `GET /appstore/expand/status?id=lumichera_storage_webdav` (becomes `ready` only after `Describe`, `Health`, and `GetCapabilities` pass), or call `POST /appstore/expand/start` if needed. `Storage` cannot reverse-register manually.
-
-> **Version gate for local host source builds**: `src/version/version.go` defaults to `Version = "1.5.0"`, already satisfying Managed gRPC `>= 1.5.0`. Only if running an older host below `compatibility.min_service_version` do you need to upgrade or inject a higher version via `go build -ldflags "-X lumichera_service/version.Version=<higher>" ...` per [§3.5](#sec-3-5); otherwise local packages are skipped with `service version ... is lower than required min ...` and registered entries show `incompatible_host`.
-
-3. **Test candidate config.** Submit the form below as admin (example assumes anonymous access; replace URL and add URL-encoded `Settings.username` / `Settings.password` as needed). Runs on an ephemeral handle without persisting:
-
-```http
-POST /storage/drivers/dav_demo/testconfig HTTP/1.1
-Content-Type: application/x-www-form-urlencoded
-
-Type=webdav&PluginID=lumichera_storage_webdav&Settings.base_url=https%3A%2F%2Fdav.example.com%2Fdav&Root=photos
-```
-
-4. **Save and verify.** Submit the same form to `PUT /storage/drivers/dav_demo`, call `POST /storage/drivers/dav_demo/test` on the saved instance, and inspect binding/state via `GET /storage/drivers/dav_demo`. Installing and saving do not automatically migrate traffic; configure purpose routes separately.
-5. **Switch or roll back.** Update forms use tri-state `PluginID`:
-
-| Scenario | Action and Expected Result |
-| --- | --- |
-| Update config keeping current binding | Omit `PluginID` |
-| Compatible static implementation exists | Explicitly send `PluginID=`; returns to static driver after switch checks pass |
-| Plugin-only implementation | Host rejects `PluginID=` preserving binding; roll back to a verified compatible plugin version or switch to a compatible plugin keeping instance name, driver type, and backend location unchanged |
-
-Omitting `PluginID` on create selects the static implementation. Rebinding keeps instance name, type, and backend location. `Force=true` skips only remote connectivity checks—binding, protocol, handshake, and location checks still apply.
-
-Upgrade/downgrade targets must cover all bound instance types (including offline ones) with compatible `grpc/1/mtls` transport. Before switching, the host stops new admissions and drains in-flight streams and transactions; if drain times out with `409`, inspect long-lived open read streams and retry. Bound plugins cannot be stopped, disabled, or uninstalled; remove routes, backups, and data references before deleting an instance.
-
-<a id="sec-app-b-7"></a>
-### 7. Acceptance and Troubleshooting
-
-The tests below spin up a local HTTP server simulating remote WebDAV, covering static writes, plugin range reads, unknown-length writes, exists, single-object deletes, and static read-back over in-process real mTLS gRPC. Run from repo root (Linux / macOS / Windows):
-
-```sh
-go test ./src/core/storage/driver/webdav -run "^TestWebDAVManagedPluginE2ESwitchAndRollback$" -count=1 -v
-go test ./src/core/storage -run "^TestManagedPluginProcessServesGRPCOverBootstrapPipe$" -count=1 -v
-```
-
-> **Windows tip**: when also running tests linking host CGO (FFmpeg), enable CGO and add FFmpeg DLLs to `PATH` (e.g., `$env:PATH = "$PWD\plugins\ffmpeg\n7.0.2\bin;$env:PATH"` in PowerShell) to avoid `0xc0000135`.
-
-When writing a new backend, adapt the [WebDAV switch test](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/driver/webdav/plugin_e2e_test.go). Before releasing, check off these items on an isolated test instance:
-
-- [ ] Bind two instances to the same plugin writing different content to the same key; verify isolation and that `testconfig` does not replace the live instance.
-- [ ] Verify empty objects, unknown length, range reads, special-character keys, single-object deletes, and mid-transfer cancellations freeing connections.
-- [ ] Real install and restart: bootstrap handshake, stale handle recovery, old objects readable, routes retained while offline; distinguish `ProcessState`, `BindingState`, `InstanceState`, and `BackendHealth`.
-- [ ] With resumable uploads: restart, rebind, and roll back mid-upload checking final size and bytes. With OAuth: cover re-auth, clear, and restart recovery.
-- [ ] Complete write/read/delete cycle under an isolated prefix; confirm data written by plugin stays readable after rollback (or via compatible prior plugin version for plugin-only drivers).
-- [ ] `--check` outputs `transport=grpc/1/mtls` (plus `config_schema_version=1` when `ConfigSchemaRaw` is set); manifest includes `transport` and `--bootstrap-stdin` without `health.path`/`--token`/`${TOKEN}`.
-- [ ] If `config_schema` is declared: UTF-8 LF, bundled and listed in `runtime.required_files`, byte-identical SHA-256 to embedded bytes, `GET /storage/schema` returns schema with working `ETag`/`304`.
-
-| Symptom | Check First |
-| --- | --- |
-| Preflight passes but startup fails or exits after 30s | Missing `--bootstrap-stdin`? Bootstrap frame sent via stdin? Calls `RunManagedPlugin`? Check logs and exit code |
-| Install reports `ErrTransportRequired` / `ErrLegacyManagedArg` / `ErrManagedMinVersionRequired` | Manifest has `transport: grpc/1/mtls`, `min_service_version >= 1.5.0`, `--bootstrap-stdin` + `${PORT}`, no `health.path`/`--token` |
-| Install/start reports `config_schema_invalid` / `config_schema_mismatch` or `GET /storage/schema` returns `503 SchemaUnavailable` | Packaged `config.schema.json` missing, symlinked, > 32 KiB, invalid, converted to CRLF, or edited without rebuilding embedded bytes |
-| Process `ready` but instance `init_failed` | Builder map key, request type, `Root`, `Settings`; ephemeral instance carrying `oauth_callback`? Reproduce with `testconfig` |
-| Instance `pending_auth` | Complete host authorization first; check auth generation and callback result (only `onedrive`/`googledrive` have callback creds) |
-| Host reports `ErrPluginUnavailable` | Bare gRPC status without `PluginError` detail? Message > 4 MiB? Services/RPCs mismatch `GetCapabilities`? |
-| `UploadRange` returns `field=fragment_size` | Range exceeds strategy cap (`max(default,min,max)`, unset=0, `0` or >`1 GiB`→`1 GiB`)? Bytes ≠ `end-start+1`? |
-| `IdentityMismatchError` or version unselectable | Check version-level `storage_type`/`transport`, manifest, platform, host range, both protocol versions, and artifact `min_service_version` |
-| Extra path prefix level or object not found | Check `Root`/prefix concatenation count and logical key normalization returned by `Stat` |
-| Windows tests fail with `0xc0000135` | Add FFmpeg DLL directory to current process `PATH` (`CGO_ENABLED=0` plugin builds unaffected) |
-
----
-
-<a id="sec-appendix-c"></a>
-## Appendix C: Storage Driver Pluginization Implementation Flow and Verification Records
-
-- Implementation date: 2026-12-10
-- Current repo: `Lumichera/lumichera_service`
-- Review basis: Storage driver pluginization plan review
-- Synced docs: Expand Manifest Contract, GitHub Registry Integration, Remote Storage: Features & Flows, Remote Storage Config API
-
-This appendix records the full implementation flow, code locations, defect fixes, verification results, and transition constraints for pluginizing remote storage drivers (`webdav`, `s3`, `onedrive`, `googledrive`) in the repo.
-
-> **Historical stage notice**: This appendix records the 2026-12-10 HTTP/REST prototype implementation and verification snapshot. Identifiers such as `/storage/v1/health`, `/storage/v1/instances`, `PluginServer`, and `RunStoragePlugin` are retired historical implementations; current Managed Storage transport has migrated entirely to native gRPC over HTTP/2 + mTLS (`RunManagedPlugin`) as described in [Appendix A](#sec-appendix-a). Refer to Appendix A, Appendix B, and current source code for the active contract.
-
----
-
-<a id="sec-app-c-1"></a>
-### 1. Pre-Implementation Checks and Baseline Confirmation
-
-1. Confirmed immutable contracts and boundaries against the plan and second review round:
-   - Reuse existing `expand` store, Manifest, Catalog, Supervisor, HealthMonitor, RuntimeStore, and revocation infrastructure;
-   - Keep `local` driver permanently built in, sharing the same `storage.Registry` as managed storage plugins;
-   - Permanently retain WebDAV local-directory mode (`LocalPath = true` + merged layout) in the host without importing static remote `driver/webdav`;
-   - Host keeps ownership of `blob`/`cache` routing, logical keys, replica tables, resumable upload session tables, local hot cache/temp files, local thumbnail persistence, and OAuth persistence;
-   - Preserve strict acyclic imports: `service/app/expand` → `core/app` → `config` → `core/storage` → `core/remote` (cross-layer wiring via hooks/interfaces in `src/main.go`);
-   - Retain static remote driver imports in `src/main.go` during transition for per-instance rollback; guard removal with upgrade preflight checks.
-2. Configured Windows FFmpeg / ImageMagick / Vips DLL paths and confirmed existing tests pass across `core/app`, `core/storage`, `config`, `service/app/expand`, `service/storage`, `service/userfile`, etc.
-
----
-
-<a id="sec-app-c-2"></a>
-### 2. Phased Implementation Flow and Code Locations
-
-<a id="sec-app-c-2-1"></a>
-#### 2.1 Phase 1: Protocol Freeze and Expand Framework Integration
-
-1. **New public expand type and Manifest validation**:
-   - Added `TypeStorage PluginType = "Storage"` to `IsPublicExpandType`.
-   - Froze `SupportedStorageProtocolVersion = "1"` and sentinel errors (`ErrStorageProtocolVersionRequired`, `ErrUnsupportedStorageProtocolVersion`, `ErrStorageDriversRequired`, `ErrInvalidStorageDriver`, `ErrStorageModeUnsupported`, `ErrStorageAutoStartRequired`).
-   - Enforced in `ParseManifest` / `CheckCompatibility` / `ToInstance`: `Storage` v1 allows only `mode == "managed"` and `runtime.auto_start == true`, requires valid `storage_protocol_version` and exactly one normalized lowercase `storage_type` (forbidding `"local"` and multiple types `ErrMultipleStorageDrivers`); non-`Storage` extensions cannot declare these fields.
-   - Persisted `storage_type` and `storage_protocol_version` backward-compatibly in Catalog `AppInstance`.
-2. **Store catalog, installer, and probing**:
-   - Added version-level `storage_type` and `storage_protocol_version` to `registryVersion`, `StoreItem`, and `RegistryVersionView`, plus `Registry.InstallableStoragePlugins()`.
-   - Accepted structurally valid future `Storage + external` versions and legacy entries missing storage metadata during sync, marking them `Compatible: false` at selection/preview time.
-   - Installer staging verifies storage metadata matches between catalog and packaged `manifest.json` (`IdentityMismatchError` on mismatch); first-time `Storage` installs stay `activated == false` and do not auto-start, while upgrades preserve `activated == true` and restart.
-   - Rejected manual `/appstore/expand/register` for `Storage`; `Expand.PingStatus` reads each plugin's `health.path` (e.g., `/storage/v1/health`) and `timeout_sec` via `Supervisor.ManifestOf`.
-3. **Frozen storage data-plane protocol and error encoding**:
-   - Shared `storage.ErrThumbTooLarge` (aliased in `driver/s3`).
-   - Defined loopback HTTP data-plane endpoints, `PluginCapabilitiesResponse`, `InstanceInitRequest`/`Response`, `OptionalCapabilities`, in-memory `UploadStrategy.ComputePartSize`, 4D `InstanceDiagnostics`, deferrable sentinels, and `WireError` preserving `errors.Is`.
-
-Code locations:
-- [src/config/plugin.go](https://github.com/Lumichera/lumichera_service/blob/main/src/config/plugin.go)
-- [src/core/app/protocol.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/app/protocol.go), [src/core/app/manifest.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/app/manifest.go), [src/core/app/index.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/app/index.go)
-- [src/service/app/expand/registry_catalog.go](https://github.com/Lumichera/lumichera_service/blob/main/src/service/app/expand/registry_catalog.go), [src/service/app/expand/store.go](https://github.com/Lumichera/lumichera_service/blob/main/src/service/app/expand/store.go), [src/service/app/expand/registry_store.go](https://github.com/Lumichera/lumichera_service/blob/main/src/service/app/expand/registry_store.go), [src/service/app/expand/installer.go](https://github.com/Lumichera/lumichera_service/blob/main/src/service/app/expand/installer.go), [src/service/app/expand/expand.go](https://github.com/Lumichera/lumichera_service/blob/main/src/service/app/expand/expand.go)
-- [src/core/storage/storage.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/storage.go), [src/core/storage/plugin_protocol.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/plugin_protocol.go)
-- Tests: [src/core/app/storage_manifest_test.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/app/storage_manifest_test.go), [src/core/storage/plugin_protocol_test.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/plugin_protocol_test.go), [src/service/app/expand/storage_expand_test.go](https://github.com/Lumichera/lumichera_service/blob/main/src/service/app/expand/storage_expand_test.go)
-
----
-
-<a id="sec-app-c-2-2"></a>
-#### 2.2 Phase 2: Host Proxy, Config Model, Concurrency Coordination, and Scanner Integration
-
-1. **Host proxy and reusable plugin server**:
-   - Implemented `OfflinePluginDriver` (base `Storage` + diagnostics only).
-   - Implemented `PluginProxyCore` (no global `http.Client.Timeout`, `DisableCompression: true`, temp-file staging for unknown-length `Put`, `trackedReadCloser` in-flight counting until `Close()`, `BeginDrain`/`ResumeFromDrain`/`ForceCancel`/`MarkPolicyBlocked`, cursor-paginated `List` early exit, singleflight rebuild on `instance_not_found`).
-   - Implemented 32-combination static wrapper `WrapPluginProxy` matching handshake `optional` snapshot, with zero-RPC `MultipartPartSize`/`FragmentPartSize`.
-   - Implemented reusable authenticated loopback `PluginServer` and standalone process runner `RunStoragePlugin`.
-2. **Registry, config model, and runtime lifecycle coordination**:
-   - `storage.Registry`: added `Options.PluginID`, `SetPluginDriverOpener`, `SwapDriver`, `InstanceDiagnostics`.
-   - `core/config`: added `SetSilent`; `config/storage.go`: added tri-state `PluginID`/`PluginIDSet`, `StorageConfigRevision`, `WithStorageConfigLock`, `UpsertStorageDriverLocked`, `DeleteStorageDriverLocked`, `statebackup` reference protection, and forbidden `plugin_id` binding for `local`/local-dir `webdav`.
-   - `core/app`: added `RuntimeStore.AddChangeListener`, `Supervisor` `StopReason` (`Normal`/`Upgrade`/`Restart`/`Shutdown`/`ForcePolicy`), and `SetPreStopHook`.
-   - `service/app/expand/storage_hooks.go`: `StorageExpandCoordinator` blocks disabling/stopping/uninstalling bound plugins, double-checks driver coverage and protocol compatibility during upgrade/downgrade, drains outside commit lock, and force-stops on policy revocation.
-3. **Admission control, DB reference queries, API, and scanner integration**:
-   - `model/file`: added `QueryDriverDBReferences` and `SampleDriverReadyObjectKeys`, plus `AcquireInstanceWrite` admission hook.
-   - `service/storage`: implemented `AdmissionCoordinator`, `BackendLocation` comparison, `PluginManager`, and ordered lock coordination for `PutDriver`/`DeleteDriver`/`PatchSettings`/`PutRoutes`.
-   - `api/storage` & `controllers/storage`: wired tri-state `PluginID` and `409 Conflict`.
-   - `service/userfile`: added `NotifyStorageDriverReady`, deferred unready targets while preserving open sessions, and wired `streamToTarget` admission control.
-   - Reordered `src/main.go` startup: `WatchStorageConfig()` → `StartRuntime()` & `registry.Start()` → `StartPromoteScanner()`.
-
-Code locations:
-- [src/core/storage/plugin_proxy.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/plugin_proxy.go), [src/core/storage/plugin_server.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/plugin_server.go), [src/core/storage/plugin_runner.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/plugin_runner.go), [src/core/storage/admission.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/admission.go), [src/core/storage/registry.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/registry.go)
-- [src/core/config/core.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/config/core.go), [src/config/storage.go](https://github.com/Lumichera/lumichera_service/blob/main/src/config/storage.go)
-- [src/core/app/runtime.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/app/runtime.go), [src/core/app/supervisor.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/app/supervisor.go), [src/service/app/expand/storage_hooks.go](https://github.com/Lumichera/lumichera_service/blob/main/src/service/app/expand/storage_hooks.go)
-- [src/model/file/driver_refs.go](https://github.com/Lumichera/lumichera_service/blob/main/src/model/file/driver_refs.go), [src/model/file/wrapper.go](https://github.com/Lumichera/lumichera_service/blob/main/src/model/file/wrapper.go), [src/model/file/storage/wrapper.go](https://github.com/Lumichera/lumichera_service/blob/main/src/model/file/storage/wrapper.go), [src/model/file/storage/part/wrapper.go](https://github.com/Lumichera/lumichera_service/blob/main/src/model/file/storage/part/wrapper.go)
-- [src/service/storage/admission.go](https://github.com/Lumichera/lumichera_service/blob/main/src/service/storage/admission.go), [src/service/storage/backend_location.go](https://github.com/Lumichera/lumichera_service/blob/main/src/service/storage/backend_location.go), [src/service/storage/plugin_manager.go](https://github.com/Lumichera/lumichera_service/blob/main/src/service/storage/plugin_manager.go), [src/service/storage/service.go](https://github.com/Lumichera/lumichera_service/blob/main/src/service/storage/service.go)
-- [src/api/storage/form.go](https://github.com/Lumichera/lumichera_service/blob/main/src/api/storage/form.go), [src/api/storage/storage.go](https://github.com/Lumichera/lumichera_service/blob/main/src/api/storage/storage.go), [src/api/storage/callback.go](https://github.com/Lumichera/lumichera_service/blob/main/src/api/storage/callback.go), [src/controllers/storage/storage.go](https://github.com/Lumichera/lumichera_service/blob/main/src/controllers/storage/storage.go)
-- [src/service/userfile/scan.go](https://github.com/Lumichera/lumichera_service/blob/main/src/service/userfile/scan.go), [src/service/userfile/promote.go](https://github.com/Lumichera/lumichera_service/blob/main/src/service/userfile/promote.go), [src/service/userfile/resume.go](https://github.com/Lumichera/lumichera_service/blob/main/src/service/userfile/resume.go), [src/main.go](https://github.com/Lumichera/lumichera_service/blob/main/src/main.go)
-- Tests: [src/core/storage/plugin_proxy_test.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/plugin_proxy_test.go), [src/service/storage/plugin_coord_test.go](https://github.com/Lumichera/lumichera_service/blob/main/src/service/storage/plugin_coord_test.go), [src/service/userfile/plugin_promote_test.go](https://github.com/Lumichera/lumichera_service/blob/main/src/service/userfile/plugin_promote_test.go)
-
----
-
-<a id="sec-app-c-2-3"></a>
-#### 2.3 Phase 3: WebDAV Managed Plugin Pilot and Host Local-Directory Adapter
-
-1. Landed [src/core/storage/webdav_local.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/webdav_local.go) preserving local-directory WebDAV mapping without importing static remote `driver/webdav`.
-2. Delivered [src/cmd/storage-plugin-webdav/main.go](https://github.com/Lumichera/lumichera_service/blob/main/src/cmd/storage-plugin-webdav/main.go) and [plugins/storage/webdav/manifest.json](https://github.com/Lumichera/lumichera_service/blob/main/plugins/storage/webdav/manifest.json).
-3. Fixed missing `d.pathPrefix()` on non-recursive `List` (`Recursive: false`) in [src/core/storage/driver/webdav/webdav.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/driver/webdav/webdav.go).
-
-Tests: [src/core/storage/webdav_local_test.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/webdav_local_test.go), [src/core/storage/driver/webdav/plugin_e2e_test.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/driver/webdav/plugin_e2e_test.go)
-
----
-
-<a id="sec-app-c-2-4"></a>
-#### 2.4 Phase 4: S3 Managed Plugin and Qiniu Render Fix
-
-1. Fixed double prefixing in `rejectIfTooLargeForRender` in [src/core/storage/driver/s3/render.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/driver/s3/render.go) by passing the logical `key` to `d.Stat`.
-2. Added `RenderThumbEnabled()` and `DefaultMultipartStrategy()` to S3 driver so `ThumbRenderer` is exposed only when enabled.
-3. Delivered [src/cmd/storage-plugin-s3/main.go](https://github.com/Lumichera/lumichera_service/blob/main/src/cmd/storage-plugin-s3/main.go) and [plugins/storage/s3/manifest.json](https://github.com/Lumichera/lumichera_service/blob/main/plugins/storage/s3/manifest.json).
-
-Test: [src/core/storage/driver/s3/plugin_e2e_test.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/driver/s3/plugin_e2e_test.go)
-
----
-
-<a id="sec-app-c-2-5"></a>
-#### 2.5 Phase 5: OneDrive / Google Drive OAuth Loopback Writeback and Plugin Delivery
-
-1. **Plugin writeback helper**: [src/core/storage/plugin_oauth.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/plugin_oauth.go) (`PluginOAuthWriteback`) implementing persist-before-publish, idempotent retries with shared `update_id`, and host push generation advancement.
-2. **Host OAuth coordinator**: [src/service/storage/oauth_coordinator.go](https://github.com/Lumichera/lumichera_service/blob/main/src/service/storage/oauth_coordinator.go) (`OAuthCoordinator`) verifying identity/generation fields, serializing per-instance silent writebacks, supporting idempotent replay and active pushes, and providing `RefreshForCandidateSwitch` without leaking live `refresh_token` to ephemeral probes.
-3. **Driver adapters and standalone plugins**: unified `expiresin`/`expires_in` and `acquiredat`/`acquired_at` parsing, implemented `NewForPlugin`/`FragmentStrategy`/`ApplyOAuthUpdate`, and delivered `storage-plugin-onedrive` and `storage-plugin-googledrive`.
-
-Code locations:
-- [src/core/storage/plugin_oauth.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/plugin_oauth.go), [src/service/storage/oauth_coordinator.go](https://github.com/Lumichera/lumichera_service/blob/main/src/service/storage/oauth_coordinator.go), [src/service/storage/oauth.go](https://github.com/Lumichera/lumichera_service/blob/main/src/service/storage/oauth.go)
-- [src/core/storage/driver/onedrive/config.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/driver/onedrive/config.go), [refresh.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/driver/onedrive/refresh.go), [onedrive.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/driver/onedrive/onedrive.go)
-- [src/core/storage/driver/googledrive/config.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/driver/googledrive/config.go), [refresh.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/driver/googledrive/refresh.go), [drive.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/driver/googledrive/drive.go)
-- [src/service/drive/onedrive/oauth.go](https://github.com/Lumichera/lumichera_service/blob/main/src/service/drive/onedrive/oauth.go), [src/service/drive/google/oauth.go](https://github.com/Lumichera/lumichera_service/blob/main/src/service/drive/google/oauth.go)
-- Tests: [src/service/storage/oauth_coordinator_test.go](https://github.com/Lumichera/lumichera_service/blob/main/src/service/storage/oauth_coordinator_test.go), [src/core/storage/driver/onedrive/plugin_e2e_test.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/driver/onedrive/plugin_e2e_test.go), [src/core/storage/driver/googledrive/plugin_e2e_test.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/driver/googledrive/plugin_e2e_test.go)
-
----
-
-<a id="sec-app-c-2-6"></a>
-#### 2.6 Phase 6: Compatibility Rollback Drills, Upgrade Preflight, and Doc Sync
-
-1. **Upgrade preflight**: [src/service/storage/preflight.go](https://github.com/Lumichera/lumichera_service/blob/main/src/service/storage/preflight.go) provides `CheckStaticRemoteDriversMigrated` and `PreflightCheckStaticRemoteMigration`, exempting `local` and local-directory `webdav`, returning `*StaticRemoteDriversUnmigratedError` when unmigrated static remote instances remain.
-2. **Compatibility, switch, rollback, and replica fallback drills**: [src/service/storage/compat_drill_test.go](https://github.com/Lumichera/lumichera_service/blob/main/src/service/storage/compat_drill_test.go).
-3. **Four historical docs synced** (now consolidated into this guide): `docs/expand-manifest-spec.md`, `docs/github-registry-integration.md`, `docs/remote-storage.md`, `docs/storage-config-api.md`.
-
----
-
-<a id="sec-app-c-3"></a>
-### 3. Issues Found and Fixed During Implementation
-
-1. **WebDAV non-recursive `List` missing prefix**: fixed in `driver/webdav/webdav.go` to prepend `d.pathPrefix()` consistently.
-2. **S3 Qiniu thumbnail size precheck double prefix**: fixed in `driver/s3/render.go` to pass logical `key` to `d.Stat`.
-3. **Standalone plugin zero-CGO isolation**: main program links CGO libs (FFmpeg/ImageMagick/Vips); all four `src/cmd/storage-plugin-*` build cleanly with `CGO_ENABLED=0`.
-
-<a id="sec-app-c-3-1"></a>
-#### 3.1 Review Round 1 (5 P1 Fixes)
-
-1. **Eliminated deadlock between OAuth writeback and config reload**: made `storageOAuthTokenLock` a leaf lock and added deferred notify (`WithStorageConfigLockDeferredNotify`, `NotifyChanged`, `SetStorage*Silent`). Regression: `TestP1_OAuthWritebackAndConfigReloadNoDeadlock`.
-2. **CAS publishing on runtime reconcile and stale handle cleanup**: added `SwapDriverCAS`, `AdvanceBindingGeneration`, and `RevokeCallbackHandle`. Regression: `TestP1_StaleReconcileDoesNotOverwriteSwitchOrRollback`.
-3. **Unified write drain and open upload session verification on rebind**: added `MarkSwitching`/`ClearSwitching`/`IsSwitching` and `ListDriverOpenUploadSessions`. Regression: `TestP1_SwitchDrainsBusinessWritesAndChecksOpenSessions`.
-4. **`Force=true` keeps candidate instance init check mandatory**: added `validateCandidateInstanceInit`, skipping only remote connectivity probe. Regression: `TestP1_ForceTrueRejectsFailedInstanceInitAndPreservesPendingOAuth`.
-5. **Unified resume after abort following drain**: added `defer` calling `ResumePluginInstances` verifying policy and `RuntimeGeneration`. Regressions: `TestP1_UpgradeAbortAfterDrainResumesOldProxy`, `TestP1_ResumePluginInstancesChecksPolicyAndGeneration`.
-
-<a id="sec-app-c-3-2"></a>
-#### 3.2 Review Round 2 (4 P1 + 2 P2 Fixes, `p2_round2_fixes_test.go`)
-
-1. **P1 #1 Candidate generation pinned end-to-end**: `OpenCandidateDriverPinned` rejects with `409 PluginGenerationChanged` if generation switches before commit (`TestR2_P1_CandidateGenerationSwitchBlocksForceCommit`).
-2. **P1 #2 Nested model commits reuse outer `WriteLease`**: wired through `model/file` and `service/userfile` (`TestR2_P1_AdmittedWriteNestedCommitAllowedWhileNewWritesBlocked`).
-3. **P1 #3 Full paginated verification of open upload sessions**: `ForEachDriverOpenUploadSessions` removes the 20-item cap and covers `false` and `committing` (`TestR2_P1_SwitchVerifiesOpenSessionsBeyond20AndCommitting`).
-4. **P1 #4 Two-phase OAuth leases (`pendingLeases` vs `activeLease`)**: `PrepareCallbackConfig` / `ActivateCallbackLease` / `DiscardCallbackLease` (`TestR2_P1_UnpublishedOrFailedOAuthHandlePreservesActiveLease`).
-5. **P2 #5 Decoupled structural config revision from silent OAuth token writes** (`TestR2_P2_OfflineOAuthRollbackSucceedsInSingleCallAfterHostRefresh`).
-6. **P2 #6 Full upfront validation in `PatchSettings`** before writing any field (`TestR2_P2_PatchSettingsValidationFailureLeavesDiskAndRuntimeUnchanged`).
-
-<a id="sec-app-c-3-3"></a>
-#### 3.3 Review Round 3 (4 P1 + 1 P2 Fixes)
-
-1. **P1 #1 All `PutDriver` commits recheck config revision and `PluginID`** (`TestR3_P1_ConcurrentEditRejectedAfterSwitchBinding`, [p3_round3_fixes_test.go](https://github.com/Lumichera/lumichera_service/blob/main/src/service/storage/p3_round3_fixes_test.go)).
-2. **P1 #2 Atomic `token_version` check on replacement OAuth handle activation** via `TryActivateCallbackLease` (`TestR3_P1_ReplacementOAuthHandleDetectsTokenRotationAndResyncs`).
-3. **P1 #3 Keyset cursor pagination (`id > afterID`)** replacing `LIMIT/OFFSET` (`TestR3_P1_RealSQLOpenSessionCursorSkipsNothingOnConcurrentDeleteAndComplete`, [driver_refs_test.go](https://github.com/Lumichera/lumichera_service/blob/main/src/model/file/driver_refs_test.go)).
-4. **P1 #4 Promote re-resolves live driver after acquiring `WriteLease`** (`TestR3_P1_PromoteReResolvesLiveDriverAfterWriteLease`, [plugin_promote_test.go](https://github.com/Lumichera/lumichera_service/blob/main/src/service/userfile/plugin_promote_test.go)).
-5. **P2 #5 Single-snapshot atomic persistence in `PatchSettings`** (including `statebackup`) via `MergeAndSaveAtomic` (`TestR3_P2_PatchSettingsSaveFailureRollsBackBothDiskAndMemory`).
-
-<a id="sec-app-c-3-4"></a>
-#### 3.4 Review Round 4 Fixes
-
-- OAuth instance init re-reads saved token under the writeback lock and issues matching generation/version; RPC runs unlocked and rejects stale replacement handles on activation.
-- Normal and batch TOML saves share the storage lock, serializing snapshot build, disk write, and in-memory publish.
-- After rebind closes write admission, new promote tasks defer on draining state; admin API maps the same admission error to `409 Conflict`.
-
-<a id="sec-app-c-3-5"></a>
-#### 3.5 Review Round 5 Fixes
-
-- Coordinated user OAuth clear, re-auth persistence, and plugin callback writebacks under the same per-instance OAuth lock (`ClearStorageOAuthTokenDeferredNotify`, `ClearOAuthWith`, `CommitOAuthReauthorized`). Regressions in [p5_round5_fixes_test.go](https://github.com/Lumichera/lumichera_service/blob/main/src/service/storage/p5_round5_fixes_test.go).
-- Validated binding/auth/runtime generations and persisted config in `reinitInstanceFromHost` before activating leases or publishing endpoints; rejected endpoint overwrites on closed/policy-blocked proxies in `UpdateEndpoint`.
-
-<a id="sec-app-c-3-6"></a>
-#### 3.6 Review Round 6 Fixes
-
-- Blocked old proxy immediately via `MarkAuthOffline` on `CommitOAuthReauthorized`, recovering only when `PushOAuthUpdate` succeeds (or after `ReconcileDriver` rebuild), with `RetryOAuthPush` recovery. Regression in [p6_round6_fixes_test.go](https://github.com/Lumichera/lumichera_service/blob/main/src/service/storage/p6_round6_fixes_test.go).
-- Enforced monotonic `(auth_generation, token_version)` checks across `TryAdvanceFromHostPush`, `IsStaleOAuthPush`, OneDrive, Google Drive, and host `pushMu` serialization.
-
-<a id="sec-app-c-3-7"></a>
-#### 3.7 Review Round 7 Fixes
-
-- Strict gate/generation comparison in `PluginProxyCore.UpdateEndpoint` and `reinitOnce`, plus `MarkBindingSuperseded` in `AdvanceBindingGeneration` ([p7_round7_fixes_test.go](https://github.com/Lumichera/lumichera_service/blob/main/src/service/storage/p7_round7_fixes_test.go)).
-- Prevented late OAuth push success from overwriting runtime offline states in `PushOAuthUpdate`.
-- Added deduplicated, backoff-controlled `scheduleRetryOAuthPush` automatic retry and manual `RetryOAuthPush` trigger in `Service.TestDriver`.
-
-<a id="sec-app-c-3-8"></a>
-#### 3.8 Review Round 8 Fixes
-
-- Added persistent `bindingSuperseded` flag on `PluginProxyCore` so late OAuth push successes can never re-enable superseded bindings ([p8_round8_fixes_test.go](https://github.com/Lumichera/lumichera_service/blob/main/src/service/storage/p8_round8_fixes_test.go)).
-
-<a id="sec-app-c-3-9"></a>
-#### 3.9 Review Round 9 Fixes
-
-- Decoupled `Registry.Reload` candidate preparation from publication via two-phase commit/rollback (`PluginReloadLifecycle` `Begin`/`Commit`/`Abort` and `reloadMu`) ([p9_round9_fixes_test.go](https://github.com/Lumichera/lumichera_service/blob/main/src/service/storage/p9_round9_fixes_test.go)).
-
-<a id="sec-app-c-3-10"></a>
-#### 3.10 Review Round 10 Fixes
-
-- Added candidate runtime and policy re-verification at the commit boundary in `PluginManager.commitCandidates`, plus post-publish check closing the window with async `OnRuntimeChanged` ([p10_round10_fixes_test.go](https://github.com/Lumichera/lumichera_service/blob/main/src/service/storage/p10_round10_fixes_test.go)).
-
-<a id="sec-app-c-3-11"></a>
-#### 3.11 Review Round 11 Fixes
-
-- Extended binding/auth/runtime/config commit checks to offline candidates (`PendingAuth`, `Starting`/`Offline`, `InitFailed`) using `canPreserveExistingLiveProxy` ([p11_round11_fixes_test.go](https://github.com/Lumichera/lumichera_service/blob/main/src/service/storage/p11_round11_fixes_test.go)).
-
-<a id="sec-app-c-3-12"></a>
-#### 3.12 Review Round 12 Fixes
-
-- Fixed `Registry.Reload`, `SwapDriver`, and `SwapDriverCAS` retiring drivers still referenced in the new table by adding `isDriverReferencedIn` / `sameDriverInstance` and rechecking before closing in `sweepRetiredLocked` ([p12_round12_fixes_test.go](https://github.com/Lumichera/lumichera_service/blob/main/src/service/storage/p12_round12_fixes_test.go)).
-
----
-
-<a id="sec-app-c-4"></a>
-### 4. Verification Records and Results
-
-#### 4.1 Historical Implementation Verification Record
-
-- Date: 2026-12-10
-- Git commit: `d0efaf88bb57542250f035024adc14a1b4bdba30` (dirty workspace during implementation)
-- Host version: `src/version/version.go` default `1.4.0`; target first Managed gRPC host version `1.5.0` (`ManagedFirstGRPCHostVersion`)
-- Platform: Windows AMD64, Go 1.26 (`src/go.mod` declares `go 1.26.0`), PowerShell
-- Note: Historical records below were **not re-run during the 2026-12-16 guide review**.
-
-| Check | Command / Scope | Result |
-|---|---|---|
-| Full workspace build | `go build ./...` in `src/` | Passed (exit 0) |
-| Standalone plugins `windows/amd64` build & self-check | `$env:CGO_ENABLED = '0'; go build ...` + `--check` (`webdav`/`s3`/`onedrive`/`googledrive`) | All passed (`storage_protocol=1`) |
-| Standalone plugins `linux/amd64` cross-compile | `$env:CGO_ENABLED = '0'; $env:GOOS = 'linux'; $env:GOARCH = 'amd64'; go build ...` | All passed |
-| 4 release manifests validation | `TestShippedStoragePluginManifestsAreValid` | All passed |
-| Unit & cross-process integration tests | `go test -count=1 ./core/app/... ./core/storage/... ./config/... ./model/file/... ./service/app/expand/... ./service/storage/... ./service/userfile/... ./service/thumb/... ./service/drive/... ./controllers/storage/... ./api/storage/...` | All passed (0 failures) |
-
-#### 4.2 Current Version Acceptance Records (Post 2026-12-16 Review)
-
-The 2026-12-16 guide review did not re-run deployments, model loading, or full E2E tests. Pending items:
-
-| Item | Status | Recording Requirement |
-|---|---|---|
-| Managed WebDAV full integration | Not executed | Record date, Git commit, host version, platform, Go version, cwd, expected vs actual |
-| External image-text vector full integration | Not executed | Record package source, plugin ID, enabled state, real business call & result |
-| Plugin-only driver rollback restriction | Not executed | Verify explicit `PluginID=` is rejected keeping binding; compatible plugin version restores R/W |
-| Guide links & JSON examples check | Done (2026-12-16 static check) | Local Markdown links and anchors valid; 11 JSON blocks parse cleanly |
-| Reference client unregister route fix (separate code item) | Not executed | Update `plugins/ai/service_register.py` `unregister()` from `DELETE /appstore/expand/register` to `POST /appstore/expand/register/delete` |
-
----
-
-<a id="sec-app-c-5"></a>
-### 5. Transition Retentions and Next Release Steps
-
-1. **Retained static remote implementations**: `src/main.go` keeps static imports for `webdav`, `s3`, `onedrive`, and `googledrive` for canary switching and rollback.
-2. **Before removing static remote imports**:
-   - Package, sign, and publish all four plugin binaries + manifests to GitHub Registry (`storage_type` and `storage_protocol_version: "1"` in `catalog.json`);
-   - Wire `service/storage.PreflightCheckStaticRemoteMigration()` into upgrade entrypoints to block upgrades while unbound static remote instances remain;
-   - Keep built-in `local` and [src/core/storage/webdav_local.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/webdav_local.go).
-3. **Certified platform scope**: officially `windows/amd64` only; add other platforms like Linux only after verifying end-to-end process-tree cleanup (including abnormal host exit).
-
----
-
-<a id="sec-appendix-d"></a>
-## Appendix D: External Image-Text Vector Registration Package
-
-<a id="sec-appendix-d-1"></a>
-### D.1 Registration Package Description (README)
-
-<a id="sec-app-d1-title"></a>
+<a id="sec-app-b1-title"></a>
 #### Image-Text to Vector (`lumichera_plugin_imgtext_to_vector`) External Registration Package
 
 Minimal `external` registration package for Lumichera / `lumichera_service`, declaring extension identity and deployment instructions only—no Python/Go source, runtime, model weights, or credentials included.
 
-<a id="sec-app-d1-h1"></a>
+<a id="sec-app-b1-h1"></a>
 ##### Plugin Identity (Single Source of Truth: `manifest.json`)
 
 | Field | Value |
@@ -3117,24 +2497,24 @@ Minimal `external` registration package for Lumichera / `lumichera_service`, dec
 | `protocol_version` | `"1"` |
 | `health.path` | `/model/status` |
 
-<a id="sec-app-d1-h2"></a>
+<a id="sec-app-b1-h2"></a>
 ##### Architecture
 
 - **Registration package**: supplies extension metadata, icon, and deployment docs; formal builds include the [Apache-2.0 License](https://github.com/Lumichera/lumichera_service/tree/main/src/app/expand/lumichera_plugin_imgtext_to_vector/LICENSE) via `--include-license`.
-- **Standalone inference service**: Python Chinese-CLIP service and Go management panel are installed, started, and maintained by the deployer from a separate repo; see [DEPLOYMENT.md](#sec-appendix-d-2).
+- **Standalone inference service**: Python Chinese-CLIP service and Go management panel are installed, started, and maintained by the deployer from a separate repo; see [B.2 Standalone Deployment Guide](#sec-appendix-b-2).
 - **Mandatory auth & recoverable failures**: requires `Authorization: Bearer <token>`; keeps listening with `status: "failed"` on model load failure and recovers to `ready` via `POST /model/load`.
 
-<a id="sec-app-d1-h3"></a>
+<a id="sec-app-b1-h3"></a>
 ##### Compatibility Statement
 
 > Current build is a **Candidate**. Do not declare untested platform or host-version compatibility before completing real installation, registration, reconnect, Token/URL rotation, offline real-model load, and rollback acceptance on the target Lumichera host version.
 
 ---
 
-<a id="sec-appendix-d-2"></a>
-### D.2 Standalone Deployment Guide
+<a id="sec-appendix-b-2"></a>
+### B.2 Standalone Deployment Guide
 
-<a id="sec-app-d2-title"></a>
+<a id="sec-app-b2-title"></a>
 #### Standalone Deployment Guide for Image-Text to Vector External Service
 
 Explains how to deploy, verify, and register `lumichera_plugin_imgtext_to_vector` (`type=ImageTextToVector`, `mode=external`, `protocol_version="1"`).
@@ -3145,7 +2525,7 @@ Explains how to deploy, verify, and register `lumichera_plugin_imgtext_to_vector
 
 ---
 
-<a id="sec-app-d2-h1"></a>
+<a id="sec-app-b2-h1"></a>
 ##### 1. Deployment Boundaries
 
 - Lumichera host installs only the minimal `external` registration ZIP (`manifest.json`, `icon.png`, `README.md`, `DEPLOYMENT.md`, and optionally `LICENSE`).
@@ -3154,7 +2534,7 @@ Explains how to deploy, verify, and register `lumichera_plugin_imgtext_to_vector
 
 ---
 
-<a id="sec-app-d2-h2"></a>
+<a id="sec-app-b2-h2"></a>
 ##### 2. Controlled Local Model Directory and `models.json`
 
 The inference service accepts only preconfigured model aliases—never arbitrary filesystem paths or remote downloads at load time.
@@ -3176,14 +2556,14 @@ Prepare a controlled model root (e.g., `./models/`) and `models.json`:
 }
 ```
 
-<a id="sec-app-d2-h3"></a>
+<a id="sec-app-b2-h3"></a>
 ###### Selecting and Switching Models in the Management Panel
 
 Save the model mapping config in the panel, select an alias from the dropdown, and click "Save Deployment Config" to set it as the auto-load target on next startup.
 
 While running, select a model and click "Load Selected Model" (or "Restart and Load Selected Model" if one is already loaded). Switching briefly interrupts inference and applies only to the current run; digest/version overrides may be supplied in the panel.
 
-<a id="sec-app-d2-h4"></a>
+<a id="sec-app-b2-h4"></a>
 ###### Model Directory Layout Requirements
 
 1. `local_dir` and `weight_file` must be relative paths; no `..`, absolute paths, or symlink escapes.
@@ -3194,7 +2574,7 @@ While running, select a model and click "Load Selected Model" (or "Restart and L
 
 ---
 
-<a id="sec-app-d2-h5"></a>
+<a id="sec-app-b2-h5"></a>
 ##### 3. Keep the Three SHA-256 Types Strictly Separate
 
 | Digest Field | Object Verified | Purpose |
@@ -3207,10 +2587,10 @@ Never substitute one digest type for another.
 
 ---
 
-<a id="sec-app-d2-h6"></a>
+<a id="sec-app-b2-h6"></a>
 ##### 4. Install and Start the Python Service Independently
 
-<a id="sec-app-d2-h7"></a>
+<a id="sec-app-b2-h7"></a>
 ###### 4.1 Prepare Python Environment (Python 3.10–3.13)
 
 ```bash
@@ -3218,7 +2598,7 @@ python setup_env.py --device auto
 python setup_env.py --check
 ```
 
-<a id="sec-app-d2-h8"></a>
+<a id="sec-app-b2-h8"></a>
 ###### 4.2 Start the External Inference Service
 
 `--token` is required (empty token fails immediately; only `--check-env` is exempt):
@@ -3239,7 +2619,7 @@ python bootstrap.py \
 
 ---
 
-<a id="sec-app-d2-h9"></a>
+<a id="sec-app-b2-h9"></a>
 ##### 5. Manage Registration Lifecycle with the Go Panel
 
 ```bash
@@ -3256,7 +2636,7 @@ go run . --listen 127.0.0.1:18090 --config panel-config.json --pkg-dir src
 
 ---
 
-<a id="sec-app-d2-h10"></a>
+<a id="sec-app-b2-h10"></a>
 ##### 6. Upgrade, Migration, and Rollback
 
 Migrating from old `managed` mode to same-ID `external` mode is a breaking change requiring strict preconditions (host and Registry approval, unused new SemVer, backup and rollback drill).

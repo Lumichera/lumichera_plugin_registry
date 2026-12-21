@@ -7,9 +7,9 @@
 
 ### 按角色快速导航
 
-- **只想开发一个 Go 存储插件**：看 [第 1–3 章](#sec-1) + [附录 B（操作手册）](#sec-appendix-b)；需要查底层协议细节时再翻 [附录 A](#sec-appendix-a)。
-- **只想接入一个外部 AI / 地理 HTTP 服务**：看 [第 1、2、4、5、7 章](#sec-1) 即可，附录 A–C 可跳过。
-- **只想部署现成的图文向量登记包**：看 [第 4.2 节](#sec-4-2) + [附录 C](#sec-appendix-d)。
+- **只想开发一个 Go 存储插件**：看 [第 1–3 章](#sec-1)；需要查完整协议契约、配置 Schema、错误模型与 OAuth 写回时再翻 [附录 A](#sec-appendix-a)。
+- **只想接入一个外部 AI / 地理 HTTP 服务**：看 [第 1、2、4、5、7 章](#sec-1) 即可，附录 A–B 可跳过。
+- **只想部署现成的图文向量登记包**：看 [第 4.2 节](#sec-4-2) + [附录 B](#sec-appendix-b)。
 - **准备打包并发布插件到官方目录**：看 [第 2 章](#sec-2)、[第 6 章](#sec-6) 和 [第 8 章（发布验收）](#sec-8-sub5)；运维审批、撤销与签名发布见[官方目录日常运维手册](https://github.com/Lumichera/lumichera_plugin_registry/blob/main/docs/operations.md)。
 
 ### 高频术语大白话
@@ -23,7 +23,7 @@
 | **启动帧（Bootstrap Frame）** | 宿主拉起托管存储插件后，通过标准输入（stdin）悄悄塞给它的加密配置（含临时证书和会话密钥），避免密钥暴露在命令行里 |
 | **熔断（`circuit_open`）** | 托管插件在 5 分钟内连续崩溃 5 次时，宿主暂停自动重启以防拖垮系统，修好后由管理员手动重启即可恢复 |
 
-> **文档维护约定**：正文保留最短接入流程；附录 A 集中维护存储协议、参数、退出码和错误语义；附录 B 提供可复制的操作步骤。正文与附录 B 引用具体约束时以附录 A 为准；文档与源码冲突时以当前源码为准。
+> **文档维护约定**：正文保留最短接入流程与可复制的调试示例；附录 A 集中维护托管存储插件的协议契约、配置 Schema、参数、退出码、错误语义与升级约束；附录 B 说明外部图文向量登记包与独立部署。正文引用存储插件细节时以附录 A 为准；文档与源码冲突时以当前源码为准。
 
 ---
 
@@ -90,17 +90,9 @@
   - [15. 禁止事项速查](#sec-app-a-15)
   - [附表 A-1：现有托管存储插件与入口对照](#sec-app-a-appendix-a)
   - [附表 A-2：跨语言实现策略与检查表](#sec-app-a-appendix-b)
-- [附录 B：存储插件开发指南（操作手册）](#sec-appendix-b)
-  - [1. 先确定插件边界](#sec-app-b-1)
-  - [2. 构建并验证参考插件](#sec-app-b-2)
-  - [3. 创建自己的 Go 插件](#sec-app-b-3)
-  - [4. 调试存储协议 v1（gRPC）](#sec-app-b-4)
-  - [5. 按需增加能力](#sec-app-b-5)
-  - [6. 发布、启用和绑定](#sec-app-b-6)
-  - [7. 验收与排错](#sec-app-b-7)
-- [附录 C：外部图文向量登记包说明](#sec-appendix-d)
-  - [C.1 登记包说明（README）](#sec-appendix-d-1)
-  - [C.2 独立部署指南](#sec-appendix-d-2)
+- [附录 B：外部图文向量登记包说明](#sec-appendix-b)
+  - [B.1 登记包说明（README）](#sec-appendix-b-1)
+  - [B.2 独立部署指南](#sec-appendix-b-2)
 
 <a id="sec-1"></a>
 ## 1. 插件形式总览
@@ -438,7 +430,7 @@ sequenceDiagram
 <a id="sec-3-5"></a>
 ### 3.5 本地开发与联调
 
-1. 在独立的 WebDAV 插件仓库[构建与自检](#sec-app-b-2)，或取得与宿主平台匹配的 WebDAV ZIP 制品。
+1. 在[独立 WebDAV 插件仓库](#sec-app-a-appendix-a)根目录运行 `.\build.ps1` 构建并自检（自动执行驱动测试、编译插件、验证真实子进程握手与 `--check`，并将含 `manifest.json`、`config.schema.json` 与 `storage-plugin-webdav.exe` 的 ZIP 及 SHA-256 写入 `dist/`），或按[构建与自检说明](#sec-app-a-12-1)手工构建，或直接取得与宿主平台匹配的 WebDAV ZIP 制品。
 2. 确认宿主的 `<app_dir>`（`[plugin].app_dir`，默认是实际运行工作目录下的 `./app`）。将包内 `manifest.json`、`config.schema.json` 和可执行文件解包到 `<app_dir>/expand/lumichera_storage_webdav/`。目录名与清单中的 `id` 一致。
 3. 重启宿主，让宿主扫描并导入该目录。
 
@@ -1108,7 +1100,7 @@ Registry 准入、TUF 签名、升级回滚和错误码的完整细节见[附录
 | 托管插件启动状态 `incompatible_host` / 日志 `service version ... is lower than required min ...` | 宿主版本低于插件 `compatibility.min_service_version`（Managed gRPC 要求 `>= 1.5.0`）；当前源码默认 `version.Version = "1.5.0"` | 当前源码直接构建即可；若实际运行宿主版本低于插件要求，升级宿主，或按 §3.5 用 `-ldflags` 注入足够高的版本后重启 |
 | 安装/启动返回 `ErrTransportRequired` / `ErrLegacyManagedArg` / `ErrManagedMinVersionRequired` | `transport` 是否为 `grpc/1/mtls`；`args` 是否含 `--bootstrap-stdin` 与 `${PORT}`；是否残留 `health.path`、`--token`、`--service-url`；`min_service_version >= 1.5.0` | 按第 3.2 节修正插件清单 |
 | 托管插件预检成功但启动失败或 30 秒后退出 | 是否用 `RunManagedPlugin`；是否缺少 `--bootstrap-stdin`；是否监听 `127.0.0.1:<port>`；是否在 30 秒内读取首帧 | 查看 `/appstore/expand/logs/:id` 与退出码；用进程启动帧测试复现 |
-| 状态 `handshake_failed` | `PluginControl.Describe` 身份/版本/type/transport 是否匹配；`grpc.health.v1.Health` 是否 SERVING；必需服务是否已注册；`StorageInstance.GetCapabilities` 的 `drivers` 与 `config_schema_version`/`config_schema_sha256` 是否匹配 | 修正插件 `NewGRPCPluginServer` 配置与插件清单，确保编译期内嵌 Schema 字节与包内文件完全一致（注意 LF 换行），不要自制 HTTP 健康路径 |
+| 状态 `handshake_failed` | `PluginControl.Describe` 身份/版本/type/transport 是否匹配；`grpc.health.v1.Health` 是否 SERVING；必需服务是否已注册；`StorageInstance.GetCapabilities` 的 `storage_type`、`config_schema_version`/`config_schema_sha256` 是否匹配，以及声明 `oauth_provider=true` 时会话是否开启 OAuth 回调 | 修正插件 `NewGRPCPluginServer` 配置与插件清单，确保编译期内嵌 Schema 字节与包内文件完全一致（注意 LF 换行），不要自制 HTTP 健康路径 |
 | 状态 `config_schema_invalid` / `config_schema_mismatch` 或接口报 `503 SchemaUnavailable` / `SchemaDigestMismatch` | 包内 `config.schema.json` 缺失、为符号链接、体积超 32 KiB、JSON 非法，或磁盘文件在安装后被修改/转为 CRLF 导致与 Catalog 摘要不一致 | 恢复与二进制一致的 UTF-8 LF 原版 `config.schema.json`，或重新打包并重启/升级；禁止仅修改磁盘文件而不重编二进制 |
 | 状态 `preflight_failed` | `runtime.env_type` / `runtime.command` 解析；`required_files` 是否存在；`check_args` 是否 5 秒内以 0 退出 | 修改插件清单或包文件；先单独执行 `--check` 验证 |
 | `process_exited` 后不断重试 | 运行期 panic、日志、配置/远端连接；5 分钟内失败次数 | 修复后调用 `POST /appstore/expand/restart` 重置熔断 |
@@ -1146,9 +1138,9 @@ Registry 准入、TUF 签名、升级回滚和错误码的完整细节见[附录
 - [ ] 声明 `config_schema` 时，`config.schema.json` 使用 UTF-8 LF 编码、体积 ≤ 32 KiB、已列入 `runtime.required_files`，与二进制编译期内嵌字节 SHA-256 一致，且正确声明 `secret` / `managed` 与 `location_role`
 - [ ] `runtime.env_type`、`command`、`required_files` 可被预检解析
 - [ ] 首帧 30 秒内读取，后续启动帧轮换可处理；进程退出/管道异常触发停机
-- [ ] gRPC 必需服务与 `Describe` 身份/版本/drivers 全部匹配
+- [ ] gRPC 必需服务、`Describe` 身份/版本与 `GetCapabilities` 的 `storage_type` 全部匹配
 - [ ] mTLS、会话令牌、4 MiB 消息上限、流式分片与错误详情符合规范
-- [ ] 同一插件绑定两个实例互不影响；对象读写、区间读、删除、续传/OAuth（如支持）通过 E2E
+- [ ] 同一插件绑定两个实例使用相同 key 写入不同内容互不影响，且同名 `testconfig` 不替换线上实例；空对象、未知长度、区间读、特殊字符 key、单对象删除、读写取消与续传/OAuth（如支持）均通过 E2E
 - [ ] 日志不泄露密钥/证书；业务数据只写 `LUMICHERA_PLUGIN_DATA_DIR`
 
 <a id="sec-8-sub3"></a>
@@ -1187,9 +1179,9 @@ Registry 准入、TUF 签名、升级回滚和错误码的完整细节见[附录
 <a id="sec-9"></a>
 ## 9. 参考资料
 
-- [存储插件开发与接入规范](#sec-appendix-a)
-- [存储插件开发指南（操作手册）](#sec-appendix-b)
+- [存储插件开发与接入规范（附录 A）](#sec-appendix-a)
 - [存储插件配置 Schema 规范](#sec-app-a-2-3)
+- [外部图文向量登记包说明（附录 B）](#sec-appendix-b)
 - [存储 OAuth 授权前端接入说明](./storage-oauth-frontend-guide.md)
 - [存储配置 Schema 核心包与内置源](../src/core/storageschema)
 - [托管传输与启动帧](../src/core/plugintransport)
@@ -1217,9 +1209,8 @@ Registry 准入、TUF 签名、升级回滚和错误码的完整细节见[附录
 > - 配置 Schema 解析与内置源：[core/storageschema](../src/core/storageschema)
 > - 传输层（mTLS、启动帧、轮换、回调监听器）：[core/plugintransport](../src/core/plugintransport)
 > - 协议定义：[storage.proto](../src/proto/plugin/storage/v1/storage.proto) · [common.proto](../src/proto/plugin/common/v1/common.proto)
-> **配套内容**：[存储插件开发指南（操作手册）](#sec-appendix-b) 已整合为附录 B；其余历史文档未随当前仓库保留。
 
-本文定义**托管存储插件**（`type: "Storage"` + `mode: "managed"` + `transport: grpc/1/mtls`）从零开发、自检、打包、注册、安装到绑定实例的完整契约。所有规则均以当前源码为准；与源码冲突时以源码为准。
+本附录定义**托管存储插件**（`type: "Storage"` + `mode: "managed"` + `transport: grpc/1/mtls`）从零开发、自检、打包、注册、安装到绑定实例的完整契约。所有规则均以当前源码为准；与源码冲突时以源码为准。
 
 > **传输模型已整体换代**：托管插件只提供**原生 gRPC over HTTP/2 + TLS 1.3 双向认证（mTLS）**，不存在 REST/JSON 监听器，也不再使用 `Authorization: Bearer <token>` 或 `/storage/v1/*` 路由。仓库中仍保留的历史 HTTP 原型（`plugin_server.go` 的 `PluginServer`）仅供历史单元测试使用，**不要**据此开发新插件。
 >
@@ -1612,8 +1603,8 @@ ok plugin=<plugin_id> version=<version> storage_protocol=1 transport=grpc/1/mtls
 4. 宿主建立**控制连接与数据连接**（两条独立 mTLS 连接，均携带会话令牌），在 `health.ready_timeout_sec`（缺省 120 秒）内完成：
    * `PluginControl.Describe`：核对 `plugin_id`、`session_id`、`plugin_type`（`Storage`）、`package_version`、`protocol_version`、`storage_protocol_version`、`transport` 字段（`grpc`/`1`/`mtls`），以及必需服务已申报（`StorageInstance`、`StorageObject`、`PluginControl`、`grpc.health.v1.Health`）；
    * `grpc.health.v1.Health.Check`：服务名 `""` 返回 `SERVING`；
-   * `StorageInstance.GetCapabilities`：`storage_protocol_version` 与清单一致，`drivers` 规范化集合等于清单的 `storage_type`（当前恰好一项）。
-5. 握手成功后；若进程在握手完成前提前退出（如端口抢占），宿主最多重试 3 次（间隔 50ms）；其余失败记为 `handshake_failed`。
+   * `StorageInstance.GetCapabilities`：`storage_protocol_version` 与清单一致，`storage_type` 规范化后等于清单的 `storage_type`；声明 `config_schema` 时双向核对 `config_schema_version`/`config_schema_sha256`；声明 `oauth_provider=true` 时确认会话已开启 OAuth 回调通道。
+5. 握手成功后发布 `ready`；若进程在握手完成前提前退出（如端口抢占），宿主最多重试 3 次（间隔 50ms）；其余失败记为 `handshake_failed`。
 
 <a id="sec-app-a-3-5"></a>
 #### 3.5 关闭、崩溃与生命周期
@@ -1664,7 +1655,7 @@ ok plugin=<plugin_id> version=<version> storage_protocol=1 transport=grpc/1/mtls
 
 | 服务 | RPC | 请求 → 响应 | 说明 / 依赖能力 |
 |---|---|---|---|
-| `StorageInstance` | `GetCapabilities` | `GetCapabilitiesRequest` → `GetCapabilitiesResponse` | 插件 ID、版本、`storage_protocol_version`、`drivers`、`driver_caps`；`config_schema_version` / `config_schema_sha256` 已启用双向一致性校验，未声明 Schema 的插件分别返回 `0` / 空字符串 |
+| `StorageInstance` | `GetCapabilities` | `GetCapabilitiesRequest` → `GetCapabilitiesResponse` | 插件 ID、版本、`storage_protocol_version`、`storage_type`、`caps`、`oauth_provider`；`config_schema_version` / `config_schema_sha256` 已启用双向一致性校验，未声明 Schema 的插件分别返回 `0` / 空字符串 |
 | `StorageInstance` | `CreateInstance` | `CreateInstanceRequest` → `CreateInstanceResponse` | 创建实例并返回握手能力快照与分片策略 |
 | `StorageInstance` | `CloseInstance` | `CloseInstanceRequest` → `CloseInstanceResponse` | 释放实例；未知句柄幂等成功 |
 | `StorageInstance` | `CheckInstance` | `CheckInstanceRequest` → `CheckInstanceResponse` | 调用驱动 `Health`，可单独定位远端配置错误 |
@@ -1678,6 +1669,7 @@ ok plugin=<plugin_id> version=<version> storage_protocol=1 transport=grpc/1/mtls
 | `StorageMultipart` | `CreateMultipart` / `UploadPart`(stream) / `ListParts` / `CompleteMultipart` / `AbortMultipart` | 见 §6.2 | 需 `MultipartUploader` |
 | `StorageFragment` | `CreateFragment` / `QueryOffset` / `UploadRange`(stream) / `AbortFragment` | 见 §6.3 | 需 `FragmentUploader` |
 | `StorageOAuth` | `PushTokenUpdate` | `PushTokenUpdateRequest` → `PushTokenUpdateResponse` | 宿主向插件推送 `REFRESH` / `CLEAR` |
+| `StorageOAuthProvider` | `BuildAuthorizeURL` / `ExchangeCode` / `RefreshToken` | 见 `storage.proto` | 可选；无实例场景生成授权地址、换码与刷新，与 `GetCapabilities.oauth_provider=true` 严格成对启用 |
 | `PluginControl` | `Describe` / `GetTransportStatus` / `VerifyTransport` / `Shutdown` | 见 `common.proto` | 进程身份、传输状态、轮换诊断与停机。`VerifyTransport` 在正式服务端固定返回 `verified=false`（仅轮换临时监听器可用） |
 | `grpc.health.v1.Health` | `Check` | `HealthCheckRequest` → `HealthCheckResponse` | 服务名 `""`；`SERVING` / `NOT_SERVING` |
 | `HostOAuth`（监听器在宿主，不在插件进程） | `PersistToken` / `VerifyCallback` | 见 §10 | 插件通过会话专属 mTLS 回调客户端调用宿主共享回调监听器 |
@@ -1701,7 +1693,7 @@ sequenceDiagram
     S->>P: stdin 写入 INIT 启动帧（mTLS 材料/session_token）
     P->>P: NewServerSession → NewGRPCPluginServer → 监听 127.0.0.1:<port>
     S->>P: mTLS Describe / Health.Check(SERVING)
-    S->>P: mTLS GetCapabilities（校验协议版本与 drivers）
+    S->>P: mTLS GetCapabilities（校验协议版本与 storage_type）
     H->>P: mTLS CreateInstance(handle, driver_type, settings…)
     P-->>H: caps / optional / multipart_strategy / fragment_strategy
     H->>R: 发布 PluginProxy（按 optional 选择静态包装器）
@@ -1768,13 +1760,14 @@ services=[...] / session_id
 
 ```text
 plugin_id, version, storage_protocol_version="1",
-drivers=[...], driver_caps={...},
+storage_type, caps, oauth_provider,
 config_schema_version=1, config_schema_sha256="<64-hex-sha256>"
 ```
 
-* `drivers` 排序后必须与清单 `storage_type` 完全一致（当前清单只允许一个类型）。
+* `storage_type` 规范化后必须与清单 `storage_type` 完全一致（旧字段 `drivers`/`driver_caps` 已在 `storage.proto` 中保留移除）。
 * `storage_protocol_version` 必须等于清单声明值（当前仅 `"1"`）。
-* `driver_caps` 为**信息性**字段（能力预览），宿主不会用它替换运行期能力；运行期能力以 `CreateInstanceResponse.caps` 为准。
+* `caps` 为**信息性**静态能力预览，宿主不会用它替换运行期能力；运行期能力以 `CreateInstanceResponse.caps` 为准。
+* `oauth_provider` 为 `true` 时，服务端必须同步注册 `StorageOAuthProvider`（`BuildAuthorizeURL` / `ExchangeCode` / `RefreshToken`），且插件 Schema 必须触发会话 OAuth 回调通道（`auth_mode: "oauth"` 或任一字段 `managed: "oauth"`），否则握手直接失败。
 * `config_schema_version` / `config_schema_sha256`（已启用双向强校验）：
   * 若清单未声明 `config_schema`（兼容旧版插件），二者必须返回 `0` 与 `""`；
   * 若清单声明了 `config_schema`，插件必须返回与包内 `config.schema.json` 原始字节（UTF-8、LF）一致的 `config_schema_version`（当前为 `1`）与 64 位小写十六进制 `config_schema_sha256`。宿主在启动握手与候选插件校验时会进行双向一致性比对，任一不一致或单边缺失均拒绝发布 `Ready`；
@@ -2289,7 +2282,7 @@ ok plugin=<id> version=<v> storage_protocol=1 transport=grpc/1/mtls config_schem
 本地开发联调可跳过 Registry：把包解压到 `<app_dir>/expand/<id>/`（目录名必须等于 `manifest.id`），由服务启动扫描导入后同样需要显式启用；Storage 不支持手工反向注册。
 
 <a id="sec-app-a-12-5"></a>
-#### 12.5 绑定到存储实例
+#### 12.5 绑定、切换与升级回滚
 
 在 `app.toml` 中：
 
@@ -2303,17 +2296,28 @@ plugin_id = 'lumichera_storage_<type>'
 # 驱动私有配置
 ```
 
-* 编辑已绑定的远端实例时，省略 `PluginID` 会保留现有绑定，提交非空值用于绑定或换绑，提交空串会被拒绝。新建远端实例时可显式指定 `PluginID`。省略该字段时，宿主只在该类型恰有一个已安装提供者时自动绑定。`local` 实例使用宿主内置驱动。
+* 更新表单的 `PluginID` 遵循三态语义：
+
+| 场景 | 操作与预期 |
+| --- | --- |
+| 更新配置并保留原绑定 | 省略 `PluginID` |
+| 新建远端实例时自动绑定 | 该类型恰有一个已安装提供者时可省略 `PluginID`，有多个时显式指定 |
+| 换绑或回滚远端实例 | 安装已验证的兼容插件版本或换绑至兼容插件；显式提交 `PluginID=` 会被拒绝 |
+
 * 内置 `local` 与「本地目录模式 webdav」**禁止**绑定 `plugin_id`（配置层直接拒绝）。
-* 推荐使用管理 API 在线切换（`PUT /storage/drivers/:name`），宿主会自动按以下顺序安全切换（任一步失败都会保留原绑定并恢复写入准入与旧代理，冲突返回 `409`）：
+* 换绑保持同一实例名、类型和后端位置；`Force=true` 仅跳过远端连通性检查，仍需满足绑定、协议、握手和位置校验。
+* 推荐使用管理 API 在线切换（`PUT /storage/drivers/:name`），宿主会自动按以下顺序安全切换（任一步失败都会保留原绑定并恢复写入准入与旧代理，冲突或排空超时返回 `409`；排空超时时先检查长时间未关闭的读取流再重试）：
   1. 用临时句柄初始化候选实例并校验配置；
   2. 对既有对象抽样 `Stat` 并做连通性探测；
   3. 暂停该实例的新业务写入，等待已准入的写入和数据库事务结束，并排空旧代理在途请求；
   4. **写入完全静止后**，分页全量核验所有未完成（`false` 与 `committing`）的 `Multipart` / `Fragment` 上传会话都能沿用原凭证恢复；
   5. 原子写盘并热替换运行态代理。
-  远端实例通过安装兼容的插件版本或换绑到兼容插件来恢复。
-* 插件被任一实例绑定时，禁止停用 / 停止 / 卸载（`409 Conflict`）。
-* 升级前必须保证新版本覆盖该插件当前已绑定的**全部**驱动类型且协议兼容，否则在暂存期即拒绝，旧版本继续服务；升级/降级目标包缺少 `transport` 或与已绑定实例不兼容时按 §12.2 拒绝。
+* 插件被任一实例绑定时，禁止停用 / 停止 / 卸载（`409 Conflict`）；删除实例前还需解除路由、灾备和已有数据引用。
+* **版本兼容与升级/回滚顺序**：
+  * **旧 REST 宿主 + 新 gRPC 插件不受支持**：旧宿主不会下发 stdin 启动帧，也不会建立 mTLS 会话，托管 gRPC 插件只能在 `>= 1.5.0` 的宿主上安装运行。
+  * **升级与回滚顺序**：升级时先升级宿主到 `>= 1.5.0`，再安装或升级 gRPC 插件；回滚时先恢复兼容插件版本，再降级宿主。
+  * 升级或降级的目标版本必须覆盖该插件当前已绑定的**全部**驱动类型（包括离线实例）且保持 `grpc/1/mtls` 传输与协议兼容，否则在暂存期即拒绝，不进入停机与制品替换。
+* **孤儿对象清理**：由于 v1 协议不再提供对象列举与前缀删除，远端上传会话中断或物理删除超时可能留下孤儿对象或临时上传会话；宿主会尽力中止未完成上传会话并记录运维日志，同时建议在远端配置对象生命周期规则（如 S3 Lifecycle 自动清理未完成 Multipart 与过期孤儿对象）。本地瞬态临时文件仍由宿主 `autoclear` 按超龄规则回收。
 
 ---
 
@@ -2357,13 +2361,14 @@ plugin_id = 'lumichera_storage_<type>'
 #### 13.3 接入后的运维验证
 
 1. `GET /storage/support` 中该驱动类型的 `InstallablePlugins` / `InstalledPlugins` / `ReadyPlugins` 与 `HasConfigSchema` / `ConfigSchemaVersion` / `ConfigSchemaSHA256` 正确；且 `GET /storage/schema?type=...&plugin_id=...` 能正确返回 Schema、`ETag` 与 `304`；
-2. `PUT /storage/drivers/:name` 绑定后，`GET /storage/drivers` 的 `Diagnostics` 四维状态初始为 `ready` / `bound` / `ready` / `unknown`；调用 `POST /storage/drivers/:name/test` 通过后 `BackendHealth` 更新为 `healthy`；
-3. `blob` 路由的大文件分片上传 + 断点续传来回验证；
-4. 关闭插件进程后实例进入离线诊断态、业务按副本回退，重启后自动恢复；
-5. 远端实例显式提交 `PluginID=` 时，保存被拒绝并保留原绑定。验证安装兼容的插件版本或换绑兼容插件后可恢复读写；
-6. 重启宿主后插件重新经启动帧握手并自动恢复绑定（无需手工确认）。
+2. `PUT /storage/drivers/:name` 绑定后，`GET /storage/drivers` 的 `Diagnostics` 四维状态（`ProcessState` / `BindingState` / `InstanceState` / `BackendHealth`）初始为 `ready` / `bound` / `ready` / `unknown`；调用 `POST /storage/drivers/:name/test` 通过后 `BackendHealth` 更新为 `healthy`；
+3. 同一插件绑定两个实例，使用相同 key 写入不同内容互不影响；同名 `testconfig` 不会替换线上实例；在隔离前缀验证空对象、未知长度、区间读、特殊字符 key、单对象删除及读写中途取消释放连接；
+4. `blob` 路由的大文件分片上传 + 断点续传来回验证；在上传中重启插件、换绑或回滚后，核对最终大小与内容一致；支持 OAuth 时覆盖重新授权、清除授权（验证迟到刷新不会恢复旧授权）与重启恢复；
+5. 关闭插件进程后实例进入离线诊断态、业务按副本回退且路由保留，重启后自动恢复、失效句柄可重建且旧对象可读；
+6. 远端实例显式提交 `PluginID=` 时，保存被拒绝并保留原绑定；验证安装兼容插件版本或换绑兼容插件后，原有数据仍可正常读取；
+7. 重启宿主后插件重新经启动帧握手并自动恢复绑定（无需手工确认）。
 
-> **已知限制**：`/storage/support` 的能力矩阵来自宿主进程内的 `storage.DriverCapsOf`（静态登记），**不会**用插件握手的 `driver_caps` 回填。因此「仅由插件提供、宿主未静态登记」的新驱动类型，其 `Caps` 在该接口中可能为空。业务运行期能力以 `CreateInstanceResponse.caps` 为准，不受影响。若需要管理端展示正确能力矩阵，需在宿主侧为该类型补充静态能力登记，或在文档中说明该字段可缺省。
+> **能力矩阵展示说明**：`/storage/support` 的 `StoragePlugins[]` 会按会话缓存展示各就绪插件经 `GetCapabilities` 上报的 `Caps` 与 `OAuthSupported`；对于纯插件驱动类型，`Drivers[].Caps` 仅在该类型**恰好有一个就绪插件**时从该插件能力汇总回填，若同时存在多个就绪插件或暂无就绪插件则以 `StoragePlugins[]` 逐插件能力为准。业务运行期能力始终以 `CreateInstanceResponse.caps` 为准，不受影响。
 
 ---
 
@@ -2381,7 +2386,7 @@ plugin_id = 'lumichera_storage_<type>'
 | 进程启动后无任何监听 / 30 秒后退出 `read bootstrap frame: timed out` | 直接手动启动未提供宿主启动帧；或启动参数缺 `--bootstrap-stdin` | 托管插件必须由宿主（或测试中的 `StartWithBootstrap`）经 stdin 管道下发 INIT 帧；不能像普通服务一样手动 `--port` 启动 |
 | 握手失败 `handshake_failed` / `describe ...` | `Describe` 的 plugin id、session id、类型、版本、协议版本、transport 或服务声明不符；或进程先退出（端口抢占） | 看 `/appstore/expand/logs/:id` 与宿主错误；确认 `RunManagedPlugin` 的 `PluginID`/`Version` 与清单一致、未被替换 |
 | 握手卡在 health | 进程未进入 `SERVING`（未完成 `NewGRPCPluginServer` 或首帧失败）；`grpc.health.v1.Health` 未注册 | 确认使用 `RunManagedPlugin`/`NewGRPCPluginServer`，未自行改写健康服务 |
-| `capabilities ...` 校验失败（`Unsupported`） | `GetCapabilities.storage_type` 与清单 `storage_type` 不一致、`storage_protocol_version` 非 `"1"`，或 `config_schema_version`/`config_schema_sha256` 与清单声明不一致 | 检查 `Builders` 键与清单 `storage_type`（恰好一项），并确认 `ConfigSchemaRaw` 与包内 UTF-8 LF `config.schema.json` 逐字节一致 |
+| `capabilities ...` 校验失败（`Unsupported`） | `GetCapabilities.storage_type` 与清单 `storage_type` 不一致、`storage_protocol_version` 非 `"1"`、`config_schema_version`/`config_schema_sha256` 与清单声明不一致，或声明 `oauth_provider=true` 但会话未开启 OAuth 回调通道 | 检查 `StorageType` / `Builders` 键与清单 `storage_type`（恰好一项），确认 `ConfigSchemaRaw` 与包内 UTF-8 LF `config.schema.json` 逐字节一致，并检查 OAuth 插件 Schema 声明 |
 | `config_schema_invalid` / `config_schema_mismatch` 或 `503 SchemaUnavailable` / `SchemaDigestMismatch` | 包内 `config.schema.json` 缺失、路径穿越、为符号链接、体积超 32 KiB、Schema 规则不合法，或磁盘文件被外部篡改/转为 CRLF | 恢复与二进制内嵌字节一致的 UTF-8 LF 文件或重新构建打包；不得只改磁盘文件而不重新编译内嵌字节 |
 | 进程 `ready` 但实例 `init_failed` | `CreateInstance` 失败；`settings` 缺关键字段；远端凭据无效；`builder` 返回错误；临时实例带了 `oauth_callback` | 用 `POST /storage/drivers/:name/testconfig` 以临时句柄单独复现；查看实例 `Diagnostics.Message`；确认 `driver_type` 命中 builder |
 | 宿主报 `ErrPluginUnavailable` 但插件日志无错 | 插件直接返回了裸 gRPC 状态码（尤其 `Unimplemented` / `ResourceExhausted` / `Unavailable` / `Internal` 无详情），未附带 `PluginError`；或消息超过 4 MiB 被 gRPC 拒绝；或实现与 `GetCapabilities` 不匹配的 RPC | 必须经 `PluginStatusError`（或手动附带 `PluginError` 详情）返回业务错误；检查分块是否小于 4 MiB |
@@ -2433,26 +2438,26 @@ plugin_id = 'lumichera_storage_<type>'
 <a id="sec-app-a-appendix-b"></a>
 ### 附表 A-2：跨语言实现策略与检查表
 
-<a id="sec-app-a-b-1"></a>
-#### B.1 开发组件与兼容性验证
+<a id="sec-app-a-table2-1"></a>
+#### A-2.1 开发组件与兼容性验证
 
 * 现有 Go 插件在各自模块的 `internal/sdk` 中维护运行器、驱动接口和传输实现。`RunManagedPlugin` 是这些插件自己的进程入口实现，构建时无需引用宿主的 Go 模块。
-* 插件可选择实现语言和内部结构。自行实现时，从[协议定义](#sec-appendix-a)和下节的进程与传输约定出发，使用目标版本宿主验证安装、启动和驱动实例操作。
+* 插件可选择实现语言和内部结构。自行实现时，从[协议总览](#sec-app-a-4)（[storage.proto](../src/proto/plugin/storage/v1/storage.proto) / [common.proto](../src/proto/plugin/common/v1/common.proto)）和下节的进程与传输约定出发，使用目标版本宿主验证安装、启动和驱动实例操作。
 
-<a id="sec-app-a-b-2"></a>
-#### B.2 非 Go 实现必须对齐的传输与协议契约
+<a id="sec-app-a-table2-2"></a>
+#### A-2.2 非 Go 实现必须对齐的传输与协议契约
 
 1. **启动参数与 stdin 帧**：[plugin_runner.go](../src/core/storage/plugin_runner.go) + [bootstrap.go](../src/core/plugintransport/bootstrap.go)。`--port`、`--bootstrap-stdin`，`--check`（输出 `transport=grpc/1/mtls`）；stdin 帧为 4 字节大端长度 + `BootstrapEnvelope` protobuf（单帧 ≤ 256 KiB，`version=1`，`sequence` 单调递增），30 秒内读取首帧且必须为 `INIT`；后续处理 `ROTATE_*` 与 `UPDATE_CALLBACK_TRUST`；管道异常停机。
 2. **mTLS 与会话鉴权**：[server_session.go](../src/core/plugintransport/server_session.go)、[cert.go](../src/core/plugintransport/cert.go)、[tls.go](../src/core/plugintransport/tls.go)。TLS 1.3 + ALPN `h2`；证书 URI SAN 角色与代次校验；metadata `x-lumichera-session-token` 常量时间校验；4 MiB 消息上限；keepalive 参数。
 3. **Status 详情与错误映射**：[plugin_errors.go](../src/core/storage/plugin_errors.go) 与 [common.proto](../src/proto/plugin/common/v1/common.proto)。必须返回 gRPC 状态 + `PluginError` 详情（`reason`/`stage`/`side_effect_uncertain`/`field`/`message`），并正确处理流式 post-commit 副作用语义。
-4. **全部插件侧服务**：[storage.proto](../src/proto/plugin/storage/v1/storage.proto) 中的 `StorageInstance`、`StorageObject`、`StorageMultipart`、`StorageFragment`、`StorageOAuth`，[common.proto](../src/proto/plugin/common/v1/common.proto) 中的 `PluginControl`（`Describe`/`GetTransportStatus`/`Shutdown`；`VerifyTransport` 正式服务端恒 false），以及 `grpc.health.v1.Health`（服务名 `""`，SERVING/NOT_SERVING）与流式帧规则（首帧 header、256 KiB 建议分块、长度校验）。
+4. **全部插件侧服务**：[storage.proto](../src/proto/plugin/storage/v1/storage.proto) 中的 `StorageInstance`、`StorageObject`、`StorageMultipart`、`StorageFragment`、`StorageOAuth`（以及声明 `oauth_provider=true` 时的可选 `StorageOAuthProvider`），[common.proto](../src/proto/plugin/common/v1/common.proto) 中的 `PluginControl`（`Describe`/`GetTransportStatus`/`Shutdown`；`VerifyTransport` 正式服务端恒 false），以及 `grpc.health.v1.Health`（服务名 `""`，SERVING/NOT_SERVING）与流式帧规则（首帧 header、256 KiB 建议分块、长度校验）。
 5. **OAuth 回调**：[server_session.go](../src/core/plugintransport/server_session.go) 的 `CallbackPersistToken` / `CallbackVerifyRotation` / `PerformStagedCallbackVerification` / `PerformCallbackTrustVerification`，以及 `HostOAuth.PersistToken` / `VerifyCallback` 与 `StorageOAuth.PushTokenUpdate`（§10）。
 6. **ConfigValue**：`settings` 解码保持字符串/布尔/int64/双精度/列表/字典/显式 null 类型与 64 位整数精度（§4.5）。
 7. **进程与数据目录**：`LUMICHERA_PLUGIN_DATA_DIR`、stdout/stderr 日志、退出码与 30 秒首帧期限、优雅/强制停机时序（§3）。
 8. **配置 Schema 嵌入与握手摘要**：清单声明 `config_schema` 时，必须在二进制内嵌入与包内 UTF-8 LF `config.schema.json` 完全一致的原始字节，计算 lowercase hex SHA-256 并在 `GetCapabilities` 返回 `config_schema_version=1` 与 `config_schema_sha256`（未声明时返回 `0` 与 `""`）；禁止运行期偷读外部磁盘文件（§2.3、§5.1）。
 
-<a id="sec-app-a-b-3"></a>
-#### B.3 Go 插件复查清单
+<a id="sec-app-a-table2-3"></a>
+#### A-2.3 Go 插件复查清单
 
 - [ ] 插件在独立模块构建，握手报告的插件 ID 和版本与清单一致
 - [ ] Manifest 含 `transport: grpc/1/mtls`、`min_service_version >= 1.5.0`、`args: ["--port","${PORT}","--bootstrap-stdin"]`、无 `health.path`/`--token`/`${TOKEN}`，`storage_type` 恰好一项
@@ -2468,241 +2473,17 @@ plugin_id = 'lumichera_storage_<type>'
 ---
 
 <a id="sec-appendix-b"></a>
-## 附录 B：存储插件开发指南（操作手册）
+## 附录 B：外部图文向量登记包说明
 
-适用于 `type = Storage`、`mode = managed`、`transport = grpc/1/mtls`、`storage_protocol_version = "1"`。以独立 WebDAV 插件为例，说明构建、测试、发布和绑定。插件构建命令在对应插件仓库根目录运行，构建所需 Go 版本和目标平台以该插件的 `go.mod` 和清单为准。
+<a id="sec-appendix-b-1"></a>
+### B.1 登记包说明（README）
 
-> 完整协议细节（gRPC 服务、流式帧、错误模型与 `Stage` 语义、OAuth mTLS 写回、清单与目录字段、禁止项）以[存储插件开发与接入规范](#sec-appendix-a)为准；本文侧重可复制的操作步骤。托管插件只使用原生 gRPC over HTTP/2 + mTLS，**不再使用** REST/JSON、`/storage/v1/*` 路由、`--token` 或 `health.path`。
-
-<a id="sec-app-b-1"></a>
-### 1. 先确定插件边界
-
-宿主管理驱动实例配置、`blob` / `cache` 路由、副本、上传会话、临时文件、缩略图落地、OAuth 授权与持久化、托管会话与 mTLS/证书轮换。插件将逻辑 key 映射到远端对象，执行单对象读写、元数据查询、单对象删除和所声明的可选操作（不再要求实现 `List` 枚举或 `DeletePrefix` 前缀删除，协议中也不存在对应 RPC）。本机目录由宿主的 `local` 驱动处理，WebDAV 插件用于 HTTP(S) 远端。
-
-| 标识 | WebDAV 示例 | 使用范围 |
-| --- | --- | --- |
-| 插件 ID | `lumichera_storage_webdav` | 商店、清单、启动握手与证书身份共用，升级时保持稳定 |
-| 驱动类型 | `webdav` | 决定调用哪个构造函数；v1 每个插件清单只能声明一个驱动类型 |
-| 实例名 | `dav_demo` | 由管理员命名，路由、副本和续传记录引用它 |
-| `instance_handle` | 宿主分配的不透明值 | 一次实例初始化的寻址依据，同名线上实例和测试实例可同时存在 |
-
-开发新插件时使用自己的插件 ID。若替换已有实现，保留驱动类型、配置含义、对象 key 和后端会话格式。若新增类型，例如 `acme`，在清单、插件能力申报和实例配置中统一使用该类型。创建实例时指定 `PluginID`。
-
-新增类型应一并提供 `config.schema.json`（见[附录 A §2.3](#sec-app-a-2-3)），在其中声明 `location_role`（`endpoint` / `container` / `prefix`）、`secret: true`（静态密钥）与 `managed: "oauth"`（OAuth 令牌）。宿主会自动据此完成表单渲染、前置类型/范围校验、脱敏与别名组合并、换绑位置比对，以及跨插件换绑下发 `CreateInstance` 时的最小暴露字段投影（仅当双边均未声明 Schema 时才回退旧版[位置比较](../src/service/storage/backend_location.go)兼容分支）。新增 OAuth 服务商时，在插件中声明授权能力并实现提供方逻辑。在提供方控制台登记宿主返回的通用回调地址，按[第 10 节](#sec-app-a-10)配置令牌写回。
-
-<a id="sec-app-b-2"></a>
-### 2. 构建并验证参考插件
-
-以[独立 WebDAV 插件](#sec-app-a-appendix-a)为例，在该插件仓库根目录执行以下命令，生成 Windows AMD64 制品：
-
-```powershell
-.\build.ps1
-```
-
-脚本使用仓库内的依赖，运行驱动测试、编译插件、验证真实子进程握手与自检，并将 ZIP 写入 `dist/`。包内包含 `manifest.json`、`config.schema.json` 和清单指定的 `storage-plugin-webdav.exe`。脚本同时输出 ZIP 的 SHA-256。发布其他平台时，使用该平台的可执行文件和清单，并验证对应制品。
-
-<a id="sec-app-b-h1"></a>
-#### 通过宿主验证运行
-
-`--check` 用于校验插件自身配置。完整联调通过宿主安装 ZIP 或按[本地接入步骤](#sec-3-5)放入解包目录，由宿主启动插件并验证握手、实例配置和读写。插件仓库的进程测试可在发布前验证同一启动流程。
-
-<a id="sec-app-b-3"></a>
-### 3. 创建自己的 Go 插件
-
-<a id="sec-app-b-3-1"></a>
-#### 3.1 准备清单
-
-在独立插件仓库根目录维护 `manifest.json`。以 `acme` 为例，参考[第 3.2 节](#sec-3-2)的完整示例和下列字段。
-
-| 字段 | 示例或约束 |
-| --- | --- |
-| `schema_version`、`kind`、`type`、`mode` | 数字 `1`、`expand`、`Storage`、`managed` |
-| `id`、`version` | `acme_storage`、`1.0.0`，与进程入口一致，同时修改名称、作者、主页及描述 |
-| `protocol_version`、`storage_protocol_version` | 都是字符串 `"1"`，分别表示扩展协议与存储数据协议 |
-| `storage_type` | `"acme"`，非空字符串，匹配 `^[a-z][a-z0-9_-]{0,63}$`，禁止 `local` |
-| `config_schema` | `"config.schema.json"`（可选，强烈推荐）；指向包内 UTF-8 LF Schema 文件（≤ 32 KiB），详见[附录 A §2.3](#sec-app-a-2-3) |
-| `transport` | `{"protocol":"grpc","version":"1","security":"mtls"}`；新插件必填 |
-| `compatibility.os`、`compatibility.arch` | `["windows"]`、`["amd64"]`，与制品目标一致 |
-| `compatibility.min_service_version` | `"1.5.0"` 或更高（声明 `transport` 的硬性下界，且与目录制品 `min_service_version` 一致） |
-| `health` | 只写 `interval_sec` / `timeout_sec` / `ready_timeout_sec`；**不要写 `health.path`**（会触发 `ErrLegacyManagedArg`） |
-| `runtime.env_type`、`runtime.auto_start` | `binary`、`true` |
-| `runtime.command`、`runtime.required_files` | `storage-plugin-acme.exe`、`["storage-plugin-acme.exe", "config.schema.json"]`，有额外依赖时一并打包并声明 |
-| `runtime.args`、`runtime.check_args` | `["--port","${PORT}","--bootstrap-stdin"]`、`["--check"]`；禁止 `--token` / `${TOKEN}` / `--service-url` / `${SERVICE_URL}` |
-
-<a id="sec-app-b-3-2"></a>
-#### 3.2 实现驱动和构造函数
-
-在独立仓库实现驱动和进程入口。[第 3.3 节](#sec-3-3)给出了采用仓库内运行器的示例。每次构造独立实例，并在实例关闭时释放连接和后台任务。按[构建与自检说明](#sec-app-a-12-1)构建插件仓库中的入口。
-
-<a id="sec-app-b-3-3"></a>
-#### 3.3 实现基础行为
-
-| 方法 | 实现和验收要点 |
-| --- | --- |
-| `Name`、`Caps`、`Health` | 返回实例名和实际能力。用轻量请求验证当前实例的后端可用性。远端对象不声明 `LocalPath`。`Health` 必须无写副作用且尊重 `ctx` |
-| `Put` | 从 `io.Reader` 写入完整对象，处理零字节和未知长度 `size = -1`，向后端传递取消与超时 |
-| `Get` | 返回调用方可关闭的流。`offset < 0` 表示全量读取，`length <= 0` 读到末尾。即使 `RangeRead=false` 也要正确定位和截取 |
-| `Stat`、`Exists` | 返回逻辑 `Key`、字节数 `Size`、Unix 秒 `ModTime` 和可选 `ETag`。对象缺失时 `Stat` 返回 `storage.ErrNotExist`（`os.ErrNotExist` 语义），`Exists` 返回 `false, nil`。鉴权失败要返回错误 |
-| `Delete` | 精确删除单个对象，限制操作在实例根位置内；对象已不存在时返回 `storage.ErrNotExist` 或 `nil`（宿主均按幂等成功处理）。驱动内部为单对象路径解析或按路径查找对象 ID（如 Google Drive / OneDrive）所需的后端查询仍可保留，但不对外暴露列表枚举或前缀删除接口 |
-| `Materialize` | Go 接口要求提供本地路径和清理函数。跨进程下载由宿主/客户端通过 `GetObject` 落地，不传递插件进程的文件路径 |
-
-统一使用 POSIX 逻辑 key。宿主传入的 key 可能保留前导 `./`（如 `./file/Files/...`，为兼容内置 `local`），远端驱动映射真实对象键或网盘路径时**必须剥离前导 `./` 与 `.` 路径段**，否则对象存储/网盘 API 会 404；但返回 `ObjectInfo.Key` 时原样回传调用方传入的逻辑 key。例如 `Root=photos`、`key=u1/a.jpg` 时，若后端采用前缀映射，只在驱动边界拼接一次 `photos/u1/a.jpg`。`Stat` 返回 `u1/a.jpg`。缩略图预检、删除、续传也要遵守同一映射。
-
-错误处理：用 `%w` 包装 `storage` 哨兵（`ErrNotExist`、`ErrUnsupported`、`ErrUploadSessionGone`、`ErrThumbUnsupported`、`ErrThumbTooLarge`、`ErrInstancePendingAuth`、`remote.ErrUnreachable`、`ErrClosed`、`context.Canceled`、`context.DeadlineExceeded` 等）。服务端 `PluginStatusError` 会转换为 gRPC 状态 + `PluginError` 详情（`reason` / `message` / `stage` / `side_effect_uncertain` / `field`）。**不要**自行返回裸 `status.Error(...)` 绕过详情，否则会被宿主归类为插件不可用。字段级配置错误用 `storage.FieldError("settings.endpoint", err)`。错误消息需去除凭证、签名 URL 和敏感配置。
-
-<a id="sec-app-b-4"></a>
-### 4. 调试存储协议 v1（gRPC）
-
-所有调用走 `127.0.0.1:<port>` 的 mTLS gRPC（TLS 1.3 + ALPN `h2`），metadata 需携带 `x-lumichera-session-token`。字段与消息以 [storage.proto](../src/proto/plugin/storage/v1/storage.proto)、[common.proto](../src/proto/plugin/common/v1/common.proto) 和 [开发规范](#sec-appendix-a) 为准。
-
-| 服务 / RPC | 含义 |
-| --- | --- |
-| `PluginControl.Describe` | 返回插件 ID、类型、版本、协议版本、传输声明（`grpc/1/mtls`）、服务列表、会话 ID；宿主逐项核对 |
-| `grpc.health.v1.Health.Check` | 服务名 `""`：`SERVING` / `NOT_SERVING`（停机前先置 `NOT_SERVING`） |
-| `StorageInstance.GetCapabilities` | 返回 `plugin_id`、`version`、`storage_protocol_version`、`drivers`、`driver_caps` 等；宿主校验协议版本与驱动集合 |
-| `StorageInstance.CreateInstance` | 传入 `instance_handle`、`driver_name`、`driver_type`、`root`、`settings`（`ConfigValue`）、代次、`ephemeral` / `ttl_seconds`、可选 `oauth_callback`；返回 `caps`、`optional` 与 `multipart_strategy` / `fragment_strategy` |
-| `StorageInstance.CheckInstance` | 对实例调用驱动 `Health`，可单独发现远端配置错误 |
-| `StorageInstance.CloseInstance` | 释放实例；未知句柄幂等成功 |
-| `StorageObject.PutObject` | client streaming：首帧 `PutObjectHeader`（`mode` 必填 `PUT` 或 `PUT_STREAM`，可选 `size`）+ 后续 256 KiB `chunk`；返回 `PutObjectResponse.size` |
-| `StorageObject.GetObject` | 一元请求带 `offset` / `length`，返回 server streaming：首帧固定 `GetObjectHeader`（空对象也先发 header），后续 `chunk` |
-| `StorageObject.Stat` / `Exists` / `Size` / `DeleteObject` | 查询/删除单个对象；`Size` 需 `Sizer` |
-| `StorageObject.RenderThumbnail` | 返回 server streaming `GetObjectResponse`（首帧 header 的 `content_type` 为请求 `format`）；需 `ThumbRenderer` |
-| `StorageMultipart.*` | `CreateMultipart`、`UploadPart`(stream)、`ListParts`、`CompleteMultipart`、`AbortMultipart`；需 `MultipartUploader` |
-| `StorageFragment.*` | `CreateFragment`、`QueryOffset`、`UploadRange`(stream)、`AbortFragment`；需 `FragmentUploader` |
-| `StorageOAuth.PushTokenUpdate` | 宿主推送 `REFRESH` / `CLEAR` 与最新代次/令牌 |
-| `PluginControl.Shutdown` | 优雅/强制停机；插件先置 `NOT_SERVING` 再异步退出 |
-
-`PushTokenUpdate` 的反向写回由插件通过会话专属 mTLS 凭据调用宿主共享回调监听器的 `HostOAuth.PersistToken` / `VerifyCallback`；不存在 HTTP 回调端点。
-
-<a id="sec-app-b-h2"></a>
-#### 传输与流式要点
-
-- 启动参数为 `--port <port> --bootstrap-stdin`；首帧 `INIT` 必须在 30 秒内从 stdin 读到；后续 `ROTATE_*` / `UPDATE_CALLBACK_TRUST` 由 `RunManagedPlugin` 自动处理，管道异常会触发停机。
-- 单条 gRPC 消息上限 4 MiB；宿主双向按 256 KiB 分块。自定义实现必须让单个 `chunk` 帧显著小于 4 MiB，否则会被裸 `ResourceExhausted` 拒绝并归类为插件不可用。
-- 流式请求首帧必须是 header 且只能出现一次；声明 `size` 时不足/超长均返回 `InvalidArgument`；驱动已消费字节后失败或收尾 drain 失败会被标注 `Stage=AFTER_DRIVER` + `side_effect_uncertain=true`，宿主不会把它当作可安全重试的前置失败。
-- `UploadRange` 的整个 `[start,end]` 数据会在插件服务端内存中累积，区间上限取策略最大值（`max(default,min,max)`，未设置字段按 `0` 计算；结果为 `0` 或超过 `1 GiB` 时按 `1 GiB` 处理）；越界/超限返回 `InvalidArgument` 且 `field=fragment_size`。
-- 旧的 HTTP 原型（`plugin_server.go` 中的 `PluginServer`、`/storage/v1/*` 路由、`--token`、`health.path`）仅保留给历史测试，**不能**作为新插件的实现依据；宿主的托管 gRPC 会话不会连接任何 HTTP 端点。
-
-<a id="sec-app-b-h3"></a>
-#### 协议版本与升级/回滚约束
-
-- Managed v1 固定 `storage_protocol_version = "1"`，但传输要求已切换为 gRPC + mTLS；清单必须声明 `transport: {"protocol":"grpc","version":"1","security":"mtls"}` 且 `compatibility.min_service_version >= "1.5.0"`。
-- **旧 REST 宿主 + 新 gRPC 插件不受支持**：旧宿主不会下发 stdin 启动帧，也不会建立 mTLS 会话。托管 gRPC 插件只能在支持 Managed gRPC 的宿主（`>= 1.5.0`）上安装运行。
-- **新宿主 + 旧历史 REST 包**：过渡期解析仍接受缺失 `transport` 的历史 Managed 版本，但新发布插件禁止沿用；安装准入会按 `ValidateManagedTransport` 拒绝缺失/不支持的 `transport`。升级/回滚顺序遵循宿主与插件兼容性（宿主先升级到 `>= 1.5.0`，再安装或升级 gRPC 插件；回滚时先恢复兼容插件再降级宿主）。
-- 升级或降级的目标版本必须覆盖已绑定的驱动类型并保持协议与传输兼容；否则在暂存期即拒绝，不进入停机与制品替换。
-- 由于协议不再提供对象列举与前缀删除，远端上传会话中断或物理删除超时可能留下孤儿对象/临时上传会话；宿主会尽力取消未完成上传会话并记录运维日志，同时建议在远端配置对象生命周期规则（如 S3 Lifecycle 自动清理未完成 Multipart 与过期孤儿对象）。本地瞬态临时文件仍由宿主 `autoclear` 按超龄规则回收。
-
-<a id="sec-app-b-h4"></a>
-#### 保留错误语义
-
-Go 驱动用 `%w` 包装约定错误，`PluginStatusError` 自动转换为 gRPC 状态码 + `commonv1.PluginError` 详情；宿主 `DecodePluginError` 通过 `errors.Is` 还原。自行实现 gRPC 服务端时必须附带 `PluginError` 详情，不能只返回裸状态码。
-
-| `ErrorReason` | gRPC 状态码 | 宿主如何区分 |
-| --- | --- | --- |
-| `NOT_EXIST` | `NotFound` | 对象不存在 |
-| `INSTANCE_NOT_FOUND` / `UPLOAD_SESSION_GONE` / `PENDING_AUTH` | `FailedPrecondition` | 句柄缺失需重建 / 上传会话失效 / 等待授权 |
-| `UNSUPPORTED` / `THUMB_UNSUPPORTED` | `Unimplemented` | 操作不支持 / 缩略图不支持 |
-| `THUMB_TOO_LARGE` | `ResourceExhausted` | 源对象过大，回退本地生成 |
-| `BACKEND_UNREACHABLE` / `CLOSED` | `Unavailable` | 远端后端不可达（触发副本回退/延后） / 驱动已关闭 |
-| `CANCELED` / `DEADLINE_EXCEEDED` | `Canceled` / `DeadlineExceeded` | 取消或超时 |
-| `INVALID_ARGUMENT` / `CONFLICT` / `UNAUTHORIZED` / `INTERNAL` | `InvalidArgument` / `Aborted` / `Unauthenticated`（权限细分 `PermissionDenied`）/ `Internal` | 参数、冲突、认证/权限或内部错误 |
-
-裸状态码（无 `PluginError` 详情）中的 `Unimplemented` / `Unavailable` / `Internal` / `ResourceExhausted` 会被宿主一律归为 `ErrPluginUnavailable`，不得用于表达业务错误；内部故障请返回 `INTERNAL`（`Internal`）。
-
-<a id="sec-app-b-5"></a>
-### 5. 按需增加能力
-
-`Caps` 描述基础特性。服务端会对构造结果中的 `Driver` 做 Go 接口断言，生成实例级 `optional` 快照，宿主据此选择代理的方法集。只实现确实支持的接口，避免用一律返回 `ErrUnsupported` 的占位方法误导宿主。
-
-| 接口 | 协议与实现要点 | 参考 |
-| --- | --- | --- |
-| `StreamPutter` | `PutObject` 的 `mode=PUT_MODE_PUT_STREAM`，要求 header 显式 `size`，支持流式输入 | [GRPCPluginServer](../src/core/storage/plugin_grpc_server.go) |
-| `MultipartUploader` | `CreateMultipart`、`UploadPart`(stream)、`ListParts`、`CompleteMultipart`、`AbortMultipart`；保留后端 upload ID、分片号和 ETag，返回 `MultipartStrategy` | [独立 S3 插件](#sec-app-a-appendix-a) |
-| `FragmentUploader` | `CreateFragment`、`QueryOffset`、`UploadRange`(stream)、`AbortFragment`；保留上传 URL、过期时间及下一偏移，返回 `FragmentStrategy` | [独立 OneDrive 与 Google Drive 插件](#sec-app-a-appendix-a) |
-| `ThumbRenderer` | `RenderThumbnail` 返回流式图片；可用 `AllowThumbRender` 按实例关闭。七牛渲染随 S3 交付，OneDrive 自带渲染 | [独立 S3 与 OneDrive 插件](#sec-app-a-appendix-a) |
-| `Sizer` | `Size` 返回字节数 | [storage.proto](../src/proto/plugin/storage/v1/storage.proto) |
-
-宿主通过 `UploadStrategy.ComputePartSize` 本地计算分片大小。填写简单上传阈值、默认大小、上下限、对齐和最大分片数，测试阈值前后及大文件；注意单次 `UploadRange` 的区间上限取策略最大值且硬上限 1 GiB。进程重启后必须能凭宿主保存的后端会话继续上传，不能依赖旧 `instance_handle` 或仅存在内存中的映射。
-
-<a id="sec-app-b-h5"></a>
-#### OAuth 令牌轮换
-
-1. 宿主负责用户授权与持久化。正式实例通过 `CreateInstanceRequest.oauth_callback` 取得 `OAuthCallbackLease`（`callback_token`、`auth_generation`、`token_version`、`endpoint`）；临时实例永不下发租约。会话回调凭据由插件 Schema 中的 OAuth 声明启用，见[附录 A §10](#sec-app-a-10)。
-2. 参考独立 OneDrive 插件仓库 `lumichera_storage_onedrive` 的 `main.go`，用 `storage.NewPluginOAuthWriteback` 建立写回对象。`GRPCPluginServer` 会把会话专属 mTLS 回调通道注入 `InstanceInitRequest.CallbackWriter`；若缺少通道且仅有裸回环地址，写回返回 `ErrOAuthWritebackRequiresGRPC`，**禁止**回落 HTTP。
-3. 正式实例刷新后先调用 [PersistBeforePublish](../src/core/storage/plugin_oauth.go)，经 mTLS `HostOAuth.PersistToken` 写回宿主；宿主确认落盘后再发布新令牌。写回使用专用回调凭据与 `callback_token`，携带插件、句柄、运行代次、绑定代次、授权代次、令牌版本和 `update_id`。同一次更新重试保留更新标识；仅 `Unavailable` / `DeadlineExceeded` / `Internal` / `ResourceExhausted` 可重试，其余状态码视为明确拒绝立即中止且不得发布新令牌。
-4. 实现 `PluginOAuthUpdater` 处理 `StorageOAuth.PushTokenUpdate` 的 `REFRESH` / `CLEAR`，拒绝过期推送（`storage.IsStaleOAuthPush` / `TryAdvanceFromHostPush`）。重启后以宿主最新快照重建实例。验证用户清除授权后，迟到的刷新结果不会恢复旧授权。
-5. 证书轮换与共享回调信任集更新由 `RunManagedPlugin` + `plugintransport.ServerSession` 自动完成启动帧处理与只读 `VerifyCallback` 探测，插件无需手动实现；禁止自行把私钥或证书材料落盘、写日志。
-
-<a id="sec-app-b-6"></a>
-### 6. 发布、启用和绑定
-
-1. **发布制品。** 对最终 ZIP 计算字节数和小写 SHA-256，在签名 Registry 的 `plugins[].versions[]` 中声明 `storage_type`（恰好一项）、`storage_protocol_version` 与 `transport: {"protocol":"grpc","version":"1","security":"mtls"}`；制品层登记平台、下载地址、摘要、大小及宿主版本范围（声明 gRPC 传输时制品 `min_service_version` 必须 `>= 1.5.0` 且与包内 `compatibility.min_service_version` 一致）。目录和包内清单必须一致，详见 Registry 接入。插件持久数据使用 `LUMICHERA_PLUGIN_DATA_DIR`，升级会替换安装目录。
-2. **安装并启用。** 管理员同步目录，从商店安装或调用 `POST /appstore/expands/:id/install`。首次安装默认未启用。调用 `PATCH /appstore/expand/active`，表单为 `id=lumichera_storage_webdav&active=true`。通过 `GET /appstore/expand/status?id=lumichera_storage_webdav` 核对进程（托管 gRPC 会话只有在 `Describe`、`Health`、`GetCapabilities` 全部通过后才发布 `ready`），必要时用 `POST /appstore/expand/start`。Storage 不支持手动反向注册。
-
-> **本地源码宿主的版本门禁**：当前 `src/version/version.go` 默认 `Version = "1.5.0"`，已满足 Managed gRPC 要求的 `>= 1.5.0`，本地直接构建运行宿主即可。仅当实际宿主版本低于插件清单的 `compatibility.min_service_version` 时，才需要升级宿主，或按 [§3.5 本地开发与联调](#sec-3-5) 使用 `go build -ldflags "-X lumichera_service/version.Version=<足够高的版本>" ...` 构建运行宿主；否则本地包会被扫描跳过并报 `service version ... is lower than required min ...`，已登记条目会报 `incompatible_host`。
-
-3. **测试候选配置。** 使用管理员身份提交下方表单。示例假设测试服务器允许匿名访问，实际使用时替换地址，按需添加 URL 编码后的 `Settings.username` 和 `Settings.password`。测试使用独立临时句柄，不落盘。
-
-```http
-POST /storage/drivers/dav_demo/testconfig HTTP/1.1
-Content-Type: application/x-www-form-urlencoded
-
-Type=webdav&PluginID=lumichera_storage_webdav&Settings.base_url=https%3A%2F%2Fdav.example.com%2Fdav&Root=photos
-```
-
-4. **保存并核验。** 将相同表单提交到 `PUT /storage/drivers/dav_demo`。调用 `POST /storage/drivers/dav_demo/test` 测试已保存实例，用 `GET /storage/drivers/dav_demo` 核对绑定和实例状态。安装和保存实例均不会主动把业务流量迁到新实例，按需另行设置用途路由。
-5. **切换或回滚。** 更新表单的 `PluginID` 为三态语义：
-
-| 场景 | 操作与预期 |
-| --- | --- |
-| 更新配置并保留原绑定 | 省略 `PluginID` |
-| 新建远端实例时自动绑定 | 该类型恰有一个已安装提供者时可省略 `PluginID`，有多个时显式选择 |
-| 回滚远端实例 | 安装已验证的兼容插件版本或换绑至兼容插件。显式提交 `PluginID=` 会被拒绝 |
-
-换绑保持同一实例名、类型和后端位置。`Force=true` 仅跳过远端连通性检查，仍需满足绑定、协议、握手和位置校验。
-
-升级或降级的目标版本必须覆盖所有已绑定实例的类型，包括离线实例，并保持 gRPC/1/mTLS 传输声明兼容。切换前宿主停止接收新操作，等待在途流和事务结束。排空超时返回 `409` 时先检查长时间未关闭的读取流，再重试。仍有绑定时不能直接停止、停用或卸载插件。删除实例前还需解除路由、灾备和已有数据引用。
-
-<a id="sec-app-b-7"></a>
-### 7. 验收与排错
-
-先在独立插件仓库运行驱动测试和进程测试。WebDAV 示例见[本地开发与联调](#sec-3-5)。发布前在隔离的宿主实例完成以下检查。
-
-- [ ] 同一插件绑定两个实例，使用相同 key 写入不同内容，确认互不影响。同名 `testconfig` 不会替换线上实例。
-- [ ] 校验空对象、未知长度、区间读、特殊字符 key 及单对象删除。读写中途取消后可释放连接。
-- [ ] 真实安装并重启插件，验证启动帧握手、失效句柄可恢复、旧对象可读、离线时路由仍保留。区分进程 `ProcessState`、绑定 `BindingState`、实例 `InstanceState` 和后端 `BackendHealth`。
-- [ ] 有续传能力时，在上传中重启、换绑和回滚，核对最终大小与内容。支持 OAuth 时覆盖重新授权、清除授权和重启恢复。
-- [ ] 在隔离前缀完成写入、读取、删除闭环，回滚后能读取插件写入的数据。纯插件类型通过兼容的上一版本验证。
-- [ ] `--check` 输出包含 `transport=grpc/1/mtls`（声明 `ConfigSchemaRaw` 时含 `config_schema_version=1`），且清单包含 `transport` 与 `--bootstrap-stdin`、无 `health.path`/`--token`/`${TOKEN}`。
-- [ ] 若声明 `config_schema`：`config.schema.json` 使用 UTF-8 LF 编码、已打入包内且列入 `runtime.required_files`，与二进制内嵌字节 SHA-256 完全一致，`GET /storage/schema` 返回正常且 `ETag`/`304` 生效。
-
-| 现象 | 优先检查 |
-| --- | --- |
-| 预检成功但进程启动失败或 30 秒后退出 | 是否缺少 `--bootstrap-stdin`；启动帧是否经 stdin 下发；插件是否调用 `RunManagedPlugin`；查看进程日志与退出码 |
-| 安装报 `ErrTransportRequired` / `ErrLegacyManagedArg` / `ErrManagedMinVersionRequired` | 清单是否声明 `transport: grpc/1/mtls`、`min_service_version >= 1.5.0`、`args` 含 `--bootstrap-stdin` + `${PORT}`，且未保留 `health.path`/`--token` |
-| 安装/启动报 `config_schema_invalid` / `config_schema_mismatch` 或 `GET /storage/schema` 报 `503 SchemaUnavailable` | 包内 `config.schema.json` 是否缺失、为符号链接、体积超 32 KiB、Schema 规则非法，或文件被改成 CRLF / 修改后未重新编译内嵌同一字节 |
-| 进程 `ready` 但实例 `init_failed` | 构造表键、请求类型、`Root` 和 `Settings`；临时实例是否误带 `oauth_callback`；用 `testconfig` 单独复现 |
-| 实例 `pending_auth` | 先完成宿主授权，再检查回调结果、当前授权代次和实例状态 |
-| 宿主报 `ErrPluginUnavailable` | 插件是否返回了裸 gRPC 状态码而未附 `PluginError` 详情；单条消息是否超过 4 MiB；服务/RPC 是否与 `GetCapabilities` 一致 |
-| `UploadRange` 返回 `field=fragment_size` | 区间是否超过实例策略上限（`max(default,min,max)`，未设置字段按 `0` 计算；结果为 `0` 或超过 `1 GiB` 时按 `1 GiB` 处理）；字节数是否恰为 `end-start+1` |
-| `IdentityMismatchError` 或版本不可选 | 核对版本级 `storage_type`/`transport`、包内清单、平台、宿主版本范围与两套协议版本；制品 `min_service_version` 是否与包内一致 |
-| 对象路径多一层或找不到对象 | 核对 `Root` / 前缀拼接次数及 `Stat` 返回的逻辑 key 归一化规则 |
-| Windows 测试启动返回 `0xc0000135` | 检查 FFmpeg DLL 所在目录是否已加入当前测试进程的 `PATH`（纯插件 `CGO_ENABLED=0` 构建不受影响） |
-
----
-
-<a id="sec-appendix-d"></a>
-## 附录 C：外部图文向量登记包说明
-
-<a id="sec-appendix-d-1"></a>
-### C.1 登记包说明（README）
-
-<a id="sec-app-d1-title"></a>
+<a id="sec-app-b1-title"></a>
 #### 图文转向量（`lumichera_plugin_imgtext_to_vector`）External 登记包
 
 本包为 Lumichera / `lumichera_service` 的最小 `external` 登记包，仅声明扩展身份与部署说明，不包含 Python/Go 源码、运行环境、模型权重或任何运行凭据。
 
-<a id="sec-app-d1-h1"></a>
+<a id="sec-app-b1-h1"></a>
 ##### 插件身份（唯一数据源：`manifest.json`）
 
 | 字段 | 值 |
@@ -2714,24 +2495,24 @@ Type=webdav&PluginID=lumichera_storage_webdav&Settings.base_url=https%3A%2F%2Fda
 | `protocol_version` | `"1"` |
 | `health.path` | `/model/status` |
 
-<a id="sec-app-d1-h2"></a>
+<a id="sec-app-b1-h2"></a>
 ##### 架构说明
 
 - **登记包职责**：向宿主提供扩展元数据、图标及部署文档。正式登记包通过 `--include-license` 附带 [Apache-2.0 许可证](../src/app/expand/lumichera_plugin_imgtext_to_vector/LICENSE)。
-- **独立推理服务**：Python Chinese-CLIP 推理服务与 Go 管理面板由部署方从独立源码仓库安装、启动和维护，详见 [DEPLOYMENT.md](#sec-appendix-d-2)。
+- **独立推理服务**：Python Chinese-CLIP 推理服务与 Go 管理面板由部署方从独立源码仓库安装、启动和维护，详见 [B.2 独立部署指南](#sec-appendix-b-2)。
 - **强制鉴权与可恢复语义**：外部服务强制要求 `Authorization: Bearer <token>`；模型加载失败时 HTTP 保持监听并返回 `status: "failed"`，修复后可通过 `POST /model/load` 恢复为 `ready`。
 
-<a id="sec-app-d1-h3"></a>
+<a id="sec-app-b1-h3"></a>
 ##### 兼容范围声明
 
 > 当前构建为 **候选制品（Candidate）**。在完成目标 Lumichera 宿主版本的真实安装、注册、掉线恢复、Token/URL 轮换、离线真实模型加载与回滚验收前，不声明未经实测的平台或宿主版本兼容范围。
 
 ---
 
-<a id="sec-appendix-d-2"></a>
-### C.2 独立部署指南
+<a id="sec-appendix-b-2"></a>
+### B.2 独立部署指南
 
-<a id="sec-app-d2-title"></a>
+<a id="sec-app-b2-title"></a>
 #### 图文转向量 External 服务独立部署指南
 
 本指南说明如何独立部署、校验并注册 `lumichera_plugin_imgtext_to_vector`（`type=ImageTextToVector`、`mode=external`、`protocol_version="1"`）外部推理服务。
@@ -2742,7 +2523,7 @@ Type=webdav&PluginID=lumichera_storage_webdav&Settings.base_url=https%3A%2F%2Fda
 
 ---
 
-<a id="sec-app-d2-h1"></a>
+<a id="sec-app-b2-h1"></a>
 ##### 1. 部署边界
 
 - Lumichera 宿主仅安装最小 `external` 登记 ZIP（仅含 `manifest.json`、`icon.png`、`README.md`、`DEPLOYMENT.md`，确认许可后可含 `LICENSE`）。
@@ -2751,7 +2532,7 @@ Type=webdav&PluginID=lumichera_storage_webdav&Settings.base_url=https%3A%2F%2Fda
 
 ---
 
-<a id="sec-app-d2-h2"></a>
+<a id="sec-app-b2-h2"></a>
 ##### 2. 受控本地模型目录与 `models.json`
 
 推理服务仅接受预配置的模型别名，不接受任意文件系统路径，也不在加载时通过远程模型名下载回退。
@@ -2773,14 +2554,14 @@ Type=webdav&PluginID=lumichera_storage_webdav&Settings.base_url=https%3A%2F%2Fda
 }
 ```
 
-<a id="sec-app-d2-h3"></a>
+<a id="sec-app-b2-h3"></a>
 ###### 在管理面板选择和切换模型
 
 在管理面板填写并保存「模型映射配置」。模型下拉框会列出该文件中的别名。选择后点击「保存部署配置」，可将该模型设为下次启动时的自动加载目标。
 
 推理服务运行后，选择模型并点击「加载所选模型」。已有模型时，按钮会显示「重启并加载所选模型」。切换期间推理会短暂中断，可在状态卡片查看新模型的加载结果。此操作只应用于本次运行。每个模型可使用映射文件中声明的摘要和版本，也可以在面板中填写该模型的覆盖值。
 
-<a id="sec-app-d2-h4"></a>
+<a id="sec-app-b2-h4"></a>
 ###### 模型目录布局要求
 
 1. `local_dir` 与 `weight_file` 必须为相对路径，禁止路径穿越（`..`）、绝对路径与符号链接逃逸。
@@ -2791,7 +2572,7 @@ Type=webdav&PluginID=lumichera_storage_webdav&Settings.base_url=https%3A%2F%2Fda
 
 ---
 
-<a id="sec-app-d2-h5"></a>
+<a id="sec-app-b2-h5"></a>
 ##### 3. 三类 SHA-256 严格区分
 
 | 摘要字段 | 校验对象 | 用途 |
@@ -2804,10 +2585,10 @@ Type=webdav&PluginID=lumichera_storage_webdav&Settings.base_url=https%3A%2F%2Fda
 
 ---
 
-<a id="sec-app-d2-h6"></a>
+<a id="sec-app-b2-h6"></a>
 ##### 4. 独立安装与启动 Python 服务
 
-<a id="sec-app-d2-h7"></a>
+<a id="sec-app-b2-h7"></a>
 ###### 4.1 准备 Python 运行环境（Python 3.10–3.13）
 
 ```bash
@@ -2815,7 +2596,7 @@ python setup_env.py --device auto
 python setup_env.py --check
 ```
 
-<a id="sec-app-d2-h8"></a>
+<a id="sec-app-b2-h8"></a>
 ###### 4.2 启动外部推理服务
 
 `--token` 为必填项（空 Token 启动立即失败；仅 `--check-env` 例外）：
@@ -2836,7 +2617,7 @@ python bootstrap.py \
 
 ---
 
-<a id="sec-app-d2-h9"></a>
+<a id="sec-app-b2-h9"></a>
 ##### 5. 使用 Go 管理面板管理注册生命周期
 
 ```bash
@@ -2853,7 +2634,7 @@ go run . --listen 127.0.0.1:18090 --config panel-config.json --pkg-dir src
 
 ---
 
-<a id="sec-app-d2-h10"></a>
+<a id="sec-app-b2-h10"></a>
 ##### 6. 升级、迁移与回滚
 
 从旧 `managed` 模式向同 ID `external` 模式迁移属于破坏性变更，必须严格满足前置门槛（宿主与 Registry 批准、未使用的新 SemVer、备份与回滚演练）。
