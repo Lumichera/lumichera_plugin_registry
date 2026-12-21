@@ -1,7 +1,5 @@
 # Lumichera 插件开发与调试指南
 
-**语言**: 中文 | [English](./lumichera-plugin-development-debugging-guide.en.md)
-
 本指南覆盖 Lumichera 当前支持的全部插件形式，帮助你从选型、开发、本地接入、调试一路走到排查上线。目前宿主支持两类公开插件：
 
 - **存储插件（`Storage` · `managed`）**：由宿主自动拉起、监控和关闭的本地子进程，通过加密 gRPC（HTTP/2 + mTLS）通信，用于接入远端存储后端。
@@ -11,9 +9,8 @@
 
 - **只想开发一个 Go 存储插件**：看 [第 1–3 章](#sec-1) + [附录 B（操作手册）](#sec-appendix-b)；需要查底层协议细节时再翻 [附录 A](#sec-appendix-a)。
 - **只想接入一个外部 AI / 地理 HTTP 服务**：看 [第 1、2、4、5、7 章](#sec-1) 即可，附录 A–C 可跳过。
-- **只想部署现成的图文向量登记包**：看 [第 4.2 节](#sec-4-2) + [附录 D](#sec-appendix-d)。
+- **只想部署现成的图文向量登记包**：看 [第 4.2 节](#sec-4-2) + [附录 C](#sec-appendix-d)。
 - **准备打包并发布插件到官方目录**：看 [第 2 章](#sec-2)、[第 6 章](#sec-6) 和 [第 8 章（发布验收）](#sec-8-sub5)；运维审批、撤销与签名发布见[官方目录日常运维手册](https://github.com/Lumichera/lumichera_plugin_registry/blob/main/docs/operations.md)。
-- **排查历史改造或维护宿主本身**：参考 [附录 C](#sec-appendix-c)。
 
 ### 高频术语大白话
 
@@ -101,15 +98,9 @@
   - [5. 按需增加能力](#sec-app-b-5)
   - [6. 发布、启用和绑定](#sec-app-b-6)
   - [7. 验收与排错](#sec-app-b-7)
-- [附录 C：存储驱动插件化实施流程与验证记录](#sec-appendix-c)
-  - [1. 实施前检查与基线确认](#sec-app-c-1)
-  - [2. 分阶段实施流程与代码落点](#sec-app-c-2)
-  - [3. 实施过程中发现并修复的问题](#sec-app-c-3)
-  - [4. 验证记录与结果](#sec-app-c-4)
-  - [5. 过渡期保留项与后续发布步骤](#sec-app-c-5)
-- [附录 D：外部图文向量登记包说明](#sec-appendix-d)
-  - [D.1 登记包说明（README）](#sec-appendix-d-1)
-  - [D.2 独立部署指南](#sec-appendix-d-2)
+- [附录 C：外部图文向量登记包说明](#sec-appendix-d)
+  - [C.1 登记包说明（README）](#sec-appendix-d-1)
+  - [C.2 独立部署指南](#sec-appendix-d-2)
 
 <a id="sec-1"></a>
 ## 1. 插件形式总览
@@ -119,11 +110,11 @@
 
 | 形式 | `type` | `mode` | 宿主发现方式 | 运行与通信 | 当前仓库示例 |
 | --- | --- | --- | --- | --- | --- |
-| 托管存储插件 | `Storage` | `managed` | 本地包目录扫描或 Registry 安装 | 宿主拉起可执行子进程；stdin 启动帧下发 mTLS 凭据；本地 gRPC/HTTP2 + mTLS | [webdav](https://github.com/Lumichera/lumichera_service/blob/main/plugins/storage/webdav/manifest.json)、[s3](https://github.com/Lumichera/lumichera_service/blob/main/plugins/storage/s3/manifest.json)、[onedrive](https://github.com/Lumichera/lumichera_service/blob/main/plugins/storage/onedrive/manifest.json)、[googledrive](https://github.com/Lumichera/lumichera_service/blob/main/plugins/storage/googledrive/manifest.json) |
-| 外部人脸插件 | `FaceDetect` | `external` | 反向注册，或先导入 `external` 包再注册端点 | 独立 HTTP 服务；Bearer Token；`/model/status` + `/detect_faces` | [face manifest](https://github.com/Lumichera/lumichera_service/blob/main/plugins/ai/face/manifest.json)、[face/ai.py](https://github.com/Lumichera/lumichera_service/blob/main/plugins/ai/face/ai.py) |
-| 外部图文向量插件 | `ImageTextToVector` | `external` | 同外部人脸插件 | 独立 HTTP 服务；Bearer Token；`/model/status` + `/text_to_vector` + `/image_to_vector` | [imgtext manifest](https://github.com/Lumichera/lumichera_service/blob/main/plugins/ai/imgtext-to-vector/manifest.json)、[imgtext/ai.py](https://github.com/Lumichera/lumichera_service/blob/main/plugins/ai/imgtext-to-vector/ai.py)、[外部登记包示例](https://github.com/Lumichera/lumichera_service/blob/main/src/app/expand/lumichera_plugin_imgtext_to_vector/manifest.json) |
+| 托管存储插件 | `Storage` | `managed` | 本地包目录扫描或 Registry 安装 | 宿主拉起可执行子进程；stdin 启动帧下发 mTLS 凭据；本地 gRPC/HTTP2 + mTLS | [独立存储插件](#sec-app-a-appendix-a) |
+| 外部人脸插件 | `FaceDetect` | `external` | 反向注册，或先导入 `external` 包再注册端点 | 独立 HTTP 服务；Bearer Token；`/model/status` + `/detect_faces` | [face manifest](../plugins/ai/face/manifest.json)、[face/ai.py](../plugins/ai/face/ai.py) |
+| 外部图文向量插件 | `ImageTextToVector` | `external` | 同外部人脸插件 | 独立 HTTP 服务；Bearer Token；`/model/status` + `/text_to_vector` + `/image_to_vector` | [imgtext manifest](../plugins/ai/imgtext-to-vector/manifest.json)、[imgtext/ai.py](../plugins/ai/imgtext-to-vector/ai.py)、[外部登记包示例](../src/app/expand/lumichera_plugin_imgtext_to_vector/manifest.json) |
 | 外部地理转换插件 | `GeoDetect` | `external` | 同外部插件 | 独立 HTTP 服务；按 `/model/status` 探活 | 当前仓库无独立示例实现 |
-| 内置存储驱动 | — | — | 宿主静态代码 | 进程内调用，不是插件 | [local.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/local.go) 等 |
+| 内置存储驱动 | — | — | 宿主静态代码 | 进程内调用，不是插件 | [local.go](../src/core/storage/local.go) 等 |
 | `Backup` | `Backup` | — | 已收回宿主内置 | 不再作为公开插件类型 | — |
 
 说明：
@@ -151,16 +142,16 @@ flowchart TD
 
 | 用途 | 参考文件 |
 | --- | --- |
-| 托管存储进程入口 | [plugin_runner.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/plugin_runner.go) |
-| gRPC 服务端 / 客户端 | [plugin_grpc_server.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/plugin_grpc_server.go)、[plugin_grpc_client.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/plugin_grpc_client.go) |
-| 驱动接口 | [storage.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/storage.go) |
-| 传输层（启动帧、mTLS、证书轮换） | [src/core/plugintransport](https://github.com/Lumichera/lumichera_service/tree/main/src/core/plugintransport) |
-| 托管会话 / Supervisor | [managed_session.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/app/managed_session.go)、[supervisor_transport.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/app/supervisor_transport.go) |
-| 存储配置 Schema 解析与内置源 | [src/core/storageschema](https://github.com/Lumichera/lumichera_service/tree/main/src/core/storageschema)、[schema_provider.go](https://github.com/Lumichera/lumichera_service/blob/main/src/service/storage/schema_provider.go) |
-| 外部反向注册客户端 | [service_register.py](https://github.com/Lumichera/lumichera_service/blob/main/plugins/ai/service_register.py) |
-| 外部状态字段构造 | [ai_runtime.py](https://github.com/Lumichera/lumichera_service/blob/main/plugins/ai/ai_runtime.py) |
-| 探活状态解析 | [probe.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/app/probe.go) |
-| 插件管理服务与接口 | [service/app/expand](https://github.com/Lumichera/lumichera_service/tree/main/src/service/app/expand)、[api/appstore/expand](https://github.com/Lumichera/lumichera_service/tree/main/src/api/appstore/expand) |
+| 托管存储进程入口 | [plugin_runner.go](../src/core/storage/plugin_runner.go) |
+| gRPC 服务端 / 客户端 | [plugin_grpc_server.go](../src/core/storage/plugin_grpc_server.go)、[plugin_grpc_client.go](../src/core/storage/plugin_grpc_client.go) |
+| 驱动接口 | [storage.go](../src/core/storage/storage.go) |
+| 传输层（启动帧、mTLS、证书轮换） | [src/core/plugintransport](../src/core/plugintransport) |
+| 托管会话 / Supervisor | [managed_session.go](../src/core/app/managed_session.go)、[supervisor_transport.go](../src/core/app/supervisor_transport.go) |
+| 存储配置 Schema 解析与内置源 | [src/core/storageschema](../src/core/storageschema)、[schema_provider.go](../src/service/storage/schema_provider.go) |
+| 外部反向注册客户端 | [service_register.py](../plugins/ai/service_register.py) |
+| 外部状态字段构造 | [ai_runtime.py](../plugins/ai/ai_runtime.py) |
+| 探活状态解析 | [probe.go](../src/core/app/probe.go) |
+| 插件管理服务与接口 | [service/app/expand](../src/service/app/expand)、[api/appstore/expand](../src/api/appstore/expand) |
 
 ---
 
@@ -277,7 +268,7 @@ app_dir = './app'
 <a id="sec-3-2"></a>
 ### 3.2 插件清单关键规则
 
-参考 [WebDAV 插件清单](https://github.com/Lumichera/lumichera_service/blob/main/plugins/storage/webdav/manifest.json)，一个最小托管存储插件清单如下：
+下面以独立插件 `acme_storage` 为例。现有插件的清单位于[各自的仓库](#sec-app-a-appendix-a)。
 
 ```json
 {
@@ -340,7 +331,7 @@ app_dir = './app'
 <a id="sec-3-3"></a>
 ### 3.3 进程入口与驱动实现
 
-推荐直接复用宿主提供的 `storage.RunManagedPlugin`：
+插件进程在独立仓库内实现和构建。下面的 Go 示例假定模块名为 `acme_storage`，并采用[现有独立插件](#sec-app-a-appendix-a)使用的仓库内运行器结构。
 
 ```go
 package main
@@ -349,8 +340,8 @@ import (
     _ "embed"
     "os"
 
-    "lumichera_service/core/storage"
-    "lumichera_service/core/storage/driver/acme"
+    "acme_storage/internal/acme"
+    "acme_storage/internal/sdk/core/storage"
 )
 
 //go:embed config.schema.json
@@ -360,10 +351,9 @@ func main() {
     os.Exit(storage.RunManagedPlugin(storage.ManagedPluginConfig{
         PluginID:        "acme_storage",
         Version:         "1.0.0",
+        StorageType:     acme.DriverType,
+        Caps:            acme.DriverCaps,
         ConfigSchemaRaw: configSchemaRaw,
-        DriverCaps: map[string]storage.Caps{
-            acme.DriverType: acme.DriverCaps,
-        },
         Builders: map[string]storage.PluginDriverBuilder{
             acme.DriverType: buildInstance,
         },
@@ -385,7 +375,7 @@ func buildInstance(req storage.InstanceInitRequest) (storage.PluginBuiltInstance
 
 `ManagedPluginConfig` 没有 `HealthPath` 字段；进程健康通过标准 gRPC `grpc.health.v1.Health` 上报。
 
-当插件在 `manifest.json` 中声明了 `config_schema` 时，Go 插件需通过 `ManagedPluginConfig.ConfigSchemaRaw` 传入与包内 `config.schema.json` 字节完全一致的内容（推荐使用 `//go:embed`，官方内置插件统一引用 `storageschema.MustBuiltinRaw(...)`）。`RunManagedPlugin` 在 `--check` 自检和正式启动阶段都会自动解析校验该 Schema 并计算原始字节 SHA-256，然后在 `GetCapabilities` 握手中上报给宿主核对；具体写法见[附录 A §2.3](#sec-app-a-2-3)。
+当插件在 `manifest.json` 中声明了 `config_schema` 时，示例中的运行器通过 `ManagedPluginConfig.ConfigSchemaRaw` 接收与包内 `config.schema.json` 字节完全一致的内容。`RunManagedPlugin` 会校验 Schema，并在 `GetCapabilities` 中上报摘要供宿主核对。配置要求见[附录 A §2.3](#sec-app-a-2-3)。
 
 `Builders` 按 `driver_type` 选择构造函数。`GRPCPluginServer` 会自动对构造结果做类型断言，检测以下可选能力接口：
 
@@ -397,7 +387,7 @@ func buildInstance(req storage.InstanceInitRequest) (storage.PluginBuiltInstance
 | `ThumbRenderer` | 服务端缩略图渲染 |
 | `Sizer` | 对象大小查询 |
 
-基础 `Storage` 接口必须实现（见 [storage.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/storage.go)）：
+基础 `Storage` 接口必须实现（见 [storage.go](../src/core/storage/storage.go)）：
 
 - `Name` / `Caps` / `Health`
 - `Put` / `Get` / `Stat` / `Exists` / `Delete`
@@ -414,7 +404,7 @@ func buildInstance(req storage.InstanceInitRequest) (storage.PluginBuiltInstance
 <a id="sec-3-4"></a>
 ### 3.4 启动握手与通信流程
 
-> **给 Go 开发者的省心提示**：如果你复用了上面的 `storage.RunManagedPlugin`，下面这些启动帧解析、mTLS 证书校验、证书轮换和健康检查框架都已经帮你自动做好了——你只需要了解大致流程，不用自己写底层通信代码；只有打算用非 Go 语言开发时，才需要按 [附录 A](#sec-appendix-a) 逐项实现。
+> 现有 Go 插件自带的运行器处理启动帧、mTLS 会话与健康检查。自行实现运行器时，按[附录 A](#sec-appendix-a)逐项验证。
 
 ```mermaid
 sequenceDiagram
@@ -448,27 +438,9 @@ sequenceDiagram
 <a id="sec-3-5"></a>
 ### 3.5 本地开发与联调
 
-1. **准备本地插件包目录**（下面直接使用仓库自带的 WebDAV 插件；其清单仅声明 `windows/amd64`。§3.2、§3.3 中的 `acme_storage` 是自行创建新插件时的模板，仓库中不存在对应的清单和命令目录）：
-   - **建目录并放清单与 Schema**：在 `<app_dir>/expand/` 下新建普通文件夹 `lumichera_storage_webdav`（必须与 `manifest.json` 里的 `id` 完全一致），再把 `plugins/storage/webdav/manifest.json` 与 `plugins/storage/webdav/config.schema.json` 复制进去（保持 UTF-8、LF 换行，并与编译期内嵌字节一致）。
-   - **放入可执行文件**：Windows 清单的 `runtime.command` 为 `storage-plugin-webdav.exe`。在仓库根目录关闭 CGO 构建并直接输出到插件目录（运行前先将 `$AppDir` 替换为实际 `<app_dir>`；路径含空格时保留双引号）：
-     ```powershell
-     $AppDir = 'C:\path\to\app'
-     $env:CGO_ENABLED = '0'
-     go build -o "$AppDir/expand/lumichera_storage_webdav/storage-plugin-webdav.exe" ./src/cmd/storage-plugin-webdav
-     ```
-     若仅需在 Linux / macOS 上本地构建与自检，先另存一份清单，修改 `compatibility.os` / `arch` 为目标平台，并将 `runtime.command` 与 `runtime.required_files` 中的 `storage-plugin-webdav.exe` 改为 `storage-plugin-webdav`，然后执行（运行前先将 `app_dir` 替换为实际 `<app_dir>`；路径含空格时保留双引号）：
-     ```sh
-     app_dir="/path/to/app"
-     CGO_ENABLED=0 go build -o "$app_dir/expand/lumichera_storage_webdav/storage-plugin-webdav" ./src/cmd/storage-plugin-webdav
-     ```
-   - **运行本地自检**：在插件目录执行 `.\storage-plugin-webdav.exe --check`（Linux / macOS 为 `./storage-plugin-webdav --check`），退出码应为 `0` 且输出：
-
-```text
-ok plugin=lumichera_storage_webdav version=1.0.0 storage_protocol=1 transport=grpc/1/mtls config_schema_version=1
-```
-
-2. 确认 `<app_dir>` 配置（`src/app.toml` 的 `[plugin] app_dir`，或宿主实际运行工作目录下的默认 `./app`）。
-3. 重启宿主，让宿主扫描并导入 `<app_dir>/expand/lumichera_storage_webdav/`。
+1. 在独立的 WebDAV 插件仓库[构建与自检](#sec-app-b-2)，或取得与宿主平台匹配的 WebDAV ZIP 制品。
+2. 确认宿主的 `<app_dir>`（`[plugin].app_dir`，默认是实际运行工作目录下的 `./app`）。将包内 `manifest.json`、`config.schema.json` 和可执行文件解包到 `<app_dir>/expand/lumichera_storage_webdav/`。目录名与清单中的 `id` 一致。
+3. 重启宿主，让宿主扫描并导入该目录。
 
    > **本地源码构建宿主的两个注意点**：
    > - **版本号门禁**：当前源码 `src/version/version.go` 默认 `Version = "1.5.0"`，已满足 Managed gRPC 插件 `>= 1.5.0` 的最低要求，直接构建即可。仅当实际宿主版本低于插件清单的 `compatibility.min_service_version` 时，才需要升级宿主，或临时通过 `-ldflags` 注入足够高的版本号（例如 `-ldflags "-X lumichera_service/version.Version=1.5.0"`）；否则新包会被扫描跳过并报 `service version ... is lower than required min ...`，已登记插件启动时会报 `incompatible_host`。
@@ -527,15 +499,7 @@ POST /storage/drivers/dav_demo/test
 
 **不能像普通服务一样手动启动托管插件**：仅传 `--port` 会因缺少 `--bootstrap-stdin` 立即以退出码 `2` 退出；同时提供 `--port` 与 `--bootstrap-stdin` 后才会读取 stdin 首帧，若管道提前关闭、首帧非法或等待超过 30 秒，则以退出码 `1` 退出。开发期间使用测试工具：
 
-- 进程内真实 mTLS：参考 [WebDAV plugin_e2e_test.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/driver/webdav/plugin_e2e_test.go) 与 `core/storage/plugintest`
-- 真实子进程 + 启动帧：参考 [plugin_grpc_process_test.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/plugin_grpc_process_test.go) 中的 `TestManagedPluginProcessServesGRPCOverBootstrapPipe`
-
-在仓库根目录运行以下跨平台测试命令（Linux / macOS / Windows 通用）：
-
-```sh
-go test ./src/core/storage/driver/webdav -run "^TestWebDAVManagedPluginE2ESwitchAndRollback$" -count=1 -v
-go test ./src/core/storage -run "^TestManagedPluginProcessServesGRPCOverBootstrapPipe$" -count=1 -v
-```
+在独立 WebDAV 插件仓库根目录执行 `go test -mod=vendor -run '^TestManagedWebDAV$' -count=1 .`，覆盖真实子进程启动、gRPC 握手和驱动调用。宿主侧的启动链路可参考 [plugin_grpc_process_test.go](../src/core/storage/plugin_grpc_process_test.go)。
 
 <a id="sec-3-6"></a>
 ### 3.6 迭代、打包与数据目录
@@ -558,8 +522,8 @@ go test ./src/core/storage -run "^TestManagedPluginProcessServesGRPCOverBootstra
 
 当前公开的 `external` 类型：
 
-- `FaceDetect`：示例 [plugins/ai/face/ai.py](https://github.com/Lumichera/lumichera_service/blob/main/plugins/ai/face/ai.py)
-- `ImageTextToVector`：示例 [plugins/ai/imgtext-to-vector/ai.py](https://github.com/Lumichera/lumichera_service/blob/main/plugins/ai/imgtext-to-vector/ai.py)
+- `FaceDetect`：示例 [plugins/ai/face/ai.py](../plugins/ai/face/ai.py)
+- `ImageTextToVector`：示例 [plugins/ai/imgtext-to-vector/ai.py](../plugins/ai/imgtext-to-vector/ai.py)
 - `GeoDetect`：宿主按 external 类型探活，仓库暂无独立示例实现
 
 外部插件是由你自己独立启动的 HTTP 服务，宿主不会替你拉起或守护它的进程。接入有两种方式：
@@ -573,8 +537,8 @@ go test ./src/core/storage -run "^TestManagedPluginProcessServesGRPCOverBootstra
 
 | 来源 | 插件 ID | 用途 |
 | --- | --- | --- |
-| [plugins/ai/imgtext-to-vector/manifest.json](https://github.com/Lumichera/lumichera_service/blob/main/plugins/ai/imgtext-to-vector/manifest.json) | `image-text-vector` | 仓库内 AI 参考服务，也是 [Python 默认参数](https://github.com/Lumichera/lumichera_service/blob/main/plugins/ai/imgtext-to-vector/ai.py) 的默认 ID |
-| [独立登记包 manifest](https://github.com/Lumichera/lumichera_service/blob/main/src/app/expand/lumichera_plugin_imgtext_to_vector/manifest.json) | `lumichera_plugin_imgtext_to_vector` | 最小 `external` 登记包；导入后应更新同一条记录 |
+| [plugins/ai/imgtext-to-vector/manifest.json](../plugins/ai/imgtext-to-vector/manifest.json) | `image-text-vector` | 仓库内 AI 参考服务，也是 [Python 默认参数](../plugins/ai/imgtext-to-vector/ai.py) 的默认 ID |
+| [独立登记包 manifest](../src/app/expand/lumichera_plugin_imgtext_to_vector/manifest.json) | `lumichera_plugin_imgtext_to_vector` | 最小 `external` 登记包；导入后应更新同一条记录 |
 
 使用独立登记包联调时，启动参考服务必须显式设置 `LUMICHERA_PLUGIN_ID=lumichera_plugin_imgtext_to_vector`（或 `--plugin-id lumichera_plugin_imgtext_to_vector`），并保持 `type=ImageTextToVector`、`protocol_version="1"` 一致。否则宿主会按默认 ID 另外新建一条 `manual` 记录，原来的登记包记录还是没有可用地址。独立登记包的插件清单示例如下：
 
@@ -732,7 +696,7 @@ GET /config/rsa/publickey
 - 用宿主 RSA 公钥以 OAEP（MGF1-SHA256 / SHA-256）封装 AES 密钥。
 - `info = base64(encryptedAesKey) + "." + base64(ciphertext)`。
 - 请求体为 `application/x-www-form-urlencoded`，字段名为 `info`。
-- Python 实现可直接复用 [service_register.py](https://github.com/Lumichera/lumichera_service/blob/main/plugins/ai/service_register.py)。
+- Python 实现可直接复用 [service_register.py](../plugins/ai/service_register.py)。
 
 **注册 JSON 字段**（解密后的 `info` 明文）：
 
@@ -771,7 +735,7 @@ GET /config/rsa/publickey
 ```
 
 - 已存在同 ID 记录时，再次注册会更新元信息、访问地址或运行态；如果是通过本地目录导入（`local`）或商店安装（`store`）的插件，宿主会校验注册请求里的 `type` 和 `protocol_version` 与原插件清单一致，冲突时拒绝（返回 `ErrIdentityMismatch` 或 `ErrProtocolVersionMismatch`）。
-- **注销路由与方法**：当前宿主提供的注销接口为 `POST /appstore/expand/register/delete`（表单字段 `info`）。仓库内 [service_register.py](https://github.com/Lumichera/lumichera_service/blob/main/plugins/ai/service_register.py) 的 `unregister()` 仍使用旧路由 `DELETE /appstore/expand/register`，直连当前宿主会注销失败，依赖注销完成的地址或令牌轮换也会中断；在该参考客户端完成适配（独立代码修复项）前，调用方需改发 `POST` 注销。
+- **注销路由与方法**：当前宿主提供的注销接口为 `POST /appstore/expand/register/delete`（表单字段 `info`）。仓库内 [service_register.py](../plugins/ai/service_register.py) 的 `unregister()` 仍使用旧路由 `DELETE /appstore/expand/register`，直连当前宿主会注销失败，依赖注销完成的地址或令牌轮换也会中断；在该参考客户端完成适配（独立代码修复项）前，调用方需改发 `POST` 注销。
 - **注销行为**：直接反向注册（`manual`）的记录注销后会整条删除（含图标和运行态）；通过本地目录或商店安装（`local` / `store`）的记录注销时会保留插件包目录、登记记录、版本、来源和启用状态，只清空实际访问地址并把运行态置为 `stopped`，下次用新地址重新注册同一 ID 即可恢复业务。
 - 注销请求的载荷包含 `id`、`url`、`key`、`time` 等字段（会忽略 `protocol_version`）；`url` 和 `key` 必须与宿主当前登记的记录一致，否则返回 `401`。
 - `Storage` 类型不能通过 `/appstore/expand/register` 手工注册；托管 gRPC 插件也不走 HTTP 注册/注销接口。
@@ -782,7 +746,7 @@ GET /config/rsa/publickey
 
 #### FaceDetect
 
-宿主调用入口见 [core/ai/facedetect/detect.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/ai/facedetect/detect.go)。
+宿主调用入口见 [core/ai/facedetect/detect.go](../src/core/ai/facedetect/detect.go)。
 
 | 项目 | 约定 |
 | --- | --- |
@@ -801,7 +765,7 @@ GET /config/rsa/publickey
 
 #### ImageTextToVector
 
-宿主调用入口见 [textvector/vector.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/ai/textvector/vector.go) 和 [imagevector/vector.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/ai/imagevector/vector.go)。
+宿主调用入口见 [textvector/vector.go](../src/core/ai/textvector/vector.go) 和 [imagevector/vector.go](../src/core/ai/imagevector/vector.go)。
 
 | 接口 | 请求 | 响应 |
 | --- | --- | --- |
@@ -1130,7 +1094,7 @@ GET  /appstore/expand/status?id=...      -> 确认 ready
 - **External 插件**：确认宿主已记录登记包信息后，另行部署并启动外部服务，通过 `POST /appstore/expand/register` 反向注册（`id` 与登记包一致）；核对 `GET /appstore/expand/list` 中的 `Source="store"`、`Url` 与 `Activated=true`，确认 `/model/status` 返回 `ready` 且宿主可调用业务接口；分别验收 `manual` 与 `local`/`store` 的注销结果（见 §4.5）。
 - **Managed Storage 插件**：验证宿主已成功拉起进程、完成 stdin 启动帧握手、`mTLS` 双向认证（有效证书通过、无效/缺失证书被拒）及 gRPC `Health.Check` 返回 `SERVING`；检查 `GET /appstore/expand/status` 为 `ready`，并按 §3.5 绑定存储实例测试读写。
 
-Registry 准入、TUF 签名、升级回滚和错误码的完整细节见[附录 A](#sec-appendix-a) 第 12 章及 [service/app/expand](https://github.com/Lumichera/lumichera_service/tree/main/src/service/app/expand) 源码。
+Registry 准入、TUF 签名、升级回滚和错误码的完整细节见[附录 A](#sec-appendix-a) 第 12 章及 [service/app/expand](../src/service/app/expand) 源码。
 
 ---
 
@@ -1225,18 +1189,16 @@ Registry 准入、TUF 签名、升级回滚和错误码的完整细节见[附录
 
 - [存储插件开发与接入规范](#sec-appendix-a)
 - [存储插件开发指南（操作手册）](#sec-appendix-b)
-- [存储驱动插件化实施记录](#sec-appendix-c)
-- [存储插件配置 Schema 开发方案](https://github.com/Lumichera/lumichera_service/blob/main/docs/storage-plugin-config-schema-plan.md)
-- [存储插件配置 Schema 实施流程与验证记录](https://github.com/Lumichera/lumichera_service/blob/main/docs/storage-plugin-config-schema-implementation.md)
-- [存储 OAuth 授权前端接入说明](https://github.com/Lumichera/lumichera_service/blob/main/docs/storage-oauth-frontend-guide.md)
-- [存储配置 Schema 核心包与内置源](https://github.com/Lumichera/lumichera_service/tree/main/src/core/storageschema)
-- [托管传输与启动帧](https://github.com/Lumichera/lumichera_service/tree/main/src/core/plugintransport)
-- [托管 Storage gRPC 客户端/服务端](https://github.com/Lumichera/lumichera_service/tree/main/src/core/storage)
-- [插件登记表（Catalog）与插件清单校验](https://github.com/Lumichera/lumichera_service/tree/main/src/core/app)
-- [插件业务服务与反向注册](https://github.com/Lumichera/lumichera_service/tree/main/src/service/app/expand)
-- [插件管理 API 路由](https://github.com/Lumichera/lumichera_service/tree/main/src/api/appstore/expand)
-- [AI 外部插件示例](https://github.com/Lumichera/lumichera_service/tree/main/plugins/ai)
-- [AI 外部插件测试](https://github.com/Lumichera/lumichera_service/blob/main/plugins/ai/test_ai_plugins.py)
+- [存储插件配置 Schema 规范](#sec-app-a-2-3)
+- [存储 OAuth 授权前端接入说明](./storage-oauth-frontend-guide.md)
+- [存储配置 Schema 核心包与内置源](../src/core/storageschema)
+- [托管传输与启动帧](../src/core/plugintransport)
+- [托管 Storage gRPC 客户端/服务端](../src/core/storage)
+- [插件登记表（Catalog）与插件清单校验](../src/core/app)
+- [插件业务服务与反向注册](../src/service/app/expand)
+- [插件管理 API 路由](../src/api/appstore/expand)
+- [AI 外部插件示例](../plugins/ai)
+- [AI 外部插件测试](../plugins/ai/test_ai_plugins.py)
 - [官方插件目录日常运维手册（`lumichera_plugin_registry`）](https://github.com/Lumichera/lumichera_plugin_registry/blob/main/docs/operations.md)
 - [官方插件目录本地校验说明（`lumichera_plugin_registry`）](https://github.com/Lumichera/lumichera_plugin_registry/blob/main/README.md#本地校验)
 
@@ -1247,21 +1209,21 @@ Registry 准入、TUF 签名、升级回滚和错误码的完整细节见[附录
 
 > **面向**：存储驱动插件开发者、插件打包与 Registry 发布者、接入与运维人员。
 > **协议事实源**：
-> - 插件进程与启动帧：[plugin_runner.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/plugin_runner.go)
-> - gRPC 服务端：[plugin_grpc_server.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/plugin_grpc_server.go)
-> - gRPC 客户端与流式帧：[plugin_grpc_client.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/plugin_grpc_client.go)
-> - 宿主代理与重试：[plugin_proxy_grpc.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/plugin_proxy_grpc.go)
-> - 错误模型：[plugin_errors.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/plugin_errors.go)
-> - 配置 Schema 解析与内置源：[core/storageschema](https://github.com/Lumichera/lumichera_service/tree/main/src/core/storageschema)
-> - 传输层（mTLS、启动帧、轮换、回调监听器）：[core/plugintransport](https://github.com/Lumichera/lumichera_service/tree/main/src/core/plugintransport)
-> - 协议定义：[storage.proto](https://github.com/Lumichera/lumichera_service/blob/main/src/proto/plugin/storage/v1/storage.proto) · [common.proto](https://github.com/Lumichera/lumichera_service/blob/main/src/proto/plugin/common/v1/common.proto)
+> - 插件进程与启动帧：[plugin_runner.go](../src/core/storage/plugin_runner.go)
+> - gRPC 服务端：[plugin_grpc_server.go](../src/core/storage/plugin_grpc_server.go)
+> - gRPC 客户端与流式帧：[plugin_grpc_client.go](../src/core/storage/plugin_grpc_client.go)
+> - 宿主代理与重试：[plugin_proxy_grpc.go](../src/core/storage/plugin_proxy_grpc.go)
+> - 错误模型：[plugin_errors.go](../src/core/storage/plugin_errors.go)
+> - 配置 Schema 解析与内置源：[core/storageschema](../src/core/storageschema)
+> - 传输层（mTLS、启动帧、轮换、回调监听器）：[core/plugintransport](../src/core/plugintransport)
+> - 协议定义：[storage.proto](../src/proto/plugin/storage/v1/storage.proto) · [common.proto](../src/proto/plugin/common/v1/common.proto)
 > **配套内容**：[存储插件开发指南（操作手册）](#sec-appendix-b) 已整合为附录 B；其余历史文档未随当前仓库保留。
 
 本文定义**托管存储插件**（`type: "Storage"` + `mode: "managed"` + `transport: grpc/1/mtls`）从零开发、自检、打包、注册、安装到绑定实例的完整契约。所有规则均以当前源码为准；与源码冲突时以源码为准。
 
 > **传输模型已整体换代**：托管插件只提供**原生 gRPC over HTTP/2 + TLS 1.3 双向认证（mTLS）**，不存在 REST/JSON 监听器，也不再使用 `Authorization: Bearer <token>` 或 `/storage/v1/*` 路由。仓库中仍保留的历史 HTTP 原型（`plugin_server.go` 的 `PluginServer`）仅供历史单元测试使用，**不要**据此开发新插件。
 >
-> **v1 官方支持范围**：Managed v1 仅官方支持 **Go** 插件开发（复用 `core/storage`、`core/plugintransport` 与 `src/proto/plugin/**` 生成代码）。不提供跨语言 SDK，也不对非 Go 实现做官方认证；确有跨语言需求时须自行实现完整传输层契约，见[附表 A-2](#sec-app-a-appendix-b)。
+> **独立构建与协议兼容**：存储插件在各自的仓库构建和发布。宿主按插件清单启动已构建的程序，并通过 Managed v1 gRPC 协议与它通信。现有 Go 插件自带运行器，实现与验证要求见[附表 A-2](#sec-app-a-appendix-b)。
 
 ---
 
@@ -1272,8 +1234,8 @@ Registry 准入、TUF 签名、升级回滚和错误码的完整细节见[附录
 |---|---|---|
 | **插件进程** | 驱动实现、插件侧 gRPC 服务、自身 OAuth 刷新、实例内会话缓存 | 本规范的交付物 |
 | **宿主（Lumichera Service）** | `blob`/`cache` 路由、对象逻辑 key、副本表、断点续传会话表、本地热缓存/临时文件、本地缩略图落盘、OAuth 令牌持久化、实例绑定与切换、策略与撤销、mTLS 会话与证书轮换 | 插件**不得**接管 |
-| **传输层** | 每会话临时 CA、mTLS 证书、匿名管道启动帧、会话令牌、证书轮换与共享回调信任集 | 由 `core/plugintransport` 实现；Go 插件通过 `RunManagedPlugin` 自动获得 |
-| **永久内置** | `local` 驱动、WebDAV 本地目录模式（[webdav_local.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/webdav_local.go)） | 禁止拆分、禁止绑定 `plugin_id` |
+| **传输层** | 每会话临时 CA、mTLS 证书、匿名管道启动帧、会话令牌、证书轮换与共享回调信任集 | 宿主与插件各自实现协议要求。现有 Go 插件由仓库自带的 `internal/sdk` 处理 |
+| **内置驱动** | `local` | 本机目录使用 `Type=local` 和 `Root`，禁止绑定 `plugin_id` |
 
 硬性约束：
 
@@ -1293,37 +1255,27 @@ Registry 准入、TUF 签名、升级回滚和错误码的完整细节见[附录
 <a id="sec-app-a-1-1"></a>
 #### 1.1 目录结构与模块接入
 
-仓库内现有实现的实际布局：
+现有 Go 插件各自维护 `go.mod`、`main.go`、`manifest.json` 和 `config.schema.json`。以 WebDAV 为例：
 
 ```text
-src/
-├── cmd/storage-plugin-<type>/main.go        # 插件进程入口（main 包）
-├── core/storage/driver/<type>/              # 驱动实现与单测 / plugin_e2e_test.go
-└── proto/plugin/
-    ├── common/v1/{common.proto,common.pb.go,common_grpc.pb.go}
-    └── storage/v1/{storage.proto,storage.pb.go,storage_grpc.pb.go}
-plugins/storage/<type>/manifest.json         # 发布清单
+lumichera_storage_webdav/
+├── go.mod
+├── main.go
+├── manifest.json
+├── config.schema.json
+├── build.ps1
+├── internal/
+│   ├── sdk/                 # 本插件的运行器与协议实现
+│   └── webdav/              # 驱动实现与测试
+└── vendor/
 ```
 
-仓库根存在 `go.work`（`use ./src`），位于仓库根目录时可直接 `go build ./src/cmd/storage-plugin-<type>`。
-
-**独立仓库开发方式**：Go 模块路径是 `lumichera_service`，**不是**可 `go get` 的公开模块。若插件在独立仓库开发，需要：
-
-1. 将本仓库 `src/` 作为本地模块（或 vendor 副本）引入，在其 `go.mod` 中增加：
-
-```go
-require lumichera_service v0.0.0
-
-replace lumichera_service => ../lumichera_service/src
-```
-
-2. 独立仓库同样需要依赖 `google.golang.org/grpc`、`google.golang.org/protobuf`、`github.com/google/uuid` 等（版本与 `src/go.mod` 保持一致）。
-3. 或者直接在主仓库内按上述布局新增 `<type>`，并在 `plugins/storage/<type>/manifest.json` 维护清单。
+从插件仓库根目录构建。宿主与插件分别维护自己的依赖，按 Managed v1 验证互操作。
 
 <a id="sec-app-a-1-2"></a>
 #### 1.2 进程入口
 
-复用宿主提供的运行器 `storage.RunManagedPlugin`：它负责 `--port` / `--bootstrap-stdin` / `--check` 参数解析、读取启动帧、建立 mTLS 会话、装配 `GRPCPluginServer`、处理证书轮换帧与优雅停机。
+[第 3.3 节](#sec-3-3)展示了采用插件仓库自带运行器的入口。现有 Go 插件的 `RunManagedPlugin` 负责启动参数解析、握手与进程退出。
 
 ```go
 package main
@@ -1332,8 +1284,8 @@ import (
 	_ "embed"
 	"os"
 
-	"lumichera_service/core/storage"
-	mydriver "lumichera_service/core/storage/driver/<type>"
+	mydriver "acme_storage/internal/acme"
+	"acme_storage/internal/sdk/core/storage"
 )
 
 //go:embed config.schema.json
@@ -1341,12 +1293,11 @@ var configSchemaRaw []byte
 
 func main() {
 	os.Exit(storage.RunManagedPlugin(storage.ManagedPluginConfig{
-		PluginID:        "lumichera_storage_<type>",
+		PluginID:        "acme_storage",
 		Version:         "1.0.0",
+		StorageType:     mydriver.DriverType,
+		Caps:            mydriver.DriverCaps,
 		ConfigSchemaRaw: configSchemaRaw,
-		DriverCaps: map[string]storage.Caps{
-			mydriver.DriverType: mydriver.DriverCaps,
-		},
 		Builders: map[string]storage.PluginDriverBuilder{
 			mydriver.DriverType: buildInstance,
 		},
@@ -1369,14 +1320,14 @@ func buildInstance(req storage.InstanceInitRequest) (storage.PluginBuiltInstance
 }
 ```
 
-注意：`ManagedPluginConfig` **没有** `HealthPath` 字段；进程健康由 gRPC `grpc.health.v1.Health` 上报，不需要也不允许在清单中配置 `health.path`。若清单声明了 `config_schema`，`ConfigSchemaRaw` 必须来自编译期内嵌字节（如 `//go:embed config.schema.json`，官方内置插件统一复用 `storageschema.MustBuiltinRaw(...)`），严禁运行期偷读外部磁盘文件。
+进程健康由标准 gRPC `grpc.health.v1.Health` 上报。示例中的 `ConfigSchemaRaw` 直接使用本插件编译期内嵌的 Schema。
 
 `Builders` 是「驱动类型 → 实例构造函数」映射。`GRPCPluginServer` 会按 `driver_type` 查表构建实例，并**自动**用类型断言探测实例实现了哪些可选接口（`StreamPutter` / `MultipartUploader` / `FragmentUploader` / `ThumbRenderer` / `Sizer`），无需手写能力清单。`AllowThumbRender *bool` 可在构建结果中按实例配置关闭 `ThumbRenderer` 声明（S3 用于 `render_thumb` 开关）。
 
 <a id="sec-app-a-1-3"></a>
 #### 1.3 必须实现的接口
 
-`Storage` 是唯一必选接口（见 [storage.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/storage.go)）：
+`Storage` 是唯一必选接口（见 [storage.go](../src/core/storage/storage.go)）：
 
 ```go
 type Storage interface {
@@ -1420,7 +1371,7 @@ type Storage interface {
 | `protocol_version` | 是 | 必填字符串，解析阶段去首尾空白并要求非空（省略、`null`、空串、纯空白或非字符串按无效 Manifest 拒绝）；当前宿主仅支持 `"1"`，其余值（如 `"1.0"`、`"2"`）在兼容性校验阶段返回 `ErrIncompatible` + `ErrUnsupportedProtocolVersion` |
 | `storage_protocol_version` | 是 | 精确等于 `"1"`；缺失 `ErrStorageProtocolVersionRequired`，不支持版本 `ErrIncompatible` + `ErrUnsupportedStorageProtocolVersion` |
 | `storage_type` | 是 | 恰好**一个**规范化驱动类型（首字符 `a-z`，其余 `a-z0-9_-`，≤64，禁止 `"local"`）；缺失 `ErrStorageDriversRequired`，非法项 `ErrInvalidStorageDriver`，多个不同项 `ErrMultipleStorageDrivers` |
-| `config_schema` | 否（强烈推荐） | 包内相对路径（如 `"config.schema.json"`）；所有 `mode == "managed"` 托管插件均可声明（不限插件 `type`），`external` 清单不可声明；`Storage` 插件额外要求 Schema 中 `driver_type` 与 `storage_type[0]` 一致；禁止 `..`、绝对路径与符号链接/重解析点；文件须为合法 UTF-8 JSON（推荐 LF 换行）且 ≤ 32 KiB；详情见 [§2.3](#sec-app-a-2-3) |
+| `config_schema` | 否（强烈推荐） | 包内相对路径（如 `"config.schema.json"`）；所有 `mode == "managed"` 托管插件均可声明（不限插件 `type`），`external` 清单不可声明；`Storage` 插件额外要求 Schema 中 `driver_type` 与 `storage_type` 一致；禁止 `..`、绝对路径与符号链接/重解析点；文件须为合法 UTF-8 JSON（推荐 LF 换行）且 ≤ 32 KiB；详情见 [§2.3](#sec-app-a-2-3) |
 | `mode` | 是 | 仅 `"managed"`；声明 `external` 返回 `ErrStorageModeUnsupported` |
 | `transport` | 是（新插件） | 固定填 `{"protocol":"grpc","version":"1","security":"mtls"}`（规范化去空白/小写）。严格准入校验下：缺失返回 `ErrTransportRequired`，非 `grpc/1/mtls` 返回 `ErrUnsupportedTransport`，非托管 Storage 声明返回 `ErrTransportNotAllowed`（历史过渡兼容说明见表下方） |
 | `compatibility.os` / `.arch` | 否 | 留空表示任意；官方托管当前只认证 `windows` / `amd64`，跨平台发布须逐平台实测后再声明 |
@@ -1440,7 +1391,7 @@ type Storage interface {
 > `ParseManifest` 对缺失 `transport` 的历史包保持过渡解析。安装暂存期仅在**目录或包内任一方声明 `transport`** 时才调用 `ValidateManagedTransport()` 做严格校验（双方均未声明的历史 REST 原型包在过渡期仍暂放行）。因此新插件必须完整声明 `transport` 与 `--bootstrap-stdin`，不得依赖该过渡期放行。
 
 <a id="sec-app-a-2-2"></a>
-#### 2.2 推荐清单（与 `plugins/storage/onedrive/manifest.json` 对齐）
+#### 2.2 推荐清单
 
 ```json
 {
@@ -1451,7 +1402,7 @@ type Storage interface {
   "name": "<Type> Storage Driver",
   "version": "1.0.0",
   "author": "Lumichera",
-  "homepage": "https://github.com/Lumichera/lumichera_service",
+  "homepage": "https://github.com/owner/plugin-repo",
   "description": "Managed <type> storage driver plugin",
   "protocol_version": "1",
   "storage_protocol_version": "1",
@@ -1563,13 +1514,13 @@ type Storage interface {
 | 编码与换行 | 合法 UTF-8 JSON，严格启用 `DisallowUnknownFields` 且禁止尾随内容；统一使用 **LF** 换行（`.gitattributes` 强制 `*.schema.json eol=lf`） |
 | 体积与数量上限 | 文件 ≤ **32 KiB（32,768 字节）**；`fields` ≤ **64**；`groups` ≤ **16**；每字段 `aliases` ≤ **8**；`enum_options` ≤ **64**；`pattern` ≤ **256 字节**；`label`/`placeholder` ≤ **128 字节**；`description` ≤ **512 字节** |
 | `schema_version` | 必填，当前仅允许 `1` |
-| `driver_type` | `Storage` 插件必填且与 `storage_type[0]` 一致（匹配 `^[a-z][a-z0-9_-]{0,63}$`）；其他 `managed` 插件类型可省略（若填写则须满足相同格式） |
+| `driver_type` | `Storage` 插件必填且与 `storage_type` 一致（匹配 `^[a-z][a-z0-9_-]{0,63}$`）；其他 `managed` 插件类型可省略（若填写则须满足相同格式） |
 | `auth_mode` | 可选，`"none"` / `"static"` / `"oauth"`，缺省 `"static"` |
 | `root` | 可选 `{ supported, required, label, label_i18n, description, description_i18n, placeholder }`；省略时默认 `supported=true, required=false`。`supported=false` 时提交非空 `Root` 返回 `400 InvalidSetting (root/unsupported)`；`required=true` 时空 `Root` 返回 `400 InvalidSetting (root/required)` |
 
 ##### 字段键名、类型、安全分类与位置约束
 
-| 规则项 | 权威约定（对齐 [schema.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storageschema/schema.go)） |
+| 规则项 | 权威约定（对齐 [schema.go](../src/core/storageschema/schema.go)） |
 | --- | --- |
 | `key` 与 `aliases` | `key` 必填且匹配 `^[a-z][a-z0-9_]{0,63}$`；`aliases` 大小写不敏感匹配同一规则；所有字段的 `key` + `aliases` 在**大小写不敏感**意义下全局唯一；**禁止**在 `key` 或 `aliases` 中声明系统保留键 `statebackup_enabled` |
 | 6 种字段 `type` | `string` / `integer` / `number` / `boolean` / `enum` / `string_array`。`testconfig` 与 `PUT` 会将表单字符串转为强类型 Go 值（`string` / `int64` / `float64` / `bool` / `[]string`）再下发 `CreateInstance` 并落盘 |
@@ -1967,7 +1918,7 @@ multipart_strategy?, fragment_strategy?
 <a id="sec-app-a-7-2"></a>
 #### 7.2 protobuf 契约与序列化要点
 
-* 协议定义位于 [storage.proto](https://github.com/Lumichera/lumichera_service/blob/main/src/proto/plugin/storage/v1/storage.proto) 与 [common.proto](https://github.com/Lumichera/lumichera_service/blob/main/src/proto/plugin/common/v1/common.proto)，Go 生成代码位于 `src/proto/plugin/{storage,common}/v1/*.pb.go`。
+* 协议定义位于 [storage.proto](../src/proto/plugin/storage/v1/storage.proto) 与 [common.proto](../src/proto/plugin/common/v1/common.proto)，Go 生成代码位于 `src/proto/plugin/{storage,common}/v1/*.pb.go`。
 * 线上**只有 protobuf 二进制**；不再存在 JSON 结构体字段名（旧 Wire JSON）兼容问题。
 * 枚举零值非法并要求显式填写：`PutMode`（`PUT_MODE_UNSPECIFIED` 被拒）、`OAuthUpdateAction`、`CallbackVerifyScope`、`BootstrapAction` 等。
 * `ConfigValue` 保留显式 `null`（`EXPLICIT_NULL_VALUE`）与 64 位整数精度；`TokenSnapshot.expires_in` / `ext_expires_in` 为 `int32`，`acquired_at_unix` 为 `int64`；`ObjectInfo.mod_time_unix` 为 Unix 秒；`UploadPart` 含 `number`/`etag`/`size`。
@@ -1989,7 +1940,7 @@ multipart_strategy?, fragment_strategy?
 | `atomic_move` | 支持原子改名 | HLS 切片落盘改为「直接写目标 key」 |
 | `local_path` | 对象本身是本地文件，可把真实路径交给 vips / ffmpeg | `false` 时必须能 `Materialize` 出本地文件 |
 
-**插件驱动的 `LocalPath` 必须为 `false`**（远端对象不可能是本地路径）；本地目录语义只属于宿主内置 `local` 与 WebDAV 本地目录适配。
+**插件驱动的 `LocalPath` 必须为 `false`**。本机目录使用宿主内置的 `local` 驱动。
 
 <a id="sec-app-a-8-2"></a>
 #### 8.2 可选接口与宿主包装
@@ -2130,7 +2081,7 @@ Go 插件通常只需返回包装了 `storage` 哨兵的错误；`GRPCPluginServ
 <a id="sec-app-a-10"></a>
 ### 10. OAuth 回环写回与主动推送
 
-仅 OAuth 类驱动（OneDrive / Google Drive 及同类）需要。当前宿主只为驱动类型 `onedrive` 与 `googledrive` 在会话启动时启用回调客户端凭据（`driversNeedCallback`）；新增 OAuth 驱动类型需在宿主侧补充该开关以及授权、回调与持久化支持。
+宿主根据插件包的配置 Schema 启用会话回调凭据。Schema 声明 `auth_mode: "oauth"`，或任一字段声明 `managed: "oauth"`，即可启用。插件还需通过 `GetCapabilities` 声明 `oauth_provider` 并实现授权地址生成与换码，才能接入宿主的通用浏览器授权流程。
 
 <a id="sec-app-a-10-1"></a>
 #### 10.1 回调租约与传输
@@ -2145,7 +2096,7 @@ Go 插件通常只需返回包装了 `storage` 哨兵的错误；`GRPCPluginServ
 | `endpoint` | `commonv1.CallbackEndpoint`，必须与会话已认证的回调端点一致（地址 + 服务端身份），否则 `CreateInstance` 以 `InvalidArgument`（`INVALID_ARGUMENT`，`BEFORE_DRIVER`）拒绝 |
 
 * **临时实例（`ephemeral=true`）永不下发租约**；服务端收到即拒绝。候选探测也不下发 `refresh_token`。
-* 插件侧 Go SDK：构建函数中使用 `storage.NewPluginOAuthWriteback(pluginID, req, nil)`（参考 `src/cmd/storage-plugin-onedrive/main.go`），`GRPCPluginServer` 会把会话的 mTLS 回调通道注入 `req.CallbackWriter`。若绕过 SDK 且仅有裸回环地址（无 scheme）而没有 `CallbackWriter`，写回会返回 `ErrOAuthWritebackRequiresGRPC`，**禁止**回落到 HTTP。
+* 插件侧 Go SDK：构建函数中使用 `storage.NewPluginOAuthWriteback(pluginID, req, nil)`（参考独立 OneDrive 插件仓库 `lumichera_storage_onedrive` 的 `main.go`；宿主仓库不再内置 OneDrive 插件入口），`GRPCPluginServer` 会把会话的 mTLS 回调通道注入 `req.CallbackWriter`。若绕过 SDK 且仅有裸回环地址（无 scheme）而没有 `CallbackWriter`，写回会返回 `ErrOAuthWritebackRequiresGRPC`，**禁止**回落到 HTTP。
 * Go 插件**无需手写**回调客户端拨号、证书轮换或信任集更新；`plugintransport.ServerSession` 已处理 `ROTATE_*` / `UPDATE_CALLBACK_TRUST` 帧并在收到后执行只读 `VerifyCallback` 探测（探测失败只记录诊断，宿主依据记录决定是否继续切换）。
 
 <a id="sec-app-a-10-2"></a>
@@ -2241,21 +2192,21 @@ instance_handle, action(REFRESH|CLEAR), auth_generation, token_version, token?
 <a id="sec-app-a-12-1"></a>
 #### 12.1 构建与自检
 
-目标是将插件编译为独立可执行文件，并运行一次 `--check` 确认自检通过。存储插件不依赖宿主的 CGO（`ffmpeg` / `magick` / `vips`），推荐关闭 CGO 做纯静态编译：
+在插件仓库根目录构建，随后执行 `--check`。下面以使用仓库内 `vendor/` 的 Go 插件为例：
 
 - **Linux / macOS**：
 
 ```sh
-CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o storage-plugin-<type> ./src/cmd/storage-plugin-<type>
-./storage-plugin-<type> --check
+CGO_ENABLED=0 go build -mod=vendor -trimpath -ldflags "-s -w" -o storage-plugin-acme .
+./storage-plugin-acme --check
 ```
 
 - **Windows（PowerShell）**：
 
 ```powershell
 $env:CGO_ENABLED = "0"
-go build -trimpath -ldflags "-s -w" -o storage-plugin-<type>.exe ./src/cmd/storage-plugin-<type>
-.\storage-plugin-<type>.exe --check
+go build -mod=vendor -trimpath -ldflags "-s -w" -o storage-plugin-acme.exe .
+.\storage-plugin-acme.exe --check
 ```
 
 * `--check` 必须退出码为 `0` 且输出（声明 `ConfigSchemaRaw` 时带 `config_schema_version=1`）：
@@ -2287,7 +2238,7 @@ ok plugin=<id> version=<v> storage_protocol=1 transport=grpc/1/mtls config_schem
   "plugin_id": "lumichera_storage_<type>",
   "type": "Storage",
   "name": "<Type> Storage Driver",
-  "repo": "Lumichera/lumichera_service",
+  "repo": "<owner>/<plugin-repo>",
   "versions": [
     {
       "version": "1.0.0",
@@ -2302,7 +2253,7 @@ ok plugin=<id> version=<v> storage_protocol=1 transport=grpc/1/mtls config_schem
         {
           "asset_id": 987654321,
           "file": "storage-plugin-<type>-1.0.0-windows-amd64.zip",
-          "download_url": "https://github.com/Lumichera/lumichera_service/releases/download/v1.0.0/storage-plugin-<type>-1.0.0-windows-amd64.zip",
+          "download_url": "https://github.com/owner/plugin-repo/releases/download/v1.0.0/storage-plugin-<type>-1.0.0-windows-amd64.zip",
           "os": "windows",
           "arch": "amd64",
           "min_service_version": "1.5.0",
@@ -2352,7 +2303,7 @@ plugin_id = 'lumichera_storage_<type>'
 # 驱动私有配置
 ```
 
-* `plugin_id` 是更新表单的**三态**语义：省略 = 保持原绑定；空串 `""`（显式提交 `PluginID=`）= 解绑回已注册且兼容的静态实现，若宿主没有对应静态实现则配置校验拒绝并保留原绑定；非空 = 绑定/切换。纯插件驱动（如仅由插件提供的 `acme`）在无静态实现时不能通过 `PluginID=` 回滚，应回退到已验证的兼容插件版本，或切换到兼容插件并保持实例名、驱动类型和后端位置一致。三态语义仅适用于更新表单，新建时省略 `PluginID` 表示使用静态实现。
+* 编辑已绑定的远端实例时，省略 `PluginID` 会保留现有绑定，提交非空值用于绑定或换绑，提交空串会被拒绝。新建远端实例时可显式指定 `PluginID`。省略该字段时，宿主只在该类型恰有一个已安装提供者时自动绑定。`local` 实例使用宿主内置驱动。
 * 内置 `local` 与「本地目录模式 webdav」**禁止**绑定 `plugin_id`（配置层直接拒绝）。
 * 推荐使用管理 API 在线切换（`PUT /storage/drivers/:name`），宿主会自动按以下顺序安全切换（任一步失败都会保留原绑定并恢复写入准入与旧代理，冲突返回 `409`）：
   1. 用临时句柄初始化候选实例并校验配置；
@@ -2360,7 +2311,7 @@ plugin_id = 'lumichera_storage_<type>'
   3. 暂停该实例的新业务写入，等待已准入的写入和数据库事务结束，并排空旧代理在途请求；
   4. **写入完全静止后**，分页全量核验所有未完成（`false` 与 `committing`）的 `Multipart` / `Fragment` 上传会话都能沿用原凭证恢复；
   5. 原子写盘并热替换运行态代理。
-  存在已注册且兼容的静态实现时，显式提交 `PluginID=` 可回滚；仅有插件实现时需通过兼容插件版本或切换兼容插件恢复。
+  远端实例通过安装兼容的插件版本或换绑到兼容插件来恢复。
 * 插件被任一实例绑定时，禁止停用 / 停止 / 卸载（`409 Conflict`）。
 * 升级前必须保证新版本覆盖该插件当前已绑定的**全部**驱动类型且协议兼容，否则在暂存期即拒绝，旧版本继续服务；升级/降级目标包缺少 `transport` 或与已绑定实例不兼容时按 §12.2 拒绝。
 
@@ -2375,8 +2326,8 @@ plugin_id = 'lumichera_storage_<type>'
 | 项 | 做法 |
 |---|---|
 | 驱动接口 | 对 `Storage` 的每个方法覆盖正常、`ErrNotExist`、`ctx` 取消 |
-| gRPC 端到端 | 参考 [driver/webdav/plugin_e2e_test.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/driver/webdav/plugin_e2e_test.go)：`plugintest.Start`（进程内真实 mTLS 服务端）+ `Dial` + `CreateInstanceGRPC` + `NewGRPCPluginClient` + `NewPluginProxyCore`/`WrapPluginProxy` |
-| 进程级启动帧 | 参考 [plugin_grpc_process_test.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/plugin_grpc_process_test.go)：`plugintransport.StartWithBootstrap` + 子进程 `RunManagedPlugin` |
+| gRPC 端到端 | 参考独立 WebDAV 插件的 `TestManagedWebDAV`，验证插件进程握手、实例创建和远端对象操作 |
+| 进程级启动帧 | 参考 [plugin_grpc_process_test.go](../src/core/storage/plugin_grpc_process_test.go)：`plugintransport.StartWithBootstrap` + 子进程 `RunManagedPlugin` |
 | 可选能力一致性 | 断言 `OptionalCapabilities` 与实际接口实现一致（声明即实现） |
 | 流式帧协议 | 首帧 header、重复 header 拒绝、声明长度不足/超出拒绝、空对象 `GetObject` 仍先返回 header、超长 chunk 被 gRPC 拒绝的行为 |
 | 错误模型 | `PluginStatusError` / `DecodePluginError` 双向保持 `errors.Is` 语义与 `Stage`/`Field`/`SideEffectUncertain`；裸 `Unimplemented`/`ResourceExhausted` 被归为不可用 |
@@ -2409,7 +2360,7 @@ plugin_id = 'lumichera_storage_<type>'
 2. `PUT /storage/drivers/:name` 绑定后，`GET /storage/drivers` 的 `Diagnostics` 四维状态初始为 `ready` / `bound` / `ready` / `unknown`；调用 `POST /storage/drivers/:name/test` 通过后 `BackendHealth` 更新为 `healthy`；
 3. `blob` 路由的大文件分片上传 + 断点续传来回验证；
 4. 关闭插件进程后实例进入离线诊断态、业务按副本回退，重启后自动恢复；
-5. 有已注册且兼容的静态实现时，显式 `PluginID=` 解绑成功；无静态实现时拒绝解绑并保留原绑定（可验证仅插件提供的驱动类型）；纯插件驱动通过兼容的插件版本或切换兼容插件后恢复读写；
+5. 远端实例显式提交 `PluginID=` 时，保存被拒绝并保留原绑定。验证安装兼容的插件版本或换绑兼容插件后可恢复读写；
 6. 重启宿主后插件重新经启动帧握手并自动恢复绑定（无需手工确认）。
 
 > **已知限制**：`/storage/support` 的能力矩阵来自宿主进程内的 `storage.DriverCapsOf`（静态登记），**不会**用插件握手的 `driver_caps` 回填。因此「仅由插件提供、宿主未静态登记」的新驱动类型，其 `Caps` 在该接口中可能为空。业务运行期能力以 `CreateInstanceResponse.caps` 为准，不受影响。若需要管理端展示正确能力矩阵，需在宿主侧为该类型补充静态能力登记，或在文档中说明该字段可缺省。
@@ -2437,7 +2388,7 @@ plugin_id = 'lumichera_storage_<type>'
 | 大文件上传被 gRPC 拒绝 `ResourceExhausted` | 单条消息超过 4 MiB | 客户端分块应 256 KiB；自定义实现同样按小块发送 |
 | 上传中断后无法续传 | 会话状态只存在内存；`upload_id` / `upload_url` 依赖进程内映射 | 改为远端/持久化可恢复的凭证 |
 | `UploadRange` 返回 `InvalidArgument` 且 `field=fragment_size` | 单次区间超过实例策略上限（取 `max(default,min,max)`，未设置字段按 `0` 计算；结果为 `0` 或超过 `1 GiB` 时按 `1 GiB` 处理）；或字节数与 `[start,end]` 不符 | 检查策略参数与客户端区间切分；确认 chunk 总字节数恰为 `end-start+1` |
-| OAuth 写回在 `CreateInstance` 阶段被拒（`InvalidArgument` / `INVALID_ARGUMENT`） | 临时实例带了租约；或 `oauth_callback.endpoint` 与会话回调端点地址/身份不一致；或会话无回调能力 | 确认驱动类型在宿主回调白名单（当前 `onedrive`/`googledrive`）、实例非临时、端点来自会话下发 |
+| OAuth 写回在 `CreateInstance` 阶段被拒（`InvalidArgument` / `INVALID_ARGUMENT`） | 临时实例带了租约；或 `oauth_callback.endpoint` 与会话回调端点地址/身份不一致；或会话无回调能力 | 检查插件 Schema 的 OAuth 声明，确认实例为正式实例且端点来自当前会话 |
 | OAuth 写回被拒 `FailedPrecondition` / `PermissionDenied` / `Unauthenticated` | `stale_generation`/`stale_handle`/`stale_auth_generation`/`stale_token_version`；租约被其它会话使用；回调令牌无效 | 严格 persist-before-publish；不跨句柄/会话复用写回客户端；宿主明确拒绝类 gRPC 状态码（见 §10.2）不要重试 |
 | 插件被策略阻断/升级失败 | `revocations.json` 命中；新版本未覆盖已绑定驱动类型或协议/传输不兼容；排空超时 | 解除撤销后由管理员显式重新启用；确认新包覆盖已绑定实例；检查长时间未关闭的流后重试 |
 | Windows 测试启动返回 `0xc0000135` | 主程序测试依赖 FFmpeg DLL，当前进程 `PATH` 未包含 | 将 `plugins\ffmpeg\n7.0.2\bin` 等加入当前测试会话 `PATH`（纯插件 `CGO_ENABLED=0` 构建不受影响） |
@@ -2468,14 +2419,14 @@ plugin_id = 'lumichera_storage_<type>'
 <a id="sec-app-a-appendix-a"></a>
 ### 附表 A-1：现有托管存储插件与入口对照
 
-| 插件 ID | 驱动类型 | 进程入口 | 驱动实现 | 清单 | 配置 Schema |
-|---|---|---|---|---|---|
-| `lumichera_storage_webdav` | `webdav` | [src/cmd/storage-plugin-webdav/main.go](https://github.com/Lumichera/lumichera_service/blob/main/src/cmd/storage-plugin-webdav/main.go) | [src/core/storage/driver/webdav](https://github.com/Lumichera/lumichera_service/tree/main/src/core/storage/driver/webdav) | [plugins/storage/webdav/manifest.json](https://github.com/Lumichera/lumichera_service/blob/main/plugins/storage/webdav/manifest.json) | [plugins/storage/webdav/config.schema.json](https://github.com/Lumichera/lumichera_service/blob/main/plugins/storage/webdav/config.schema.json) |
-| `lumichera_storage_s3` | `s3` | [src/cmd/storage-plugin-s3/main.go](https://github.com/Lumichera/lumichera_service/blob/main/src/cmd/storage-plugin-s3/main.go) | [src/core/storage/driver/s3](https://github.com/Lumichera/lumichera_service/tree/main/src/core/storage/driver/s3) | [plugins/storage/s3/manifest.json](https://github.com/Lumichera/lumichera_service/blob/main/plugins/storage/s3/manifest.json) | [plugins/storage/s3/config.schema.json](https://github.com/Lumichera/lumichera_service/blob/main/plugins/storage/s3/config.schema.json) |
-| `lumichera_storage_onedrive` | `onedrive` | [src/cmd/storage-plugin-onedrive/main.go](https://github.com/Lumichera/lumichera_service/blob/main/src/cmd/storage-plugin-onedrive/main.go) | [src/core/storage/driver/onedrive](https://github.com/Lumichera/lumichera_service/tree/main/src/core/storage/driver/onedrive) | [plugins/storage/onedrive/manifest.json](https://github.com/Lumichera/lumichera_service/blob/main/plugins/storage/onedrive/manifest.json) | [plugins/storage/onedrive/config.schema.json](https://github.com/Lumichera/lumichera_service/blob/main/plugins/storage/onedrive/config.schema.json) |
-| `lumichera_storage_googledrive` | `googledrive` | [src/cmd/storage-plugin-googledrive/main.go](https://github.com/Lumichera/lumichera_service/blob/main/src/cmd/storage-plugin-googledrive/main.go) | [src/core/storage/driver/googledrive](https://github.com/Lumichera/lumichera_service/tree/main/src/core/storage/driver/googledrive) | [plugins/storage/googledrive/manifest.json](https://github.com/Lumichera/lumichera_service/blob/main/plugins/storage/googledrive/manifest.json) | [plugins/storage/googledrive/config.schema.json](https://github.com/Lumichera/lumichera_service/blob/main/plugins/storage/googledrive/config.schema.json) |
+下列插件均在独立仓库维护。每个插件的入口、清单、配置 Schema 和构建脚本都位于各自仓库根目录。查阅[迁移产物清单](./storage-plugin-only-architecture-implementation.md)可定位这些项目。
 
-现有四个插件共享同一套入口模式：`storage.RunManagedPlugin` + `Builders` + `ConfigSchemaRaw: storageschema.MustBuiltinRaw(...)` + `plugins/storage/<type>/manifest.json`（含 `config_schema`、`transport: grpc/1/mtls` 与 `--bootstrap-stdin`）；官方内置 Schema 唯一源位于 [src/core/storageschema/builtin](https://github.com/Lumichera/lumichera_service/tree/main/src/core/storageschema/builtin)。`webdav` 插件拒绝本地目录路径（本地目录由宿主 [webdav_local.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/webdav_local.go) 永久处理）。
+| 插件 ID | 驱动类型 | 驱动实现目录 |
+| --- | --- | --- |
+| `lumichera_storage_webdav` | `webdav` | `internal/webdav` |
+| `lumichera_storage_s3` | `s3` | `internal/s3` |
+| `lumichera_storage_onedrive` | `onedrive` | `internal/onedrive` |
+| `lumichera_storage_googledrive` | `googledrive` | `internal/googledrive` |
 
 ---
 
@@ -2483,19 +2434,19 @@ plugin_id = 'lumichera_storage_<type>'
 ### 附表 A-2：跨语言实现策略与检查表
 
 <a id="sec-app-a-b-1"></a>
-#### B.1 官方策略
+#### B.1 开发组件与兼容性验证
 
-* **v1 仅官方支持 Go 插件开发**：推荐直接复用 `lumichera_service/core/storage`（`RunManagedPlugin`、`PluginBuiltInstance`、`Storage` 接口、可选接口）与 `lumichera_service/core/plugintransport`（会话、mTLS、启动帧、轮换、回调客户端）。这样传输层、证书轮换、错误映射和 OAuth 写回均由 SDK 实现，无需重复开发。
-* 不提供跨语言 SDK，也不在 v1 对非 Go 实现做兼容性认证。若确需其它语言实现，必须自行完整实现下列冻结契约并自行承担兼容与安全验证成本；生命周期与传输行为变化以仓库源码为准。
+* 现有 Go 插件在各自模块的 `internal/sdk` 中维护运行器、驱动接口和传输实现。`RunManagedPlugin` 是这些插件自己的进程入口实现，构建时无需引用宿主的 Go 模块。
+* 插件可选择实现语言和内部结构。自行实现时，从[协议定义](#sec-appendix-a)和下节的进程与传输约定出发，使用目标版本宿主验证安装、启动和驱动实例操作。
 
 <a id="sec-app-a-b-2"></a>
 #### B.2 非 Go 实现必须对齐的传输与协议契约
 
-1. **启动参数与 stdin 帧**：[plugin_runner.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/plugin_runner.go) + [bootstrap.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/plugintransport/bootstrap.go)。`--port`、`--bootstrap-stdin`，`--check`（输出 `transport=grpc/1/mtls`）；stdin 帧为 4 字节大端长度 + `BootstrapEnvelope` protobuf（单帧 ≤ 256 KiB，`version=1`，`sequence` 单调递增），30 秒内读取首帧且必须为 `INIT`；后续处理 `ROTATE_*` 与 `UPDATE_CALLBACK_TRUST`；管道异常停机。
-2. **mTLS 与会话鉴权**：[server_session.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/plugintransport/server_session.go)、[cert.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/plugintransport/cert.go)、[tls.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/plugintransport/tls.go)。TLS 1.3 + ALPN `h2`；证书 URI SAN 角色与代次校验；metadata `x-lumichera-session-token` 常量时间校验；4 MiB 消息上限；keepalive 参数。
-3. **Status 详情与错误映射**：[plugin_errors.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/plugin_errors.go) 与 [common.proto](https://github.com/Lumichera/lumichera_service/blob/main/src/proto/plugin/common/v1/common.proto)。必须返回 gRPC 状态 + `PluginError` 详情（`reason`/`stage`/`side_effect_uncertain`/`field`/`message`），并正确处理流式 post-commit 副作用语义。
-4. **全部插件侧服务**：[storage.proto](https://github.com/Lumichera/lumichera_service/blob/main/src/proto/plugin/storage/v1/storage.proto) 中的 `StorageInstance`、`StorageObject`、`StorageMultipart`、`StorageFragment`、`StorageOAuth`，[common.proto](https://github.com/Lumichera/lumichera_service/blob/main/src/proto/plugin/common/v1/common.proto) 中的 `PluginControl`（`Describe`/`GetTransportStatus`/`Shutdown`；`VerifyTransport` 正式服务端恒 false），以及 `grpc.health.v1.Health`（服务名 `""`，SERVING/NOT_SERVING）与流式帧规则（首帧 header、256 KiB 建议分块、长度校验）。
-5. **OAuth 回调**：[server_session.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/plugintransport/server_session.go) 的 `CallbackPersistToken` / `CallbackVerifyRotation` / `PerformStagedCallbackVerification` / `PerformCallbackTrustVerification`，以及 `HostOAuth.PersistToken` / `VerifyCallback` 与 `StorageOAuth.PushTokenUpdate`（§10）。
+1. **启动参数与 stdin 帧**：[plugin_runner.go](../src/core/storage/plugin_runner.go) + [bootstrap.go](../src/core/plugintransport/bootstrap.go)。`--port`、`--bootstrap-stdin`，`--check`（输出 `transport=grpc/1/mtls`）；stdin 帧为 4 字节大端长度 + `BootstrapEnvelope` protobuf（单帧 ≤ 256 KiB，`version=1`，`sequence` 单调递增），30 秒内读取首帧且必须为 `INIT`；后续处理 `ROTATE_*` 与 `UPDATE_CALLBACK_TRUST`；管道异常停机。
+2. **mTLS 与会话鉴权**：[server_session.go](../src/core/plugintransport/server_session.go)、[cert.go](../src/core/plugintransport/cert.go)、[tls.go](../src/core/plugintransport/tls.go)。TLS 1.3 + ALPN `h2`；证书 URI SAN 角色与代次校验；metadata `x-lumichera-session-token` 常量时间校验；4 MiB 消息上限；keepalive 参数。
+3. **Status 详情与错误映射**：[plugin_errors.go](../src/core/storage/plugin_errors.go) 与 [common.proto](../src/proto/plugin/common/v1/common.proto)。必须返回 gRPC 状态 + `PluginError` 详情（`reason`/`stage`/`side_effect_uncertain`/`field`/`message`），并正确处理流式 post-commit 副作用语义。
+4. **全部插件侧服务**：[storage.proto](../src/proto/plugin/storage/v1/storage.proto) 中的 `StorageInstance`、`StorageObject`、`StorageMultipart`、`StorageFragment`、`StorageOAuth`，[common.proto](../src/proto/plugin/common/v1/common.proto) 中的 `PluginControl`（`Describe`/`GetTransportStatus`/`Shutdown`；`VerifyTransport` 正式服务端恒 false），以及 `grpc.health.v1.Health`（服务名 `""`，SERVING/NOT_SERVING）与流式帧规则（首帧 header、256 KiB 建议分块、长度校验）。
+5. **OAuth 回调**：[server_session.go](../src/core/plugintransport/server_session.go) 的 `CallbackPersistToken` / `CallbackVerifyRotation` / `PerformStagedCallbackVerification` / `PerformCallbackTrustVerification`，以及 `HostOAuth.PersistToken` / `VerifyCallback` 与 `StorageOAuth.PushTokenUpdate`（§10）。
 6. **ConfigValue**：`settings` 解码保持字符串/布尔/int64/双精度/列表/字典/显式 null 类型与 64 位整数精度（§4.5）。
 7. **进程与数据目录**：`LUMICHERA_PLUGIN_DATA_DIR`、stdout/stderr 日志、退出码与 30 秒首帧期限、优雅/强制停机时序（§3）。
 8. **配置 Schema 嵌入与握手摘要**：清单声明 `config_schema` 时，必须在二进制内嵌入与包内 UTF-8 LF `config.schema.json` 完全一致的原始字节，计算 lowercase hex SHA-256 并在 `GetCapabilities` 返回 `config_schema_version=1` 与 `config_schema_sha256`（未声明时返回 `0` 与 `""`）；禁止运行期偷读外部磁盘文件（§2.3、§5.1）。
@@ -2503,7 +2454,7 @@ plugin_id = 'lumichera_storage_<type>'
 <a id="sec-app-a-b-3"></a>
 #### B.3 Go 插件复查清单
 
-- [ ] 使用 `storage.RunManagedPlugin` 且 `ManagedPluginConfig` 不含 `HealthPath`；入口 `PluginID`/`Version` 与清单一致
+- [ ] 插件在独立模块构建，握手报告的插件 ID 和版本与清单一致
 - [ ] Manifest 含 `transport: grpc/1/mtls`、`min_service_version >= 1.5.0`、`args: ["--port","${PORT}","--bootstrap-stdin"]`、无 `health.path`/`--token`/`${TOKEN}`，`storage_type` 恰好一项
 - [ ] 若声明 `config_schema`：包内文件为 UTF-8 LF、体积 ≤ 32 KiB、已列入 `runtime.required_files`，与 `ManagedPluginConfig.ConfigSchemaRaw`（`//go:embed`）逐字节一致，且正确声明 `secret`/`managed`、`location_role` 与 `ui.visible_when`
 - [ ] `CGO_ENABLED=0` 构建成功，`--check` 输出包含 `transport=grpc/1/mtls`（声明 `ConfigSchemaRaw` 时含 `config_schema_version=1`）
@@ -2519,14 +2470,14 @@ plugin_id = 'lumichera_storage_<type>'
 <a id="sec-appendix-b"></a>
 ## 附录 B：存储插件开发指南（操作手册）
 
-适用于 `type = Storage`、`mode = managed`、`transport = grpc/1/mtls`、`storage_protocol_version = "1"`。本文用远端 WebDAV 走通构建、测试、发布和绑定，再说明如何接入自己的后端。所有步骤按跨平台方式说明（命令从仓库根目录执行，需 Go 1.26；当前官方认证运行平台为 `windows/amd64`，Linux / macOS 上同样可按步骤开发、自检与交叉编译）。
+适用于 `type = Storage`、`mode = managed`、`transport = grpc/1/mtls`、`storage_protocol_version = "1"`。以独立 WebDAV 插件为例，说明构建、测试、发布和绑定。插件构建命令在对应插件仓库根目录运行，构建所需 Go 版本和目标平台以该插件的 `go.mod` 和清单为准。
 
 > 完整协议细节（gRPC 服务、流式帧、错误模型与 `Stage` 语义、OAuth mTLS 写回、清单与目录字段、禁止项）以[存储插件开发与接入规范](#sec-appendix-a)为准；本文侧重可复制的操作步骤。托管插件只使用原生 gRPC over HTTP/2 + mTLS，**不再使用** REST/JSON、`/storage/v1/*` 路由、`--token` 或 `health.path`。
 
 <a id="sec-app-b-1"></a>
 ### 1. 先确定插件边界
 
-宿主管理驱动实例配置、`blob` / `cache` 路由、副本、上传会话、临时文件、缩略图落地、OAuth 授权与持久化、托管会话与 mTLS/证书轮换。插件将逻辑 key 映射到远端对象，执行单对象读写、元数据查询、单对象删除和所声明的可选操作（不再要求实现 `List` 枚举或 `DeletePrefix` 前缀删除，协议中也不存在对应 RPC）。`local` 和指向本机目录的 WebDAV 由宿主处理，不能绑定插件。
+宿主管理驱动实例配置、`blob` / `cache` 路由、副本、上传会话、临时文件、缩略图落地、OAuth 授权与持久化、托管会话与 mTLS/证书轮换。插件将逻辑 key 映射到远端对象，执行单对象读写、元数据查询、单对象删除和所声明的可选操作（不再要求实现 `List` 枚举或 `DeletePrefix` 前缀删除，协议中也不存在对应 RPC）。本机目录由宿主的 `local` 驱动处理，WebDAV 插件用于 HTTP(S) 远端。
 
 | 标识 | WebDAV 示例 | 使用范围 |
 | --- | --- | --- |
@@ -2535,62 +2486,25 @@ plugin_id = 'lumichera_storage_<type>'
 | 实例名 | `dav_demo` | 由管理员命名，路由、副本和续传记录引用它 |
 | `instance_handle` | 宿主分配的不透明值 | 一次实例初始化的寻址依据，同名线上实例和测试实例可同时存在 |
 
-开发新插件时使用自己的插件 ID。若替换已有实现，保留驱动类型、配置含义、对象 key 和后端会话格式。若新增类型，例如 `acme`，在清单、`DriverCaps`、`Builders`、宿主静态能力登记（可选）和保存表单中统一使用它，创建实例时显式指定 `PluginID`。
+开发新插件时使用自己的插件 ID。若替换已有实现，保留驱动类型、配置含义、对象 key 和后端会话格式。若新增类型，例如 `acme`，在清单、插件能力申报和实例配置中统一使用该类型。创建实例时指定 `PluginID`。
 
-新增类型应一并提供 `config.schema.json`（见[附录 A §2.3](#sec-app-a-2-3)），在其中声明 `location_role`（`endpoint` / `container` / `prefix`）、`secret: true`（静态密钥）与 `managed: "oauth"`（OAuth 令牌）。宿主会自动据此完成表单渲染、前置类型/范围校验、脱敏与别名组合并、换绑位置比对，以及跨插件换绑下发 `CreateInstance` 时的最小暴露字段投影（仅当双边均未声明 Schema 时才回退旧版[位置比较](https://github.com/Lumichera/lumichera_service/blob/main/src/service/storage/backend_location.go)兼容分支）。新 OAuth 服务商仍需宿主侧授权、回调白名单（当前仅 `onedrive` / `googledrive`）、回调与持久化支持。
+新增类型应一并提供 `config.schema.json`（见[附录 A §2.3](#sec-app-a-2-3)），在其中声明 `location_role`（`endpoint` / `container` / `prefix`）、`secret: true`（静态密钥）与 `managed: "oauth"`（OAuth 令牌）。宿主会自动据此完成表单渲染、前置类型/范围校验、脱敏与别名组合并、换绑位置比对，以及跨插件换绑下发 `CreateInstance` 时的最小暴露字段投影（仅当双边均未声明 Schema 时才回退旧版[位置比较](../src/service/storage/backend_location.go)兼容分支）。新增 OAuth 服务商时，在插件中声明授权能力并实现提供方逻辑。在提供方控制台登记宿主返回的通用回调地址，按[第 10 节](#sec-app-a-10)配置令牌写回。
 
 <a id="sec-app-b-2"></a>
 ### 2. 构建并验证参考插件
 
-本节以仓库自带的 [WebDAV 入口](https://github.com/Lumichera/lumichera_service/blob/main/src/cmd/storage-plugin-webdav/main.go)、[WebDAV 驱动](https://github.com/Lumichera/lumichera_service/tree/main/src/core/storage/driver/webdav) 和 [WebDAV 插件清单](https://github.com/Lumichera/lumichera_service/blob/main/plugins/storage/webdav/manifest.json) 为例，在临时目录里生成一个可分发的独立 ZIP 包（不会安装插件或修改宿主配置）。
+以[独立 WebDAV 插件](#sec-app-a-appendix-a)为例，在该插件仓库根目录执行以下命令，生成 Windows AMD64 制品：
 
-仓库自带的 WebDAV 清单仅声明 `windows/amd64`，且 `runtime.command` 为 `storage-plugin-webdav.exe`。因此只有 Windows 步骤可以直接生成可安装、可分发的 ZIP；Linux / macOS 步骤仅用于构建与 `--check` 自检。发布 Unix 制品前，必须另备匹配目标平台的清单（调整 `compatibility.os` / `arch`、`runtime.command` 和 `runtime.required_files`）并单独打包、登记。
-
-按以下 4 步完成（目录创建、复制与压缩均可手动操作）：
-
-1. **建临时目录并放入插件清单与 Schema**：在任意位置新建空文件夹（例如 `dist/webdav`），将 `plugins/storage/webdav/manifest.json` 和 `plugins/storage/webdav/config.schema.json` 原样复制进去（保持 UTF-8 LF 换行）。
-2. **静态编译插件到该目录**：从仓库根目录关闭 CGO 编译：
-   - Windows（PowerShell，可直接用于打包 `windows/amd64` 制品）：
-     ```powershell
-     $env:CGO_ENABLED = "0"
-     go build -o dist/webdav/storage-plugin-webdav.exe ./src/cmd/storage-plugin-webdav
-     ```
-   - Linux / macOS（仅用于本地构建与自检；如需打包发行，须先将上述目录中的清单改为目标平台版本，并把 `runtime.command`、`runtime.required_files` 中的文件名改为无后缀的 `storage-plugin-webdav`）：
-     ```sh
-     CGO_ENABLED=0 go build -o dist/webdav/storage-plugin-webdav ./src/cmd/storage-plugin-webdav
-     ```
-3. **运行自检**：执行编译出的程序并传入 `--check`（Windows 运行 `.\dist\webdav\storage-plugin-webdav.exe --check`，Linux / macOS 运行 `./dist/webdav/storage-plugin-webdav --check`），退出码应为 `0` 且输出：
-
-```text
-ok plugin=lumichera_storage_webdav version=1.0.0 storage_protocol=1 transport=grpc/1/mtls config_schema_version=1
+```powershell
+.\build.ps1
 ```
 
-4. **打包为 ZIP 并计算 SHA-256**：
-   - **打 ZIP**：Windows 可直接将 `manifest.json`、`config.schema.json` 和 `storage-plugin-webdav.exe` 打包，例如：
-     ```powershell
-     Compress-Archive -Path dist/webdav/manifest.json, dist/webdav/config.schema.json, dist/webdav/storage-plugin-webdav.exe -DestinationPath webdav-windows-amd64.zip
-     ```
-     Linux / macOS 上只有在准备好匹配目标平台的清单和无后缀可执行文件后，才能独立打包（例如 `zip -j webdav-linux-amd64.zip dist/webdav/manifest.json dist/webdav/config.schema.json dist/webdav/storage-plugin-webdav`），不能与 Windows 清单混用。无论使用哪种工具，ZIP 根目录都必须直接包含 `manifest.json`、`config.schema.json` 和清单 `runtime.command` 指向的可执行文件（或最多包一层顶层目录）。
-   - **算 SHA-256**（供发布到 Registry 时填写）：Linux 用 `sha256sum webdav-linux-amd64.zip`，macOS 用 `shasum -a 256 webdav-linux-amd64.zip`，Windows PowerShell 用 `Get-FileHash webdav-windows-amd64.zip -Algorithm SHA256`。
-
-ZIP 根目录应包含 `manifest.json`、`config.schema.json` 和对应的可执行文件。`--check` 校验 `PluginID` 非空、`Builders` 非空以及内嵌 `ConfigSchemaRaw`（若非空）合法性，不读取 stdin、不监听端口、不访问远端。还要验证真实 gRPC 握手和读写。
+脚本使用仓库内的依赖，运行驱动测试、编译插件、验证真实子进程握手与自检，并将 ZIP 写入 `dist/`。包内包含 `manifest.json`、`config.schema.json` 和清单指定的 `storage-plugin-webdav.exe`。脚本同时输出 ZIP 的 SHA-256。发布其他平台时，使用该平台的可执行文件和清单，并验证对应制品。
 
 <a id="sec-app-b-h1"></a>
-#### 不能像普通服务一样手动启动
+#### 通过宿主验证运行
 
-托管插件必须通过宿主（或测试里的 `StartWithBootstrap`）经 stdin 匿名管道下发 `INIT` 启动帧（包含每会话 mTLS 证书与会话令牌）。仅传 `--port` 会因缺少 `--bootstrap-stdin` 立即以退出码 `2` 退出；同时提供 `--port` 与 `--bootstrap-stdin` 但 stdin 无有效首帧时，才会读取首帧并在失败或 30 秒超时后以退出码 `1` 退出。请用下面的 Go 测试方式验证：
-
-- **进程内真实 mTLS 端到端**：参考 [WebDAV 切换测试](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/driver/webdav/plugin_e2e_test.go)，使用 `core/storage/plugintest` 启动 `GRPCPluginServer` 并走 `CreateInstanceGRPC` + `NewGRPCPluginClient` + `NewPluginProxyCore`；
-- **真实子进程 + 匿名管道启动帧**：参考 [plugin_grpc_process_test.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/plugin_grpc_process_test.go) 的 `TestManagedPluginProcessServesGRPCOverBootstrapPipe`，用 `plugintransport.StartWithBootstrap` 下发 `INIT` 帧，随后 `DialPlugin` 完成 `Describe`、`Health`、`GetCapabilities`、`CreateInstance` 与 `Shutdown`。
-
-在仓库根目录运行（Linux / macOS / Windows 通用）：
-
-```sh
-# 参考插件进程内端到端（纯插件不依赖宿主 CGO，可直接运行）
-go test ./src/core/storage/driver/webdav -run "^TestWebDAVManagedPluginE2ESwitchAndRollback$" -count=1 -v
-# 真实子进程启动帧、mTLS 握手与强制停机
-go test ./src/core/storage -run "^TestManagedPluginProcessServesGRPCOverBootstrapPipe$" -count=1 -v
-```
+`--check` 用于校验插件自身配置。完整联调通过宿主安装 ZIP 或按[本地接入步骤](#sec-3-5)放入解包目录，由宿主启动插件并验证握手、实例配置和读写。插件仓库的进程测试可在发布前验证同一启动流程。
 
 <a id="sec-app-b-3"></a>
 ### 3. 创建自己的 Go 插件
@@ -2598,14 +2512,14 @@ go test ./src/core/storage -run "^TestManagedPluginProcessServesGRPCOverBootstra
 <a id="sec-app-b-3-1"></a>
 #### 3.1 准备清单
 
-以 [WebDAV 清单](https://github.com/Lumichera/lumichera_service/blob/main/plugins/storage/webdav/manifest.json) 为模板，在 `plugins/storage/<类型>/manifest.json` 维护清单。以 `acme` 为例，修改下列字段并保留模板中的其余必填项。完整约束见清单规范与[开发规范](#sec-appendix-a)。
+在独立插件仓库根目录维护 `manifest.json`。以 `acme` 为例，参考[第 3.2 节](#sec-3-2)的完整示例和下列字段。
 
 | 字段 | 示例或约束 |
 | --- | --- |
 | `schema_version`、`kind`、`type`、`mode` | 数字 `1`、`expand`、`Storage`、`managed` |
 | `id`、`version` | `acme_storage`、`1.0.0`，与进程入口一致，同时修改名称、作者、主页及描述 |
 | `protocol_version`、`storage_protocol_version` | 都是字符串 `"1"`，分别表示扩展协议与存储数据协议 |
-| `storage_type` | `["acme"]`，非空、规范化后**恰好一个**类型，匹配 `^[a-z][a-z0-9_-]{0,63}$`，禁止 `local` |
+| `storage_type` | `"acme"`，非空字符串，匹配 `^[a-z][a-z0-9_-]{0,63}$`，禁止 `local` |
 | `config_schema` | `"config.schema.json"`（可选，强烈推荐）；指向包内 UTF-8 LF Schema 文件（≤ 32 KiB），详见[附录 A §2.3](#sec-app-a-2-3) |
 | `transport` | `{"protocol":"grpc","version":"1","security":"mtls"}`；新插件必填 |
 | `compatibility.os`、`compatibility.arch` | `["windows"]`、`["amd64"]`，与制品目标一致 |
@@ -2618,46 +2532,7 @@ go test ./src/core/storage -run "^TestManagedPluginProcessServesGRPCOverBootstra
 <a id="sec-app-b-3-2"></a>
 #### 3.2 实现驱动和构造函数
 
-在 `src/core/storage/driver/acme/` 实现 [storage.Storage](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/storage.go)，在 `src/cmd/storage-plugin-acme/` 创建 `main` 包。可复用仓库内的 [RunManagedPlugin](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/plugin_runner.go) 和 [GRPCPluginServer](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/plugin_grpc_server.go)。以下为入口骨架，假定自定义包已提供 `acme.New`、`acme.DriverType` 和 `acme.DriverCaps`。
-
-```go
-package main
-
-import (
-    _ "embed"
-    "os"
-
-    "lumichera_service/core/storage"
-    "lumichera_service/core/storage/driver/acme"
-)
-
-//go:embed config.schema.json
-var configSchemaRaw []byte
-
-func main() {
-    os.Exit(storage.RunManagedPlugin(storage.ManagedPluginConfig{
-        PluginID:        "acme_storage",
-        Version:         "1.0.0",
-        ConfigSchemaRaw: configSchemaRaw,
-        DriverCaps:      map[string]storage.Caps{acme.DriverType: acme.DriverCaps},
-        Builders:        map[string]storage.PluginDriverBuilder{acme.DriverType: build},
-    }))
-}
-
-func build(req storage.InstanceInitRequest) (storage.PluginBuiltInstance, error) {
-    drv, err := acme.New(req.DriverName, storage.Options{
-        Type: acme.DriverType, Root: req.Root, Settings: req.Settings,
-    })
-    if err != nil {
-        return storage.PluginBuiltInstance{}, err
-    }
-    return storage.PluginBuiltInstance{Driver: drv}, nil
-}
-```
-
-`ManagedPluginConfig` **没有** `HealthPath` 字段；若清单声明了 `config_schema`，须确保 `//go:embed config.schema.json` 与包内磁盘文件（UTF-8 LF）逐字节一致。每次构造独立实例，校验配置并隔离连接、缓存和授权状态；不要以 `DriverName` 为唯一键复用可变实例。框架管理句柄、临时实例 TTL 与实例关闭。自有后台任务和连接需要随实例释放。构建时将第 2 节的命令目录、清单目录、可执行文件名和包名换成自己的值。
-
-> 独立仓库开发：主模块路径为 `lumichera_service`，不是可 `go get` 的公开模块。在独立仓库 `go.mod` 中添加 `require lumichera_service v0.0.0` 与 `replace lumichera_service => ../lumichera_service/src`（路径按实际调整），并保持 `google.golang.org/grpc`、`google.golang.org/protobuf` 与 `src/go.mod` 版本一致；详见[开发规范](#sec-appendix-a)。
+在独立仓库实现驱动和进程入口。[第 3.3 节](#sec-3-3)给出了采用仓库内运行器的示例。每次构造独立实例，并在实例关闭时释放连接和后台任务。按[构建与自检说明](#sec-app-a-12-1)构建插件仓库中的入口。
 
 <a id="sec-app-b-3-3"></a>
 #### 3.3 实现基础行为
@@ -2678,7 +2553,7 @@ func build(req storage.InstanceInitRequest) (storage.PluginBuiltInstance, error)
 <a id="sec-app-b-4"></a>
 ### 4. 调试存储协议 v1（gRPC）
 
-所有调用走 `127.0.0.1:<port>` 的 mTLS gRPC（TLS 1.3 + ALPN `h2`），metadata 需携带 `x-lumichera-session-token`。字段与消息以 [storage.proto](https://github.com/Lumichera/lumichera_service/blob/main/src/proto/plugin/storage/v1/storage.proto)、[common.proto](https://github.com/Lumichera/lumichera_service/blob/main/src/proto/plugin/common/v1/common.proto) 和 [开发规范](#sec-appendix-a) 为准。
+所有调用走 `127.0.0.1:<port>` 的 mTLS gRPC（TLS 1.3 + ALPN `h2`），metadata 需携带 `x-lumichera-session-token`。字段与消息以 [storage.proto](../src/proto/plugin/storage/v1/storage.proto)、[common.proto](../src/proto/plugin/common/v1/common.proto) 和 [开发规范](#sec-appendix-a) 为准。
 
 | 服务 / RPC | 含义 |
 | --- | --- |
@@ -2741,20 +2616,20 @@ Go 驱动用 `%w` 包装约定错误，`PluginStatusError` 自动转换为 gRPC 
 
 | 接口 | 协议与实现要点 | 参考 |
 | --- | --- | --- |
-| `StreamPutter` | `PutObject` 的 `mode=PUT_MODE_PUT_STREAM`，要求 header 显式 `size`，支持流式输入 | [GRPCPluginServer](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/plugin_grpc_server.go) |
-| `MultipartUploader` | `CreateMultipart`、`UploadPart`(stream)、`ListParts`、`CompleteMultipart`、`AbortMultipart`；保留后端 upload ID、分片号和 ETag，返回 `MultipartStrategy` | [S3 入口](https://github.com/Lumichera/lumichera_service/blob/main/src/cmd/storage-plugin-s3/main.go) |
-| `FragmentUploader` | `CreateFragment`、`QueryOffset`、`UploadRange`(stream)、`AbortFragment`；保留上传 URL、过期时间及下一偏移，返回 `FragmentStrategy` | [OneDrive](https://github.com/Lumichera/lumichera_service/blob/main/src/cmd/storage-plugin-onedrive/main.go)、[Google Drive](https://github.com/Lumichera/lumichera_service/blob/main/src/cmd/storage-plugin-googledrive/main.go) |
-| `ThumbRenderer` | `RenderThumbnail` 返回流式图片；可用 `AllowThumbRender` 按实例关闭。七牛渲染随 S3 交付，OneDrive 自带渲染 | [S3 渲染](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/driver/s3/render.go) |
-| `Sizer` | `Size` 返回字节数 | [storage.proto](https://github.com/Lumichera/lumichera_service/blob/main/src/proto/plugin/storage/v1/storage.proto) |
+| `StreamPutter` | `PutObject` 的 `mode=PUT_MODE_PUT_STREAM`，要求 header 显式 `size`，支持流式输入 | [GRPCPluginServer](../src/core/storage/plugin_grpc_server.go) |
+| `MultipartUploader` | `CreateMultipart`、`UploadPart`(stream)、`ListParts`、`CompleteMultipart`、`AbortMultipart`；保留后端 upload ID、分片号和 ETag，返回 `MultipartStrategy` | [独立 S3 插件](#sec-app-a-appendix-a) |
+| `FragmentUploader` | `CreateFragment`、`QueryOffset`、`UploadRange`(stream)、`AbortFragment`；保留上传 URL、过期时间及下一偏移，返回 `FragmentStrategy` | [独立 OneDrive 与 Google Drive 插件](#sec-app-a-appendix-a) |
+| `ThumbRenderer` | `RenderThumbnail` 返回流式图片；可用 `AllowThumbRender` 按实例关闭。七牛渲染随 S3 交付，OneDrive 自带渲染 | [独立 S3 与 OneDrive 插件](#sec-app-a-appendix-a) |
+| `Sizer` | `Size` 返回字节数 | [storage.proto](../src/proto/plugin/storage/v1/storage.proto) |
 
 宿主通过 `UploadStrategy.ComputePartSize` 本地计算分片大小。填写简单上传阈值、默认大小、上下限、对齐和最大分片数，测试阈值前后及大文件；注意单次 `UploadRange` 的区间上限取策略最大值且硬上限 1 GiB。进程重启后必须能凭宿主保存的后端会话继续上传，不能依赖旧 `instance_handle` 或仅存在内存中的映射。
 
 <a id="sec-app-b-h5"></a>
 #### OAuth 令牌轮换
 
-1. 宿主负责用户授权与持久化。正式实例通过 `CreateInstanceRequest.oauth_callback` 取得 `OAuthCallbackLease`（`callback_token`、`auth_generation`、`token_version`、`endpoint`）；临时实例永不下发租约。当前宿主仅对 `onedrive` / `googledrive` 驱动启用会话回调凭据。
-2. 参考 [OneDrive 构造函数](https://github.com/Lumichera/lumichera_service/blob/main/src/cmd/storage-plugin-onedrive/main.go)，用 `storage.NewPluginOAuthWriteback` 建立写回对象。`GRPCPluginServer` 会把会话专属 mTLS 回调通道注入 `InstanceInitRequest.CallbackWriter`；若缺少通道且仅有裸回环地址，写回返回 `ErrOAuthWritebackRequiresGRPC`，**禁止**回落 HTTP。
-3. 正式实例刷新后先调用 [PersistBeforePublish](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/plugin_oauth.go)，经 mTLS `HostOAuth.PersistToken` 写回宿主；宿主确认落盘后再发布新令牌。写回使用专用回调凭据与 `callback_token`，携带插件、句柄、运行代次、绑定代次、授权代次、令牌版本和 `update_id`。同一次更新重试保留更新标识；仅 `Unavailable` / `DeadlineExceeded` / `Internal` / `ResourceExhausted` 可重试，其余状态码视为明确拒绝立即中止且不得发布新令牌。
+1. 宿主负责用户授权与持久化。正式实例通过 `CreateInstanceRequest.oauth_callback` 取得 `OAuthCallbackLease`（`callback_token`、`auth_generation`、`token_version`、`endpoint`）；临时实例永不下发租约。会话回调凭据由插件 Schema 中的 OAuth 声明启用，见[附录 A §10](#sec-app-a-10)。
+2. 参考独立 OneDrive 插件仓库 `lumichera_storage_onedrive` 的 `main.go`，用 `storage.NewPluginOAuthWriteback` 建立写回对象。`GRPCPluginServer` 会把会话专属 mTLS 回调通道注入 `InstanceInitRequest.CallbackWriter`；若缺少通道且仅有裸回环地址，写回返回 `ErrOAuthWritebackRequiresGRPC`，**禁止**回落 HTTP。
+3. 正式实例刷新后先调用 [PersistBeforePublish](../src/core/storage/plugin_oauth.go)，经 mTLS `HostOAuth.PersistToken` 写回宿主；宿主确认落盘后再发布新令牌。写回使用专用回调凭据与 `callback_token`，携带插件、句柄、运行代次、绑定代次、授权代次、令牌版本和 `update_id`。同一次更新重试保留更新标识；仅 `Unavailable` / `DeadlineExceeded` / `Internal` / `ResourceExhausted` 可重试，其余状态码视为明确拒绝立即中止且不得发布新令牌。
 4. 实现 `PluginOAuthUpdater` 处理 `StorageOAuth.PushTokenUpdate` 的 `REFRESH` / `CLEAR`，拒绝过期推送（`storage.IsStaleOAuthPush` / `TryAdvanceFromHostPush`）。重启后以宿主最新快照重建实例。验证用户清除授权后，迟到的刷新结果不会恢复旧授权。
 5. 证书轮换与共享回调信任集更新由 `RunManagedPlugin` + `plugintransport.ServerSession` 自动完成启动帧处理与只读 `VerifyCallback` 探测，插件无需手动实现；禁止自行把私钥或证书材料落盘、写日志。
 
@@ -2781,26 +2656,17 @@ Type=webdav&PluginID=lumichera_storage_webdav&Settings.base_url=https%3A%2F%2Fda
 | 场景 | 操作与预期 |
 | --- | --- |
 | 更新配置并保留原绑定 | 省略 `PluginID` |
-| 存在已注册且兼容的静态实现 | 显式提交 `PluginID=`，通过切换校验后回到静态实现 |
-| 仅有插件实现 | 宿主没有对应静态实现时会拒绝 `PluginID=` 解绑并保留原绑定；应回退到已验证的兼容插件版本，或切换至兼容插件，保持实例名、驱动类型和后端位置一致 |
+| 新建远端实例时自动绑定 | 该类型恰有一个已安装提供者时可省略 `PluginID`，有多个时显式选择 |
+| 回滚远端实例 | 安装已验证的兼容插件版本或换绑至兼容插件。显式提交 `PluginID=` 会被拒绝 |
 
-新建时省略 `PluginID` 表示使用静态实现。换绑保持同一实例名、类型和后端位置。`Force=true` 仅跳过远端连通性检查，仍需满足绑定、协议、握手和位置校验。
+换绑保持同一实例名、类型和后端位置。`Force=true` 仅跳过远端连通性检查，仍需满足绑定、协议、握手和位置校验。
 
 升级或降级的目标版本必须覆盖所有已绑定实例的类型，包括离线实例，并保持 gRPC/1/mTLS 传输声明兼容。切换前宿主停止接收新操作，等待在途流和事务结束。排空超时返回 `409` 时先检查长时间未关闭的读取流，再重试。仍有绑定时不能直接停止、停用或卸载插件。删除实例前还需解除路由、灾备和已有数据引用。
 
 <a id="sec-app-b-7"></a>
 ### 7. 验收与排错
 
-以下测试使用本地 HTTP 测试服务器模拟远端 WebDAV，覆盖静态端写入、插件区间读取、未知长度写入、单对象存在性校验、单对象删除和静态端回读；插件侧走进程内真实 mTLS gRPC。在仓库根目录运行（Linux / macOS / Windows 通用）：
-
-```sh
-go test ./src/core/storage/driver/webdav -run "^TestWebDAVManagedPluginE2ESwitchAndRollback$" -count=1 -v
-go test ./src/core/storage -run "^TestManagedPluginProcessServesGRPCOverBootstrapPipe$" -count=1 -v
-```
-
-> **Windows 补充提示**：如果同时运行链接了宿主 CGO（FFmpeg）的测试，需先确保已启用 CGO，并把 FFmpeg 动态库目录加入当前终端 `PATH`（例如 PowerShell 中执行 `$env:PATH = "$PWD\plugins\ffmpeg\n7.0.2\bin;$env:PATH"`），否则启动测试可能报 `0xc0000135`。
-
-开发新后端时可从 [WebDAV 切换测试](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/driver/webdav/plugin_e2e_test.go) 改写。发布前在隔离的测试实例完成以下检查。
+先在独立插件仓库运行驱动测试和进程测试。WebDAV 示例见[本地开发与联调](#sec-3-5)。发布前在隔离的宿主实例完成以下检查。
 
 - [ ] 同一插件绑定两个实例，使用相同 key 写入不同内容，确认互不影响。同名 `testconfig` 不会替换线上实例。
 - [ ] 校验空对象、未知长度、区间读、特殊字符 key 及单对象删除。读写中途取消后可释放连接。
@@ -2816,7 +2682,7 @@ go test ./src/core/storage -run "^TestManagedPluginProcessServesGRPCOverBootstra
 | 安装报 `ErrTransportRequired` / `ErrLegacyManagedArg` / `ErrManagedMinVersionRequired` | 清单是否声明 `transport: grpc/1/mtls`、`min_service_version >= 1.5.0`、`args` 含 `--bootstrap-stdin` + `${PORT}`，且未保留 `health.path`/`--token` |
 | 安装/启动报 `config_schema_invalid` / `config_schema_mismatch` 或 `GET /storage/schema` 报 `503 SchemaUnavailable` | 包内 `config.schema.json` 是否缺失、为符号链接、体积超 32 KiB、Schema 规则非法，或文件被改成 CRLF / 修改后未重新编译内嵌同一字节 |
 | 进程 `ready` 但实例 `init_failed` | 构造表键、请求类型、`Root` 和 `Settings`；临时实例是否误带 `oauth_callback`；用 `testconfig` 单独复现 |
-| 实例 `pending_auth` | 先完成宿主授权，检查当前授权代次和回调结果（当前仅 `onedrive`/`googledrive` 会话具备回调凭据） |
+| 实例 `pending_auth` | 先完成宿主授权，再检查回调结果、当前授权代次和实例状态 |
 | 宿主报 `ErrPluginUnavailable` | 插件是否返回了裸 gRPC 状态码而未附 `PluginError` 详情；单条消息是否超过 4 MiB；服务/RPC 是否与 `GetCapabilities` 一致 |
 | `UploadRange` 返回 `field=fragment_size` | 区间是否超过实例策略上限（`max(default,min,max)`，未设置字段按 `0` 计算；结果为 `0` 或超过 `1 GiB` 时按 `1 GiB` 处理）；字节数是否恰为 `end-start+1` |
 | `IdentityMismatchError` 或版本不可选 | 核对版本级 `storage_type`/`transport`、包内清单、平台、宿主版本范围与两套协议版本；制品 `min_service_version` 是否与包内一致 |
@@ -2825,304 +2691,11 @@ go test ./src/core/storage -run "^TestManagedPluginProcessServesGRPCOverBootstra
 
 ---
 
-<a id="sec-appendix-c"></a>
-## 附录 C：存储驱动插件化实施流程与验证记录
-
-- 实施日期：2026-12-10
-- 当前仓库：`Lumichera/lumichera_service`
-- 评审与方案依据：存储驱动插件化方案审阅
-- 同步更新文档：扩展 Manifest 契约、GitHub Registry 接入、远端存储：功能与流程、远端存储配置 API
-
-本文记录远端存储驱动（`webdav`、`s3`、`onedrive`、`googledrive`）插件化在当前仓库的完整实施流程、代码落点、缺陷修复、验证结果及过渡期收尾约束。
-
-> **历史阶段提示**：本附录记录的是 2026-12-10 HTTP/REST 原型阶段的实施过程与验证快照，文中出现的 `/storage/v1/health`、`/storage/v1/instances`、`PluginServer`、`RunStoragePlugin` 等均为已退役的历史实现；当前 Managed Storage 传输已整体迁移为[附录 A](#sec-appendix-a) 所述的原生 gRPC over HTTP/2 + mTLS（`RunManagedPlugin`）。阅读现行契约请以附录 A、附录 B 及当前源码为准。
-
----
-
-<a id="sec-app-c-1"></a>
-### 1. 实施前检查与基线确认
-
-1. 核对方案文档与第二轮审阅结论，确认以下不可变契约与边界：
-   - 复用现有 `expand` 扩展商店、Manifest、Catalog、Supervisor、HealthMonitor、RuntimeStore 与撤销策略基础设施；
-   - `local` 驱动长期内置并与托管存储插件共用同一个 `storage.Registry`；
-   - 宿主永久保留 WebDAV 本地目录模式（`LocalPath = true` + 合并布局），不依赖静态远端 `driver/webdav` 包；
-   - 宿主继续持有 `blob`/`cache` 路由、对象逻辑 key、副本表、断点续传会话表、本地热缓存/临时文件、本地缩略图落盘及 OAuth 持久化；
-   - 保持严格无环导入方向：`service/app/expand` → `core/app` → `config` → `core/storage` → `core/remote`（跨层协作全部通过钩子/接口在 `src/main.go` 装配）；
-   - 过渡期在 `src/main.go` 保留远端静态驱动导入以便按实例回滚，正式移除前须经由升级预检阻断未迁移实例。
-2. 在 Windows 环境配置 FFmpeg / ImageMagick / Vips 动态库路径后执行基线测试，确认 `core/app`、`core/storage`、`config`、`service/app/expand`、`service/storage`、`service/userfile` 等既有测试通过。
-
----
-
-<a id="sec-app-c-2"></a>
-### 2. 分阶段实施流程与代码落点
-
-<a id="sec-app-c-2-1"></a>
-#### 2.1 阶段一：协议冻结与扩展框架接入
-
-1. **新增公开扩展类型与 Manifest 校验**：
-   - 新增 `TypeStorage PluginType = "Storage"` 并纳入 `IsPublicExpandType`。
-   - 冻结 `SupportedStorageProtocolVersion = "1"` 及配套哨兵错误（`ErrStorageProtocolVersionRequired`、`ErrUnsupportedStorageProtocolVersion`、`ErrStorageDriversRequired`、`ErrInvalidStorageDriver`、`ErrStorageModeUnsupported`、`ErrStorageAutoStartRequired`）。
-   - 在 `ParseManifest` / `CheckCompatibility` / `ToInstance` 中强制约束：`Storage` v1 仅允许 `mode == "managed"` 与 `runtime.auto_start == true`，必填合法 `storage_protocol_version` 与规范化后恰好一个去重小写 `storage_type`（禁止 `"local"` 与多个不同驱动类型 `ErrMultipleStorageDrivers`）；非 `Storage` 扩展禁止声明这两个字段。
-   - 在 Catalog 的 `AppInstance` 中向后兼容持久化 `storage_type` 与 `storage_protocol_version`。
-2. **接入商店目录、安装器与探活**：
-   - 在 `registryVersion`、`StoreItem`、`RegistryVersionView` 中新增版本级 `storage_type` 与 `storage_protocol_version`，新增 `Registry.InstallableStoragePlugins()`。
-   - 目录同步接受结构合法的未来 `Storage + external` 版本及缺失存储元数据的历史条目，在选版与详情预览阶段按版本标记 `Compatible: false`。
-   - 安装器暂存阶段核对目录与包内 `manifest.json` 的存储元数据一致（不一致以 `IdentityMismatchError` 拒绝）；`Storage` 首次安装保持 `activated == false` 且不自动启动，升级已启用实例时保留 `activated == true` 并重启。
-   - 拒绝手工 `/appstore/expand/register` 注册 `Storage` 类型；`Expand.PingStatus` 通过 `Supervisor.ManifestOf` 读取各插件的 `health.path`（如 `/storage/v1/health`）与 `timeout_sec`。
-3. **冻结存储数据面协议与错误编码**：
-   - 共享 `storage.ErrThumbTooLarge`（在 `driver/s3` 中作为别名复用）。
-   - 定义回环 HTTP 数据面端点、握手响应 `PluginCapabilitiesResponse`、实例初始化 `InstanceInitRequest`/`Response`、可选能力快照 `OptionalCapabilities`、纯内存分片计算 `UploadStrategy.ComputePartSize`、四维运行态诊断 `InstanceDiagnostics`、可延后哨兵错误及保留 `errors.Is` 语义的 `WireError` 编解码。
-
-代码落点：
-- [src/config/plugin.go](https://github.com/Lumichera/lumichera_service/blob/main/src/config/plugin.go)
-- [src/core/app/protocol.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/app/protocol.go)、[src/core/app/manifest.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/app/manifest.go)、[src/core/app/index.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/app/index.go)
-- [src/service/app/expand/registry_catalog.go](https://github.com/Lumichera/lumichera_service/blob/main/src/service/app/expand/registry_catalog.go)、[src/service/app/expand/store.go](https://github.com/Lumichera/lumichera_service/blob/main/src/service/app/expand/store.go)、[src/service/app/expand/registry_store.go](https://github.com/Lumichera/lumichera_service/blob/main/src/service/app/expand/registry_store.go)、[src/service/app/expand/installer.go](https://github.com/Lumichera/lumichera_service/blob/main/src/service/app/expand/installer.go)、[src/service/app/expand/expand.go](https://github.com/Lumichera/lumichera_service/blob/main/src/service/app/expand/expand.go)
-- [src/core/storage/storage.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/storage.go)、[src/core/storage/plugin_protocol.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/plugin_protocol.go)
-- 测试：[src/core/app/storage_manifest_test.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/app/storage_manifest_test.go)、[src/core/storage/plugin_protocol_test.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/plugin_protocol_test.go)、[src/service/app/expand/storage_expand_test.go](https://github.com/Lumichera/lumichera_service/blob/main/src/service/app/expand/storage_expand_test.go)
-
----
-
-<a id="sec-app-c-2-2"></a>
-#### 2.2 阶段二：宿主代理、配置模型、并发协调与扫描联动
-
-1. **宿主代理与可复用插件服务端**：
-   - 实现 `OfflinePluginDriver`（仅实现基础 `Storage` 与诊断接口，避免离线状态误暴露可选能力）。
-   - 实现 `PluginProxyCore`：不设全局 `http.Client.Timeout` 以保障大文件流式传输、启用 `DisableCompression: true`、未知长度 `Put` 落盘至 `TempDir()`、`trackedReadCloser` 持有在途计数直至 `Close()`、支持 `BeginDrain`/`ResumeFromDrain`/`ForceCancel`/`MarkPolicyBlocked`、游标分页 `List` 提前退出、以及 `instance_not_found` 的 singleflight 去重重建。
-   - 实现 32 组合静态包装器 `WrapPluginProxy`，保证宿主代理向业务层暴露的 Go 可选接口集合（`StreamPutter` / `MultipartUploader` / `FragmentUploader` / `ThumbRenderer` / `Sizer`）与握手快照完全一致，且 `MultipartPartSize` / `FragmentPartSize` 零 RPC 纯内存计算。
-   - 实现可复用的带鉴权回环服务端 `PluginServer`（含健康检查、`/shutdown`、能力查询、幂等实例初始化、临时句柄 TTL 回收及全套数据面/分片/缩略图/OAuth 推送端点）与独立进程运行器 `RunStoragePlugin`。
-2. **Registry、配置模型与运行时生命周期协调**：
-   - `storage.Registry` 新增 `Options.PluginID`、`SetPluginDriverOpener`、`SwapDriver`、`InstanceDiagnostics`；插件运行态不可用时为单实例装配离线句柄并保留路由，结构错误整体拒绝并保持旧表。
-   - `core/config` 新增 `SetSilent`（供 OAuth 静默写回，避免触发整表 `Registry.Reload`）；`config/storage.go` 新增三态 `PluginID`/`PluginIDSet`、`StorageConfigRevision`、`WithStorageConfigLock`、`UpsertStorageDriverLocked`、`DeleteStorageDriverLocked`，将 `statebackup` 纳入 `StorageDriverReferences`，并禁止 `local` 与本地目录 `webdav` 绑定 `plugin_id`。
-   - `core/app` 新增 `RuntimeStore.AddChangeListener` 与 `Supervisor` 停机原因（`StopReason`：`Normal`/`Upgrade`/`Restart`/`Shutdown`/`ForcePolicy`）及 `SetPreStopHook`。
-   - `service/app/expand/storage_hooks.go` 定义 `StorageExpandCoordinator`：阻断已绑定插件的停用/停止/卸载（返回冲突）、在升降级暂存期与提交锁内双重校验在用驱动类型覆盖与协议兼容、在提交锁外执行有界排空、策略吊销时立即回调 `OnPolicyBlocked` 并以 `StopReasonForcePolicy` 强制停机。
-3. **准入控制、DB 引用查询、API 与扫描联动**：
-   - `model/file` 新增 `QueryDriverDBReferences`（覆盖全状态副本与未完成会话）与 `SampleDriverReadyObjectKeys`，并在写入事务接入 `AcquireInstanceWrite` 准入钩子。
-   - `service/storage` 实现 `AdmissionCoordinator`、`BackendLocation` 规范化比对、`PluginManager`（冷启动对账、候选临时探测、运行态监听热替换）及 `PutDriver`/`DeleteDriver`/`PatchSettings`/`PutRoutes` 有序锁协调；`/storage/support` 透出 `StaticSupported`、`InstallablePlugins`、`InstalledPlugins`、`ReadyPlugins` 与 `StoragePlugins`。
-   - `api/storage` 与 `controllers/storage` 接入三态 `PluginID` 表单字段与 `409 Conflict` 映射。
-   - `service/userfile` 新增 `NotifyStorageDriverReady`（合并唤醒并重置游标 `afterID = 0`），延后非就绪目标且保留离线/取消失败的未完成会话，`streamToTarget` 纳入写准入控制。
-   - 调整 `src/main.go` 启动顺序：`WatchStorageConfig()` → `StartRuntime()` 与 `registry.Start()` → `StartPromoteScanner()`。
-
-代码落点：
-- [src/core/storage/plugin_proxy.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/plugin_proxy.go)、[src/core/storage/plugin_server.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/plugin_server.go)、[src/core/storage/plugin_runner.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/plugin_runner.go)、[src/core/storage/admission.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/admission.go)、[src/core/storage/registry.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/registry.go)
-- [src/core/config/core.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/config/core.go)、[src/config/storage.go](https://github.com/Lumichera/lumichera_service/blob/main/src/config/storage.go)
-- [src/core/app/runtime.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/app/runtime.go)、[src/core/app/supervisor.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/app/supervisor.go)、[src/service/app/expand/storage_hooks.go](https://github.com/Lumichera/lumichera_service/blob/main/src/service/app/expand/storage_hooks.go)
-- [src/model/file/driver_refs.go](https://github.com/Lumichera/lumichera_service/blob/main/src/model/file/driver_refs.go)、[src/model/file/wrapper.go](https://github.com/Lumichera/lumichera_service/blob/main/src/model/file/wrapper.go)、[src/model/file/storage/wrapper.go](https://github.com/Lumichera/lumichera_service/blob/main/src/model/file/storage/wrapper.go)、[src/model/file/storage/part/wrapper.go](https://github.com/Lumichera/lumichera_service/blob/main/src/model/file/storage/part/wrapper.go)
-- [src/service/storage/admission.go](https://github.com/Lumichera/lumichera_service/blob/main/src/service/storage/admission.go)、[src/service/storage/backend_location.go](https://github.com/Lumichera/lumichera_service/blob/main/src/service/storage/backend_location.go)、[src/service/storage/plugin_manager.go](https://github.com/Lumichera/lumichera_service/blob/main/src/service/storage/plugin_manager.go)、[src/service/storage/service.go](https://github.com/Lumichera/lumichera_service/blob/main/src/service/storage/service.go)
-- [src/api/storage/form.go](https://github.com/Lumichera/lumichera_service/blob/main/src/api/storage/form.go)、[src/api/storage/storage.go](https://github.com/Lumichera/lumichera_service/blob/main/src/api/storage/storage.go)、[src/api/storage/callback.go](https://github.com/Lumichera/lumichera_service/blob/main/src/api/storage/callback.go)、[src/controllers/storage/storage.go](https://github.com/Lumichera/lumichera_service/blob/main/src/controllers/storage/storage.go)
-- [src/service/userfile/scan.go](https://github.com/Lumichera/lumichera_service/blob/main/src/service/userfile/scan.go)、[src/service/userfile/promote.go](https://github.com/Lumichera/lumichera_service/blob/main/src/service/userfile/promote.go)、[src/service/userfile/resume.go](https://github.com/Lumichera/lumichera_service/blob/main/src/service/userfile/resume.go)、[src/main.go](https://github.com/Lumichera/lumichera_service/blob/main/src/main.go)
-- 测试：[src/core/storage/plugin_proxy_test.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/plugin_proxy_test.go)、[src/service/storage/plugin_coord_test.go](https://github.com/Lumichera/lumichera_service/blob/main/src/service/storage/plugin_coord_test.go)、[src/service/userfile/plugin_promote_test.go](https://github.com/Lumichera/lumichera_service/blob/main/src/service/userfile/plugin_promote_test.go)
-
----
-
-<a id="sec-app-c-2-3"></a>
-#### 2.3 阶段三：WebDAV 托管插件试点与宿主本地目录适配
-
-1. 在宿主核心落地 [src/core/storage/webdav_local.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/webdav_local.go)，完整保留 `base_url`/`url`/`endpoint`、`path_prefix`/`prefix`、`root`、`IsWebDAVLocalPath` 与 `JoinWebDAVLocalRoot` 映射逻辑，使本地目录模式 `webdav` 在不导入静态远端 `driver/webdav` 时也能直接构造内置 `localDriver`（`LocalPath = true`、支持合并布局、禁止绑定 `plugin_id`）。
-2. 交付独立托管插件入口 [src/cmd/storage-plugin-webdav/main.go](https://github.com/Lumichera/lumichera_service/blob/main/src/cmd/storage-plugin-webdav/main.go) 与清单 [plugins/storage/webdav/manifest.json](https://github.com/Lumichera/lumichera_service/blob/main/plugins/storage/webdav/manifest.json)。
-3. 修复 [src/core/storage/driver/webdav/webdav.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/driver/webdav/webdav.go) 中非递归 `List`（`Recursive: false`）未拼接 `d.pathPrefix()` 的既有缺陷。
-
-测试：[src/core/storage/webdav_local_test.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/webdav_local_test.go)、[src/core/storage/driver/webdav/plugin_e2e_test.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/driver/webdav/plugin_e2e_test.go)
-
----
-
-<a id="sec-app-c-2-4"></a>
-#### 2.4 阶段四：S3 托管插件与七牛渲染修复
-
-1. 修复 [src/core/storage/driver/s3/render.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/driver/s3/render.go) 中 `rejectIfTooLargeForRender` 传入已拼接物理键调用 `d.Stat` 导致 `root`/`key_prefix` 重复拼接的问题，改为使用逻辑 `key` 调用 `d.Stat`。
-2. 在 S3 驱动中补充 `RenderThumbEnabled()` 与 `DefaultMultipartStrategy()`，确保插件实例仅在开启渲染时暴露 `ThumbRenderer` 接口、关闭时零 RPC 回退本地缩略图。
-3. 交付独立托管插件入口 [src/cmd/storage-plugin-s3/main.go](https://github.com/Lumichera/lumichera_service/blob/main/src/cmd/storage-plugin-s3/main.go) 与清单 [plugins/storage/s3/manifest.json](https://github.com/Lumichera/lumichera_service/blob/main/plugins/storage/s3/manifest.json)。
-
-测试：[src/core/storage/driver/s3/plugin_e2e_test.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/driver/s3/plugin_e2e_test.go)（验证静态→插件→重启跨进程沿用原 `uploadId`、ETag 与完成大小、取消清理、>20 MB 拦截及关闭渲染零 RPC 回退）
-
----
-
-<a id="sec-app-c-2-5"></a>
-#### 2.5 阶段五：OneDrive / Google Drive OAuth 回环写回与插件交付
-
-1. **插件侧写回器**：落地 [src/core/storage/plugin_oauth.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/plugin_oauth.go)（`PluginOAuthWriteback`），实现 persist-before-publish、确认丢失时复用同一 `update_id` 的幂等重试以及宿主主动推送时的代次推进。
-2. **宿主侧 OAuth 协调器**：落地 [src/service/storage/oauth_coordinator.go](https://github.com/Lumichera/lumichera_service/blob/main/src/service/storage/oauth_coordinator.go)（`OAuthCoordinator`），监听 `127.0.0.1:0` 独立回环端点，校验 7 项身份/代次字段，按实例串行写回（`SetSilent`）、支持幂等重放、支持用户重新授权与清除凭据后的主动推送，并提供 `RefreshForCandidateSwitch` 在原插件离线/吊销且令牌过期时按实例完成一次宿主回退刷新（区分失效需重授权与可重试网络故障，且绝不向候选临时句柄透出线上 `refresh_token`）。
-3. **驱动适配与独立插件**：
-   - 统一 OneDrive 与 Google Drive 对历史 `expiresin`/`expires_in`、`acquiredat`/`acquired_at` 的配置解析；OneDrive 刷新保留用户配置的自定义 `scope`（仅未配置时使用默认范围）。
-   - 在两种驱动中实现 `NewForPlugin`、`FragmentStrategy` 与 `ApplyOAuthUpdate`，并在 OAuth 授权回调与 `src/main.go` 完成挂载。
-   - 交付 [src/cmd/storage-plugin-onedrive/main.go](https://github.com/Lumichera/lumichera_service/blob/main/src/cmd/storage-plugin-onedrive/main.go) + [plugins/storage/onedrive/manifest.json](https://github.com/Lumichera/lumichera_service/blob/main/plugins/storage/onedrive/manifest.json) 与 [src/cmd/storage-plugin-googledrive/main.go](https://github.com/Lumichera/lumichera_service/blob/main/src/cmd/storage-plugin-googledrive/main.go) + [plugins/storage/googledrive/manifest.json](https://github.com/Lumichera/lumichera_service/blob/main/plugins/storage/googledrive/manifest.json)。
-
-代码落点：
-- [src/core/storage/plugin_oauth.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/plugin_oauth.go)、[src/service/storage/oauth_coordinator.go](https://github.com/Lumichera/lumichera_service/blob/main/src/service/storage/oauth_coordinator.go)、[src/service/storage/oauth.go](https://github.com/Lumichera/lumichera_service/blob/main/src/service/storage/oauth.go)
-- [src/core/storage/driver/onedrive/config.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/driver/onedrive/config.go)、[refresh.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/driver/onedrive/refresh.go)、[onedrive.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/driver/onedrive/onedrive.go)
-- [src/core/storage/driver/googledrive/config.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/driver/googledrive/config.go)、[refresh.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/driver/googledrive/refresh.go)、[drive.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/driver/googledrive/drive.go)
-- [src/service/drive/onedrive/oauth.go](https://github.com/Lumichera/lumichera_service/blob/main/src/service/drive/onedrive/oauth.go)、[src/service/drive/google/oauth.go](https://github.com/Lumichera/lumichera_service/blob/main/src/service/drive/google/oauth.go)
-- 测试：[src/service/storage/oauth_coordinator_test.go](https://github.com/Lumichera/lumichera_service/blob/main/src/service/storage/oauth_coordinator_test.go)、[src/core/storage/driver/onedrive/plugin_e2e_test.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/driver/onedrive/plugin_e2e_test.go)、[src/core/storage/driver/googledrive/plugin_e2e_test.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/driver/googledrive/plugin_e2e_test.go)
-
----
-
-<a id="sec-app-c-2-6"></a>
-#### 2.6 阶段六：兼容回滚演练、升级预检与文档同步
-
-1. **升级预检**：落地 [src/service/storage/preflight.go](https://github.com/Lumichera/lumichera_service/blob/main/src/service/storage/preflight.go)，提供 `CheckStaticRemoteDriversMigrated` 与 `PreflightCheckStaticRemoteMigration`，自动豁免 `local` 与本地目录模式 `webdav`，检出未绑定 `PluginID` 的静态远端实例时返回 `*StaticRemoteDriversUnmigratedError`（包装 `ErrStaticRemoteDriversUnmigrated`）。
-2. **兼容、切换、回滚与多副本回退演练**：落地 [src/service/storage/compat_drill_test.go](https://github.com/Lumichera/lumichera_service/blob/main/src/service/storage/compat_drill_test.go)，以历史配置样本验证 `local` 读写、`cache` 路由、`statebackup` 引用保护、无静态 `driver/webdav` 导入下的本地 WebDAV 适配、静态↔插件在线切换与回滚，以及插件停机/离线时的四维诊断与多副本读回退。
-3. **四份文档同步（历史文档，已整合归档到本指南）**：
-   - docs/expand-manifest-spec.md：补充 `Storage` 清单字段、示例、健康探活路径、首次安装启用位及 `windows/amd64` 认证与 Linux 进程组异常退出差异说明；
-   - docs/github-registry-integration.md：补充版本级 `storage_type`/`storage_protocol_version`、兼容同步、暂存一致性校验、升降级绑定覆盖检查与策略吊销规则；
-   - docs/remote-storage.md：补充第 9 节存储驱动插件化架构、绑定/切换/回滚、OAuth 写回、冷启动与故障观测、升级预检及排查项；
-   - docs/storage-config-api.md：补充 `/storage/support` 新增字段、`Driver.PluginID` 与 `Diagnostics`、三态 `PluginID` 表单语义、`Force=true` 硬校验边界、`409 Conflict` 与 `testconfig` 候选临时句柄隔离说明。
-
----
-
-<a id="sec-app-c-3"></a>
-### 3. 实施过程中发现并修复的问题
-
-1. **WebDAV 非递归 `List` 前缀遗漏**：`driver/webdav/webdav.go` 在 `Recursive: false` 时构造 `prefixPath` 漏拼 `d.pathPrefix()`，导致配置 `root`/`path_prefix` 后浅层列举返回空集；已修复为统一拼接。
-2. **S3 七牛缩略图大小预检双重前缀**：`driver/s3/render.go` 中 `rejectIfTooLargeForRender` 传入物理键调用 `d.Stat`（而 `d.Stat` 内部会再次拼接 `root`/`key_prefix`），导致带前缀配置下误报对象不存在或绕过大小拦截；已修复为传逻辑 `key`。
-3. **独立插件零 CGO 构建隔离**：主程序因音视频/图像处理依赖 CGO（Windows 运行测试需在 `PATH` 中包含 `plugins\ffmpeg\n7.0.2\bin`、`plugins\magick\n7.1.2`、`plugins\vips\n8.17.1\bin`）；四个存储插件入口 `src/cmd/storage-plugin-*` 刻意不引入主程序 CGO 依赖，均支持 `CGO_ENABLED=0` 纯静态编译。
-
-<a id="sec-app-c-3-1"></a>
-#### 3.1 实施审阅 P1 问题修正记录
-
-对照 存储驱动插件化实施审阅 完成全部 5 项 P1 修复并补齐回归用例：
-
-1. **OAuth 写回与配置重载锁序消除死锁**：将 `storageOAuthTokenLock` 严格收口为叶锁（持锁期间绝不触发同步监听重载或网络 I/O）。在 [src/core/config/core.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/config/core.go) 新增 `NotifyChanged` 与 `SwapStoreForTest`，在 [src/config/storage.go](https://github.com/Lumichera/lumichera_service/blob/main/src/config/storage.go) 新增静默写盘 + 延后通知机制（`WithStorageConfigLock` / `WithStorageConfigLockDeferredNotify` / `SetStorage*Silent`），使 `PutDriver`、`PatchSettings`、`PutRoutes`、`DeleteDriver`、`UpsertStorageDriver`、`DeleteStorageDriver`、`ClearStorageOAuthToken` 均在释放全部配置写锁与 Catalog 提交锁后再派发配置监听重载；回归测试 `TestP1_OAuthWritebackAndConfigReloadNoDeadlock` 验证并发结构配置提交与 OAuth 回环写回均顺利完成。
-2. **运行态对账 CAS 发布与过期句柄回收**：在 [src/core/storage/registry.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/registry.go) 新增 `SwapDriverCAS`，在 [src/service/storage/plugin_manager.go](https://github.com/Lumichera/lumichera_service/blob/main/src/service/storage/plugin_manager.go) 新增 `AdvanceBindingGeneration` 与发布前全量复核（当前配置绑定、绑定代次、授权代次、运行代次与策略许可），并在 [src/service/storage/oauth_coordinator.go](https://github.com/Lumichera/lumichera_service/blob/main/src/service/storage/oauth_coordinator.go) 防止过期代次覆盖活跃租约并支持 `RevokeCallbackHandle`；过期握手结果被拒绝时主动 `Close()` 释放远端句柄并清理租约；回归测试 `TestP1_StaleReconcileDoesNotOverwriteSwitchOrRollback` 覆盖握手挂起期间回滚与释放验证。
-3. **换绑统一排空业务写入与未完成会话核验**：在 [src/service/storage/admission.go](https://github.com/Lumichera/lumichera_service/blob/main/src/service/storage/admission.go) 新增 `MarkSwitching` / `ClearSwitching` / `IsSwitching` 阻断切换期间新业务写入，在 [src/model/file/driver_refs.go](https://github.com/Lumichera/lumichera_service/blob/main/src/model/file/driver_refs.go) 新增 `ListDriverOpenUploadSessions`，在 [src/service/storage/service.go](https://github.com/Lumichera/lumichera_service/blob/main/src/service/storage/service.go) 使静态→插件、插件→静态与跨插件切换统一执行「关闭新写入准入 → 有界等待已准入写入与 DB 事务结束 → 代理排空 → 校验未完成 `Multipart`/`Fragment` 会话可沿用原凭证恢复」，超时或不兼容时保留原绑定并恢复准入与旧代理入口；回归测试 `TestP1_SwitchDrainsBusinessWritesAndChecksOpenSessions` 覆盖全路径。
-4. **`Force=true` 保持候选实例初始化硬校验**：在 [src/service/storage/service.go](https://github.com/Lumichera/lumichera_service/blob/main/src/service/storage/service.go) 新增 `validateCandidateInstanceInit`，无论 `Force` 真假均独立执行临时候选实例初始化（`POST /storage/v1/instances`），仅对未授权 OAuth 实例的 `ErrInstancePendingAuth` 保留待授权语义，`Force=true` 仅控制跳过远端后端连通性探测；回归测试 `TestP1_ForceTrueRejectsFailedInstanceInitAndPreservesPendingOAuth` 覆盖新建、无样本换绑与待授权 OAuth 场景。
-5. **升降级排空后中止的统一恢复**：在 [src/service/app/expand/installer.go](https://github.com/Lumichera/lumichera_service/blob/main/src/service/app/expand/installer.go) 在 `DrainPluginInstances` 成功后通过统一 `defer` 保证停旧进程前任意复核失败均触发 `ResumePluginInstances`，并在 [src/service/storage/plugin_manager.go](https://github.com/Lumichera/lumichera_service/blob/main/src/service/storage/plugin_manager.go) 的 `ResumePluginInstances` 中核验策略许可与当前 `RuntimeGeneration` 仍一致；回归测试 `TestP1_UpgradeAbortAfterDrainResumesOldProxy` 与 `TestP1_ResumePluginInstancesChecksPolicyAndGeneration` 覆盖注入复核失败与代次/策略门控。
-
-<a id="sec-app-c-3-2"></a>
-#### 3.2 第二轮实施复审（4 项 P1 + 2 项 P2）修正记录
-
-对照 存储驱动插件化实施复审（第二轮） 完成全部 6 项修复与回归测试（见 [src/service/storage/p2_round2_fixes_test.go](https://github.com/Lumichera/lumichera_service/blob/main/src/service/storage/p2_round2_fixes_test.go)）：
-
-1. **P1 #1 候选运行代次全程绑定**：在 [src/service/storage/plugin_manager.go](https://github.com/Lumichera/lumichera_service/blob/main/src/service/storage/plugin_manager.go) 新增 `OpenCandidateDriverPinned`，在 [src/service/storage/service.go](https://github.com/Lumichera/lumichera_service/blob/main/src/service/storage/service.go) 使能力握手、实例初始化、既有对象抽样、未完成会话校验、连通性探测与提交临界区全程绑定到同一个 `RuntimeGeneration` 快照；若提交前发生代次切换直接返回 `409 PluginGenerationChanged` 并保留原绑定（回归：`TestR2_P1_CandidateGenerationSwitchBlocksForceCommit`）。
-2. **P1 #2 已准入写入的嵌套模型提交沿用外层租约**：在 [src/core/storage/admission.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/admission.go) 新增可校验的 `WriteLease` / `AcquireInstanceWriteLease` / `AcquireInstanceWriteWithLease` / `BindWriteLease` / `WithWriteLease`，并接入 [src/model/file/wrapper.go](https://github.com/Lumichera/lumichera_service/blob/main/src/model/file/wrapper.go)、[src/model/file/storage/wrapper.go](https://github.com/Lumichera/lumichera_service/blob/main/src/model/file/storage/wrapper.go)、[src/model/file/storage/part/wrapper.go](https://github.com/Lumichera/lumichera_service/blob/main/src/model/file/storage/part/wrapper.go) 及 [src/service/userfile/promote.go](https://github.com/Lumichera/lumichera_service/blob/main/src/service/userfile/promote.go)、[resume.go](https://github.com/Lumichera/lumichera_service/blob/main/src/service/userfile/resume.go)、[resume_store.go](https://github.com/Lumichera/lumichera_service/blob/main/src/service/userfile/resume_store.go)，使换绑期间已准入晋升可沿用外层租约完成模型层提交，同时拒绝未准入新操作与已释放租约（回归：`TestR2_P1_AdmittedWriteNestedCommitAllowedWhileNewWritesBlocked`）。
-3. **P1 #3 全量分页核验未完成续传会话**：在 [src/model/file/driver_refs.go](https://github.com/Lumichera/lumichera_service/blob/main/src/model/file/driver_refs.go) 新增 `ForEachDriverOpenUploadSessions` 按页遍历 `false` 与 `committing` 两种状态的全部记录，移除固定 20 条上限；[src/service/storage/service.go](https://github.com/Lumichera/lumichera_service/blob/main/src/service/storage/service.go) 的 `verifyAllCandidateOpenSessions` 全量校验全部有效未过期会话（回归：`TestR2_P1_SwitchVerifiesOpenSessionsBeyond20AndCommitting`）。
-4. **P1 #4 两阶段 OAuth 租约（待发布与生效分离）**：在 [src/service/storage/oauth_coordinator.go](https://github.com/Lumichera/lumichera_service/blob/main/src/service/storage/oauth_coordinator.go) 将租约拆分为 `PrepareCallbackConfig`（仅登记 `pendingLeases`）、`ActivateCallbackLease`（仅在确认发布后切换 `activeLease` 并撤销旧凭证）与 `DiscardCallbackLease`（仅清理待发布租约），确保初始化失败或迟到对账丢弃绝不影响线上旧代理写回已轮换的 refresh token（回归：`TestR2_P1_UnpublishedOrFailedOAuthHandlePreservesActiveLease`）。
-5. **P2 #5 结构配置修订与 OAuth 令牌轮换解耦**：在 [src/config/storage.go](https://github.com/Lumichera/lumichera_service/blob/main/src/config/storage.go) 使静默 OAuth 令牌写回（`SetStorageDriversSilent`）不再推进结构配置修订 `storageConfigRevision`，而结构性变更（`Upsert`/`Delete`/`ClearOAuth`/`SetStorageDrivers`）继续推进修订；离线 OAuth 回滚可在单次 `PutDriver` 中完成兜底刷新与切换，并发外部修改仍被 `ConfigRevisionChanged` 拦截（回归：`TestR2_P2_OfflineOAuthRollbackSucceedsInSingleCallAfterHostRefresh`）。
-6. **P2 #6 `PatchSettings` 全量前置校验**：在 [src/config/storage.go](https://github.com/Lumichera/lumichera_service/blob/main/src/config/storage.go) 与 [src/config/statebackup.go](https://github.com/Lumichera/lumichera_service/blob/main/src/config/statebackup.go) 导出 `ValidateStorageScannerWaitTime` 与 `ValidateStorageStateBackupPatch`，[src/service/storage/service.go](https://github.com/Lumichera/lumichera_service/blob/main/src/service/storage/service.go) 的 `PatchSettings` 在写入任何字段前先完整校验全部候选字段（驱动引用、扫描间隔、状态灾备补丁），任一失败时磁盘与运行态均保持旧值（回归：`TestR2_P2_PatchSettingsValidationFailureLeavesDiskAndRuntimeUnchanged`）。
-
-<a id="sec-app-c-3-3"></a>
-#### 3.3 第三轮实施复审（4 项 P1 + 1 项 P2）修正记录
-
-对照 存储驱动插件化实施复审（第三轮） 完成全部 5 项修复与真实数据库/并发回归测试：
-
-1. **P1 #1 普通编辑提交全量核对配置修订与绑定一致性**：在 [src/service/storage/service.go](https://github.com/Lumichera/lumichera_service/blob/main/src/service/storage/service.go) 使所有 `PutDriver` 提交（不再限于 `isSwitch`）均在配置写锁内复核 `curRev == revBefore` 及最新 `PluginID` 未变，拦截并发换绑后的过期普通编辑覆盖（回归：`TestR3_P1_ConcurrentEditRejectedAfterSwitchBinding`，[p3_round3_fixes_test.go](https://github.com/Lumichera/lumichera_service/blob/main/src/service/storage/p3_round3_fixes_test.go)）。
-2. **P1 #2 替代 OAuth 句柄激活原子校验 `token_version` 并在轮换后重同步**：在 [src/service/storage/oauth_coordinator.go](https://github.com/Lumichera/lumichera_service/blob/main/src/service/storage/oauth_coordinator.go) 为待发布租约记录发放时的 `tokenVersion`，提供 `TryActivateCallbackLease` 在实例 OAuth 锁内原子校验 `lease.tokenVersion == st.tokenVersion` 并执行 `Registry.SwapDriverCAS`；若初始化期间旧句柄已轮换推进版本，则保留旧活跃租约、释放过期替代句柄，由 [src/service/storage/plugin_manager.go](https://github.com/Lumichera/lumichera_service/blob/main/src/service/storage/plugin_manager.go) 自动重读最新持久化令牌重试初始化（回归：`TestR3_P1_ReplacementOAuthHandleDetectsTokenRotationAndResyncs`）。
-3. **P1 #3 主键稳定游标分页查询未完成会话**：在 [src/model/file/driver_refs.go](https://github.com/Lumichera/lumichera_service/blob/main/src/model/file/driver_refs.go) 以 `WHERE driver = ? AND complate IN ('false', 'committing') AND id > afterID ORDER BY id ASC LIMIT 0, pageSize` 替换 `LIMIT/OFFSET` 分页，并导出 `ForEachDriverOpenUploadSessionsDB`；使用真实 SQLite 数据库在翻页间隙完成并删除第 1 页记录完成回归验证（`TestR3_P1_RealSQLOpenSessionCursorSkipsNothingOnConcurrentDeleteAndComplete`，[driver_refs_test.go](https://github.com/Lumichera/lumichera_service/blob/main/src/model/file/driver_refs_test.go)）。
-4. **P1 #4 晋升获取 `WriteLease` 后重解析当前运行态驱动**：在 [src/service/userfile/promote.go](https://github.com/Lumichera/lumichera_service/blob/main/src/service/userfile/promote.go) 的 `streamToTarget` 获取写入准入租约后立即从 `storage.Default().Driver(target.Name)` 重解析当前驱动并复核 `isTargetDeferred`，杜绝换绑后晚到晋升写入退役旧驱动（回归：`TestR3_P1_PromoteReResolvesLiveDriverAfterWriteLease`，[plugin_promote_test.go](https://github.com/Lumichera/lumichera_service/blob/main/src/service/userfile/plugin_promote_test.go)）。
-5. **P2 #5 `PatchSettings` 单快照原子落盘（含 `statebackup`）**：在 [src/core/toml/toml.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/toml/toml.go) 新增 `MergeAndSaveAtomic`（先原子写盘成功再更新内存缓存）、在 [src/core/config/core.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/config/core.go) 新增 `SetMapSilentAtomic`、在 [src/config/statebackup.go](https://github.com/Lumichera/lumichera_service/blob/main/src/config/statebackup.go) 与 [src/config/storage.go](https://github.com/Lumichera/lumichera_service/blob/main/src/config/storage.go) 新增 `WithStorageStateBackupPatchLocked` / `SetStorageSettingsBatchSilent`，使普通设置与状态灾备补丁通过单次原子写盘提交，保存失败时磁盘、内存与监听均完整保留旧值（回归：`TestR3_P2_PatchSettingsSaveFailureRollsBackBothDiskAndMemory`）。
-
-<a id="sec-app-c-3-4"></a>
-#### 3.4 第四轮实施复审修正记录
-
-- OAuth 实例初始化在实例写回锁内重读已保存令牌，并签发同一快照的授权代次和令牌版本。初始化 RPC 在锁外执行。若 RPC 期间旧句柄完成轮换，宿主激活时拒绝该替代句柄并用最新快照重试。[OAuth 协调器](https://github.com/Lumichera/lumichera_service/blob/main/src/service/storage/oauth_coordinator.go) · [初始化链路](https://github.com/Lumichera/lumichera_service/blob/main/src/service/storage/plugin_manager.go)
-- TOML 普通保存与批量保存共享存储锁，批量保存持锁完成快照生成、落盘及内存发布。普通设置、灾备设置和其他配置分节的保存均通过同一存储锁串行落盘。[TOML 存储](https://github.com/Lumichera/lumichera_service/blob/main/src/core/toml/toml.go)
-- 换绑关闭写入准入后，新晋升任务按排空状态延后。管理接口继续将同一准入错误映射为 `409 Conflict`。[写入准入](https://github.com/Lumichera/lumichera_service/blob/main/src/service/storage/admission.go)
-
-
-<a id="sec-app-c-3-5"></a>
-#### 3.5 第五轮实施复审修正记录
-
-- 将用户清除 OAuth、重新授权落盘与插件回调写回纳入同一实例 OAuth 锁协调：[config.ClearStorageOAuthTokenDeferredNotify](https://github.com/Lumichera/lumichera_service/blob/main/src/config/storage.go) 在叶锁内清除并延后派发配置监听；[OAuthCoordinator.ClearOAuthWith](https://github.com/Lumichera/lumichera_service/blob/main/src/service/storage/oauth_coordinator.go) 与 [OAuthCoordinator.CommitOAuthReauthorized](https://github.com/Lumichera/lumichera_service/blob/main/src/service/storage/oauth_coordinator.go) 在同一实例锁内先持久化变更再同步推进 `authGen`/`tokenVersion`，解锁后再锁外派发配置监听并推送插件通知；[onedrive/oauth.go](https://github.com/Lumichera/lumichera_service/blob/main/src/service/drive/onedrive/oauth.go) 与 [google/oauth.go](https://github.com/Lumichera/lumichera_service/blob/main/src/service/drive/google/oauth.go) 接入原子提交与清除钩子并由 `SetDefaultOAuthCoordinator` 自动装配（回归：`TestR5_P1_ClearOAuthCoordinationRejectsStaleCallbacksBeforeAndAfterPersist`、`TestR5_P1_ReauthCoordinationRejectsStaleCallbacksBeforeAndAfterPersist`、`TestR5_P1_GoogleReauthAndClearCommitHooks`，[p5_round5_fixes_test.go](https://github.com/Lumichera/lumichera_service/blob/main/src/service/storage/p5_round5_fixes_test.go)）。
-- 在 [PluginManager.reinitInstanceFromHost](https://github.com/Lumichera/lumichera_service/blob/main/src/service/storage/plugin_manager.go) 中激活 OAuth 租约或发布重初始化端点前，通过 `validateReinitResultCurrent`（及 OAuth 实例锁内再次复核）严格校验绑定代次、授权代次、运行代次与当前持久化配置；失效时清理待发布租约并释放远端新句柄、返回可延后错误（`IsDeferrableError`），同时在 [PluginProxyCore.UpdateEndpoint](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/plugin_proxy.go) 拒绝对已关闭/策略阻断代理覆写端点（回归：`TestR5_P1_ReinitRejectsStaleResultOnBindingAuthAndRuntimeGenChanges`）。
-
-
-<a id="sec-app-c-3-6"></a>
-#### 3.6 第六轮实施复审修正记录
-
-- 修复重授权推送阻塞与失败后旧代理仍可接收请求的问题：在 [CommitOAuthReauthorized](https://github.com/Lumichera/lumichera_service/blob/main/src/service/storage/oauth_coordinator.go) 提交新授权时立即通过 [PluginProxyCore.MarkAuthOffline](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/plugin_proxy.go) 阻断旧凭据代理接收新请求；仅当插件确认 `PushOAuthUpdate` 成功（或 `ErrInstanceNotFound` 后经 [PluginManager.ReconcileDriver](https://github.com/Lumichera/lumichera_service/blob/main/src/service/storage/plugin_manager.go) 重建成功）才恢复就绪态；推送失败时保持可恢复的 `ErrPluginOffline` 状态并提供 [OAuthCoordinator.RetryOAuthPush](https://github.com/Lumichera/lumichera_service/blob/main/src/service/storage/oauth_coordinator.go) 重试恢复路径，同时让 `SetDefaultOAuthCoordinator` 授权提交钩子透传同步失败结果，确保用户可见结果与代理状态一致（回归：`TestR6_P1_ReauthPushBlockingFailureAndRecovery`，[p6_round6_fixes_test.go](https://github.com/Lumichera/lumichera_service/blob/main/src/service/storage/p6_round6_fixes_test.go)）。
-- 修复并发清除/重授权乱序推送时旧更新覆盖新令牌的问题：在 [PluginOAuthWriteback.TryAdvanceFromHostPush](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/plugin_oauth.go) 与 `IsStaleOAuthPush` 统一单调代次校验，在 OneDrive（[onedrive.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/driver/onedrive/onedrive.go)、[refresh.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/driver/onedrive/refresh.go)）与 Google Drive（[drive.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/driver/googledrive/drive.go)、[refresh.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/driver/googledrive/refresh.go)）同一令牌锁内原子校验 `(auth_generation, token_version)` 并拒绝过期更新；宿主侧在 [OAuthCoordinator](https://github.com/Lumichera/lumichera_service/blob/main/src/service/storage/oauth_coordinator.go) 增加每实例推送串行锁 `pushMu` 与代次复核，并在 [PluginProxyCore.MarkAuthOffline](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/plugin_proxy.go) / `PushOAuthUpdate` 拒绝过期代次回退（回归：`TestOneDrivePluginRejectsOutOfOrderOAuthUpdates`、`TestGoogleDrivePluginRejectsOutOfOrderOAuthUpdates`、`TestR6_P1_HostOutOfOrderClearAndReauthCoordination`）。
-
-
-<a id="sec-app-c-3-7"></a>
-#### 3.7 第七轮实施复审修正记录
-
-- 修复迟到的重初始化结果撤销较新授权/绑定/运行门控的问题：在 [PluginProxyCore.UpdateEndpoint](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/plugin_proxy.go) 锁内严格比较待发布端点与当前门控状态（`closed`、`policyBlocked`、`ready`）及授权/绑定/运行代次，拒绝过期端点；在 [reinitOnce](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/plugin_proxy.go) 复用既有端点前及 `UpdateEndpoint` 被拒时核对并返回当前门控错误、释放新句柄，并在 [PluginManager.AdvanceBindingGeneration](https://github.com/Lumichera/lumichera_service/blob/main/src/service/storage/plugin_manager.go) 调用 `MarkBindingSuperseded` 同步失效旧代理门控（回归：`TestR7_P1_ReinitOnceRejectsStaleEndpointAfterConcurrentAuthGate`，[p7_round7_fixes_test.go](https://github.com/Lumichera/lumichera_service/blob/main/src/service/storage/p7_round7_fixes_test.go)）。
-- 修复迟到的授权推送成功响应覆盖运行时离线状态的问题：在 [PluginProxyCore.PushOAuthUpdate](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/plugin_proxy.go) 锁内校验端点身份与代次未变、运行时 `ProcessState == ProcessStateReady` 且当前离线原因确属本授权同步（`oauth_sync_pending` / `oauth_sync_failed` / `PendingAuth`）时才恢复 `ready`，并在 [MarkAuthOffline](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/plugin_proxy.go) 避免覆盖已发生的运行态故障诊断（回归：`TestR7_P2_LateOAuthPushSuccessDoesNotOverrideRuntimeOfflineOrChangedEndpoint`）。
-- 补齐临时推送失败后的生产恢复调用路径：在 [OAuthCoordinator](https://github.com/Lumichera/lumichera_service/blob/main/src/service/storage/oauth_coordinator.go) 新增按实例去重、受控退避的 `scheduleRetryOAuthPush` 自动重试（在 `Close()` 中优雅停止）并复用 `pushMu` 与 `authGen` 校验防止过期代次覆盖；同时在管理入口 [Service.TestDriver](https://github.com/Lumichera/lumichera_service/blob/main/src/service/storage/service.go) 对处于 `oauth_sync_failed` / `oauth_sync_pending` 的代理主动调用 `RetryOAuthPush` 触发同步恢复（回归：`TestR7_P2_AutomaticAndManualRetryRecoverAfter503WithoutRestartOrReauth`）。
-
-
-<a id="sec-app-c-3-8"></a>
-#### 3.8 第八轮实施复审修正记录
-
-- 修复迟到的 OAuth 推送成功响应重新启用已失效旧绑定的问题：在 [PluginProxyCore](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/plugin_proxy.go) 新增持久标志 `bindingSuperseded`，[MarkBindingSuperseded](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/plugin_proxy.go) 永久标记代理失效、`gateErr = ErrClosed`、写入 `binding_superseded` 错误码并推进诊断中的 `BindingGeneration`；[PushOAuthUpdate](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/plugin_proxy.go) 在请求前后与响应恢复路径严格检查 `bindingSuperseded` 与 `diag.BindingGeneration`（同时在 `MarkOffline`/`MarkAuthOffline` 保护失效状态不被覆盖），[syncReauthorizedLocked](https://github.com/Lumichera/lumichera_service/blob/main/src/service/storage/oauth_coordinator.go) 在旧代理返回 `ErrClosed` 时不再误打 `oauth_sync_failed` 并衔接新绑定代理（回归：`TestR8_P1_LateOAuthPushDoesNotReenableSupersededBinding`，[p8_round8_fixes_test.go](https://github.com/Lumichera/lumichera_service/blob/main/src/service/storage/p8_round8_fixes_test.go)）。
-
-
-<a id="sec-app-c-3-9"></a>
-#### 3.9 第九轮实施复审修正记录
-
-- 将 `Registry.Reload` 的候选准备与实际发布解耦为两阶段提交/回滚：在 [registry.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/registry.go) 新增 `PluginReloadLifecycle`（`Begin`/`Commit`/`Abort`）与 `reloadMu`；[PluginManager.OpenPluginDriver](https://github.com/Lumichera/lumichera_service/blob/main/src/service/storage/plugin_manager.go) 在重载事务期间仅创建并暂存候选句柄（不提前改写 `published`、`boundByPlugin`、`bindingGen` 或激活 OAuth 租约），使切换前并发重授权与清除均准确作用于当前在线的旧代理；在提交边界由 [OAuthCoordinator.WithOAuthReloadCommitLocks](https://github.com/Lumichera/lumichera_service/blob/main/src/service/storage/oauth_coordinator.go) 与 [PluginManager.commitCandidates](https://github.com/Lumichera/lumichera_service/blob/main/src/service/storage/plugin_manager.go) 统一核对代次、切换 `Registry` 快照、更新发布映射并激活租约（若并发修改导致候选过期则丢弃并按最新状态对账/待授权）；重载失败时通过 `abortReload` 释放候选句柄与待发布租约并完整保留原有映射与活跃租约；同时调整 [PluginProxyCore.PushOAuthUpdate](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/plugin_proxy.go) 允许对已换下但未关闭的旧句柄发送 `"clear"` 清理插件内存凭据而不恢复其就绪态（回归：`TestR9_P1_ReloadStagesCandidatesUntilCommitAndGatesLiveOldProxy`，[p9_round9_fixes_test.go](https://github.com/Lumichera/lumichera_service/blob/main/src/service/storage/p9_round9_fixes_test.go)）。
-
-
-<a id="sec-app-c-3-10"></a>
-#### 3.10 第十轮实施复审修正记录
-
-- 在 [PluginManager.commitCandidates](https://github.com/Lumichera/lumichera_service/blob/main/src/service/storage/plugin_manager.go) 的提交边界增加候选运行时与策略复核：发布前通过 `evaluatePluginBinding` 重新校验策略许可、插件在线状态及 `RuntimeGeneration == expectedRunGen`，若候选准备后发生插件停止或策略吊销则替换为对应离线/策略阻断句柄并释放旧候选远端句柄；若插件已重启并推进至新运行代次则替换为启动中离线句柄并触发 `ReconcilePluginReady` 按新代次重建上线；同时在 `apply(finalDrivers)` 切换后补充发布后置检查以封闭切换瞬间与异步 `OnRuntimeChanged` 之间的时间窗（回归：`TestR10_P2_ReloadCommitRejectsStaleCandidateOnPluginStopRestartOrPolicyBlock`，[p10_round10_fixes_test.go](https://github.com/Lumichera/lumichera_service/blob/main/src/service/storage/p10_round10_fixes_test.go)）。
-
-
-<a id="sec-app-c-3-11"></a>
-#### 3.11 第十一轮实施复审修正记录
-
-- 将 [PluginManager.commitCandidates](https://github.com/Lumichera/lumichera_service/blob/main/src/service/storage/plugin_manager.go) 的绑定、授权、运行态与配置核验扩展至离线候选（包括 `PendingAuth`、`Starting`/`Offline` 与 `InitFailed`）：通过 [canPreserveExistingLiveProxy](https://github.com/Lumichera/lumichera_service/blob/main/src/service/storage/plugin_manager.go) 检查若离线候选准备后并发重授权或运行态恢复已将最新有效的就绪代理发布到注册表，则在提交边界保留该就绪代理、其原绑定代次与活跃 OAuth 租约；若尚未上线但授权令牌已配置则转为 `Starting` 离线句柄并触发 `ReconcilePluginReady` 按最新配置重建；若插件被策略吊销或绑定变更则同步更新离线诊断与绑定代次（回归：`TestR11_P2_OfflineCandidateCommitRespectsConcurrentReauthRuntimeAndBindingChanges`，[p11_round11_fixes_test.go](https://github.com/Lumichera/lumichera_service/blob/main/src/service/storage/p11_round11_fixes_test.go)）。
-
-
-<a id="sec-app-c-3-12"></a>
-#### 3.12 第十二轮实施复审修正记录
-
-- 修复 `Registry.Reload`、`SwapDriver` 与 `SwapDriverCAS` 将仍被新表引用的驱动加入退休列表的问题：在 [registry.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/registry.go) 新增 `isDriverReferencedIn` 与 `sameDriverInstance`（支持解包比较 `PluginProxyCore` 指针及安全反射比较跨名称复用的同一实例），切换时仅退休不再被新注册表任何槽位引用的旧驱动；并在 `sweepRetiredLocked` 清扫前复核仍在 `r.drivers` 中被引用的对象并移出退休列表而不关闭，防止宽限期到期清扫误关在线代理及其远端插件句柄（回归：`TestR12_P2_RetainedProxyDuringReloadNotRetiredOrClosedOnSweep`，[p12_round12_fixes_test.go](https://github.com/Lumichera/lumichera_service/blob/main/src/service/storage/p12_round12_fixes_test.go)）。
-
-
----
-
-<a id="sec-app-c-4"></a>
-### 4. 验证记录与结果
-
-#### 4.1 历史实施验证记录
-
-- 验证日期：2026-12-10
-- Git 提交：`d0efaf88bb57542250f035024adc14a1b4bdba30`（实施时工作区含未提交实现改动，未单独冻结提交）
-- 宿主版本：`src/version/version.go` 默认产品版本为 `1.4.0`；本次 Managed gRPC 实现的目标首个支持版本为 `1.5.0`（`ManagedFirstGRPCHostVersion`），发布前需按实际发行版本复核
-- 平台：Windows AMD64
-- Go 版本：Go 1.26（`src/go.mod` 声明 `go 1.26.0`）
-- Shell 与命令执行目录：PowerShell；命令从仓库根目录 `lumichera_service` 发起，其中 Go 编译/测试命令在 `src/` 目录执行（或从仓库根目录使用 `./src/...` 路径）
-- 追溯说明：以下结果为实施期历史记录，**未在 2026-12-16 的指南审阅中复现**，仅用于回溯，不代表当前版本验收结果。
-
-| 验证项 | 命令 / 范围 | 结果 |
-|---|---|---|
-| 全工作区编译 | 在 `src/` 目录执行 `go build ./...`（含主程序与 4 个插件命令；PowerShell） | 通过（退出码 0） |
-| 独立插件 `windows/amd64` 编译与自检 | 在 `src/` 目录执行 `$env:CGO_ENABLED = '0'; go build ...` + `--check`（`webdav` / `s3` / `onedrive` / `googledrive`；PowerShell） | 全部通过，均输出 `storage_protocol=1` |
-| 独立插件 `linux/amd64` 交叉编译检查 | 在 `src/` 目录执行 `$env:CGO_ENABLED = '0'; $env:GOOS = 'linux'; $env:GOARCH = 'amd64'; go build ...`（4 个插件；PowerShell） | 全部通过 |
-| 4 份发行清单校验 | 在 `src/` 目录执行 `TestShippedStoragePluginManifestsAreValid` | 全部通过 |
-| 全量单元测试与跨进程集成测试 | 在 `src/` 目录执行 `go test -count=1 ./core/app/... ./core/storage/... ./config/... ./model/file/... ./service/app/expand/... ./service/storage/... ./service/userfile/... ./service/thumb/... ./service/drive/... ./controllers/storage/... ./api/storage/...`（含全部 5 项 P1 并发/回归测试；PowerShell） | 全部通过（0 failures） |
-
-#### 4.2 当前版本验收记录（2026-12-16 审阅后）
-
-2026-12-16 指南审阅未重新执行部署、模型加载或完整端到端测试。以下为当前版本待执行项，完成后在此记录实际环境、命令与结果：
-
-| 验证项 | 状态 | 记录要求 |
-|---|---|---|
-| Managed WebDAV 完整联调 | 未执行 | 记录日期、Git 提交、宿主版本、平台、Go 版本、执行目录、预期与实际结果 |
-| External 图文向量完整联调 | 未执行 | 记录登记包来源、插件 ID、启用状态、实际业务调用与结果 |
-| 无静态实现驱动的回滚限制 | 未执行 | 验证显式 `PluginID=` 被拒且保留绑定，兼容插件版本可恢复读写 |
-| 指南链接与 JSON 示例校验 | 已完成（2026-12-16 复审静态核验） | 本地 Markdown 链接与内部锚点均有效，11 处 JSON 代码块语法解析通过 |
-| 参考客户端注销路由修复（独立代码项） | 未执行 | 将 `plugins/ai/service_register.py` 的 `unregister()` 从 `DELETE /appstore/expand/register` 适配为 `POST /appstore/expand/register/delete`，并同步 §4.5 / §8 的限制提示 |
-
----
-
-<a id="sec-app-c-5"></a>
-### 5. 过渡期保留项与后续发布步骤
-
-1. **静态远端实现保留**：当前过渡版本在 `src/main.go` 保留 `webdav`、`s3`、`onedrive`、`googledrive` 的静态导入，供线上按实例灰度切换与随时回滚。
-2. **正式移除静态远端导入前**：
-   - 将四个独立插件二进制与对应 `plugins/storage/*/manifest.json` 按目标平台打包签名并发布至 GitHub Registry（在 `catalog.json` 版本级声明 `storage_type` 与 `storage_protocol_version: "1"`）；
-   - 在升级入口接入 `service/storage.PreflightCheckStaticRemoteMigration()`，发现任何静态远端实例仍未绑定 `plugin_id` 时阻止进入无静态驱动的新版本；
-   - 移除远端静态导入时，务必继续保留宿主内置 `local` 与 [src/core/storage/webdav_local.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/webdav_local.go) 本地目录适配。
-3. **认证平台范围**：当前官方托管认证范围保持 `windows/amd64`；如需扩展 Linux 等其他官方托管发布平台，需在对应环境完成端到端进程树回收（含宿主异常退出场景）验证后再单独更新认证声明。
-
----
-
 <a id="sec-appendix-d"></a>
-## 附录 D：外部图文向量登记包说明
+## 附录 C：外部图文向量登记包说明
 
 <a id="sec-appendix-d-1"></a>
-### D.1 登记包说明（README）
+### C.1 登记包说明（README）
 
 <a id="sec-app-d1-title"></a>
 #### 图文转向量（`lumichera_plugin_imgtext_to_vector`）External 登记包
@@ -3144,7 +2717,7 @@ go test ./src/core/storage -run "^TestManagedPluginProcessServesGRPCOverBootstra
 <a id="sec-app-d1-h2"></a>
 ##### 架构说明
 
-- **登记包职责**：向宿主提供扩展元数据、图标及部署文档。正式登记包通过 `--include-license` 附带 [Apache-2.0 许可证](https://github.com/Lumichera/lumichera_service/tree/main/src/app/expand/lumichera_plugin_imgtext_to_vector/LICENSE)。
+- **登记包职责**：向宿主提供扩展元数据、图标及部署文档。正式登记包通过 `--include-license` 附带 [Apache-2.0 许可证](../src/app/expand/lumichera_plugin_imgtext_to_vector/LICENSE)。
 - **独立推理服务**：Python Chinese-CLIP 推理服务与 Go 管理面板由部署方从独立源码仓库安装、启动和维护，详见 [DEPLOYMENT.md](#sec-appendix-d-2)。
 - **强制鉴权与可恢复语义**：外部服务强制要求 `Authorization: Bearer <token>`；模型加载失败时 HTTP 保持监听并返回 `status: "failed"`，修复后可通过 `POST /model/load` 恢复为 `ready`。
 
@@ -3156,14 +2729,14 @@ go test ./src/core/storage -run "^TestManagedPluginProcessServesGRPCOverBootstra
 ---
 
 <a id="sec-appendix-d-2"></a>
-### D.2 独立部署指南
+### C.2 独立部署指南
 
 <a id="sec-app-d2-title"></a>
 #### 图文转向量 External 服务独立部署指南
 
 本指南说明如何独立部署、校验并注册 `lumichera_plugin_imgtext_to_vector`（`type=ImageTextToVector`、`mode=external`、`protocol_version="1"`）外部推理服务。
 
-> **来源与执行目录**：本附录转录自仓库内独立登记包 [src/app/expand/lumichera_plugin_imgtext_to_vector/README.md](https://github.com/Lumichera/lumichera_service/blob/main/src/app/expand/lumichera_plugin_imgtext_to_vector/README.md) 与 [DEPLOYMENT.md](https://github.com/Lumichera/lumichera_service/blob/main/src/app/expand/lumichera_plugin_imgtext_to_vector/DEPLOYMENT.md)。`setup_env.py`、`bootstrap.py` 与 Go 管理面板属于独立推理服务/管理面板项目，当前仓库不包含其源码与具体版本号，下列命令应在对应独立项目根目录执行，仓库与适用版本以部署方取得的项目源码为准。当前仓库内的 Python 参考服务 [plugins/ai/imgtext-to-vector/ai.py](https://github.com/Lumichera/lumichera_service/blob/main/plugins/ai/imgtext-to-vector/ai.py) 使用 `--model-path` / `LUMICHERA_CLIP_MODEL` 等参数和不同启动方式，与本附录的 `models.json` + `bootstrap.py` 方式不可混用。
+> **来源与执行目录**：本附录转录自仓库内独立登记包 [src/app/expand/lumichera_plugin_imgtext_to_vector/README.md](../src/app/expand/lumichera_plugin_imgtext_to_vector/README.md) 与 [DEPLOYMENT.md](../src/app/expand/lumichera_plugin_imgtext_to_vector/DEPLOYMENT.md)。`setup_env.py`、`bootstrap.py` 与 Go 管理面板属于独立推理服务/管理面板项目，当前仓库不包含其源码与具体版本号，下列命令应在对应独立项目根目录执行，仓库与适用版本以部署方取得的项目源码为准。当前仓库内的 Python 参考服务 [plugins/ai/imgtext-to-vector/ai.py](../plugins/ai/imgtext-to-vector/ai.py) 使用 `--model-path` / `LUMICHERA_CLIP_MODEL` 等参数和不同启动方式，与本附录的 `models.json` + `bootstrap.py` 方式不可混用。
 >
 > **兼容性提示**：登记包当前为候选制品（Candidate）；仍需在目标宿主版本完成真实安装、注册、掉线恢复、Token/URL 轮换、离线真实模型加载与回滚验收后再声明兼容范围。
 
