@@ -3,5 +3,37 @@ repo: Lumichera/lumichera_storage_onedriver
 schema_version: 1
 type: Storage
 name: OneDrive Storage Driver
-versions: []
+versions:
+  - version: "1.1.1"
+    tag: v1.1.1
+    mode: managed
+    commit_sha: "4bb0ac3e2465f29c6c88a81cae13e925d16f04c4"
+    release_id: 493378918
+    prerelease: false
+    approved: false
+    storage_type: "onedrive"
+    storage_protocol_version: "1"
+    transport:
+      protocol: grpc
+      version: "1"
+      security: mtls
+    assets:
+      - file: windows-amd64-lumichera_storage_onedrive-1.1.1.zip
+        asset_id: 923407320
+        download_url: "https://github.com/Lumichera/lumichera_storage_onedriver/releases/download/v1.1.1/windows-amd64-lumichera_storage_onedrive-1.1.1.zip"
+        sha256: "ac43836720c39f0fbf3a84a98b3466d6bda4b49acd16675ff863c4015c0e012a"
+        size: 5220073
+        os: windows
+        arch: amd64
+        min_service_version: "1.5.0"
+        max_service_version: 
+      - file: linux-amd64-lumichera_storage_onedrive-1.1.1.zip
+        asset_id: 923407327
+        download_url: "https://github.com/Lumichera/lumichera_storage_onedriver/releases/download/v1.1.1/linux-amd64-lumichera_storage_onedrive-1.1.1.zip"
+        sha256: "c0689aa1050c7b8736c0c6ecca92c4e1db094ad7ac545f8d4238e4eb7099fe7d"
+        size: 5077282
+        os: linux
+        arch: amd64
+        min_service_version: "1.5.0"
+        max_service_version: 
 revocations: []
