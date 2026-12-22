@@ -1,0 +1,7 @@
+plugin_id: lumichera_storage_onedrive
+repo: Lumichera/lumichera_storage_onedriver
+schema_version: 1
+type: Storage
+name: OneDrive Storage Driver
+versions: []
+revocations: []
