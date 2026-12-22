@@ -143,7 +143,7 @@ All IDs in `rules[].id` and `releases[]` must be non-empty strings without leadi
 | `version` | Required, strict SemVer range (e.g., `1.0.0` or `>=1.0.0,<1.0.3`; no `v` prefix or `+build`) | Omitted (must not be set) |
 | `sha256` | Optional (same syntax when set) | Required, 64-character lowercase hex |
 
-## Latest Plugin Spec Sync (2026-12-18)
+## Latest Plugin Spec Sync (2026-12-22)
 
 - Scripts in this repository now enforce the latest plugin development guide: type/mode pairing (`Storage` only `managed`; `FaceDetect`/`ImageTextToVector`/`GeoDetect` only `external`; `Backup` forbidden; non-Storage declaring `managed` returns `ErrManagedNonStorage`), `kind: expand`, `protocol_version: "1"`, Storage version-level `storage_type`/`storage_protocol_version`/`transport` (`{"protocol":"grpc","version":"1","security":"mtls"}`), `runtime`/`health`/`config_schema` constraints, strict artifact field types and non-overlapping ranges, and V1 `release-assets.json` reading the new `min/max_service_version` first (falling back to legacy `min/max_nas_version` when missing).
 - `Storage` has no HTTP endpoints (no `/model/status`/`/model/load`/`/shutdown`); health uses gRPC `Health.Check`. For external `/model/status`, 512-dim vectors, L2 ±0.001, 60-second timeout, and 503 when the model is unloaded, see the development guide.
@@ -196,7 +196,7 @@ All IDs in `rules[].id` and `releases[]` must be non-empty strings without leadi
 - Post-deployment online verification (`verify --expected-state /tmp/tuf-expected.json`) uses the expected state saved by the upload job and the old client cache, verifying the actually served role versions and target digests with both a brand-new client and the cached client; if Pages CDN still serves the previous batch, verification fails and awaits retry.
 - To manually check the currently deployed batch online:
   1. `GET /metadata/timestamp.json` → `snapshot.json` version → `GET /metadata/<N>.snapshot.json` → `targets.json` version → `hashes` of each target in `GET /metadata/<M>.targets.json`;
-  2. Check that `integrity.catalog` / `integrity.revocations` in `GET /panel-config.json` match the signed targets byte-for-byte, and verify the catalog/revocation revision numbers shown in the page status bar.
+  2. Check that `integrity.catalog` / `integrity.revocations` in `GET /panel-config.json` match the TUF target digests; check that `integrity.verifications` / `integrity.panel_meta` match the `size` and `sha256` entries for `data/verifications.json` / `data/panel-meta.json` in the signed `panel-manifest.json`; and verify the catalog/revocation revision numbers shown in the page status bar.
 
 ### 4. Renewal Preservation Failures and Full-Panel Corruption Recovery
 

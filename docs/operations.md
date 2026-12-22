@@ -143,7 +143,7 @@
 | `version` | 必填，严格 SemVer 范围（如 `1.0.0` 或 `>=1.0.0,<1.0.3`；禁止 `v` 前缀与 `+build`） | 省略（不得填写） |
 | `sha256` | 可选（填写时语法同上） | 必填，64 位小写十六进制 |
 
-## 最新插件规范同步（2026-12-18）
+## 最新插件规范同步（2026-12-22）
 
 - 本仓库脚本已按最新插件开发指南强制：类型/模式配对（`Storage` 仅 `managed`；`FaceDetect`/`ImageTextToVector`/`GeoDetect` 仅 `external`；`Backup` 禁止；非 Storage 声明 managed 返回 `ErrManagedNonStorage`）、`kind: expand`、`protocol_version: "1"`、Storage 版本级 `storage_type`/`storage_protocol_version`/`transport`（`{"protocol":"grpc","version":"1","security":"mtls"}`）、`runtime`/`health`/`config_schema` 约束、制品字段严格类型与区间不交叠、V1 `release-assets.json` 新版 `min/max_service_version` 优先读取（缺失回退旧 `min/max_nas_version`）。
 - `Storage` 无 HTTP 接口（无 `/model/status`/`/model/load`/`/shutdown`），健康通过 gRPC `Health.Check`；external 的 `/model/status`、向量 512 维、L2 ±0.001、60 秒超时、模型未加载 503 见开发规范。
@@ -196,7 +196,7 @@
 - 部署后线上验收（`verify --expected-state /tmp/tuf-expected.json`）使用上传作业保存的预期状态与旧客户端缓存，同时用全新客户端与旧缓存客户端核对线上实际返回的角色版本与目标摘要；若 Pages CDN 仍返回上一批次，验收失败并等待重试。
 - 人工核对线上当前实际部署批次时，可依次查看：
   1. `GET /metadata/timestamp.json` → `snapshot.json` 版本 → `GET /metadata/<N>.snapshot.json` → `targets.json` 版本 → `GET /metadata/<M>.targets.json` 中各目标的 `hashes`；
-  2. `GET /panel-config.json` 中的 `integrity.catalog` / `integrity.revocations` 摘要是否与已签名目标逐字节一致，及页面状态栏显示的目录／撤销修订号。
+  2. `GET /panel-config.json` 中的 `integrity.catalog` / `integrity.revocations` 是否与 TUF 目标摘要一致；`integrity.verifications` / `integrity.panel_meta` 是否分别与已签 `panel-manifest.json` 中 `data/verifications.json` / `data/panel-meta.json` 的 `size` 和 `sha256` 一致；并核对页面状态栏显示的目录／撤销修订号。
 
 ### 4. 续签保留失败与完整面板损坏恢复流程
 
