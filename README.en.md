@@ -2,61 +2,81 @@
 
 [简体中文](README.md) | **English**
 
-Official plugin registry for Lumichera. Plugin repositories publish plugin ZIP artifacts via GitHub Releases: `managed` ZIPs contain programs and resources managed by Lumichera, while `external` ZIPs are registration packages that record plugin identity and version; the deployer deploys the service independently. This repository handles version registration, approval, and TUF-signed publishing. The server verifies the catalog and revocation list against the trust root shipped with the service, selects the highest compatible stable version based on revocation rules, host version, and platform, and downloads the corresponding ZIP asset from the plugin repository while verifying its exact byte size and SHA-256 digest. Approved prereleases are only available via explicit version selection.
+Official plugin registry for Lumichera, handling plugin version registration, approval, and TUF-signed publishing.
 
-Browse plugins, versions, and revocation records on GitHub Pages. [Public Plugin Panel](https://lumichera.github.io/lumichera_plugin_registry/)
+Plugin repositories release ZIP packages via GitHub Releases:
+- **`Storage` (`managed` only)**: ZIP packages contain the programs and resources managed by Lumichera.
+- **`FaceDetect` / `ImageTextToVector` / `GeoDetect` (`external` only)**: ZIP packages only register the plugin identity and version (platform may be `any/any`); the deployer runs the actual service independently.
+
+The Lumichera server verifies the published catalog and revocation list against its bundled trust root, selects the latest compatible stable release based on revocation rules, host version, and platform, then downloads the ZIP package from the plugin repository and checks its file size and SHA-256 hash. Approved prereleases are installed only when explicitly selected.
+
+Browse registered plugins, versions, and revocation records: [Public Plugin Panel](https://lumichera.github.io/lumichera_plugin_registry/)
 
 ## Related Documentation
 
-- [Lumichera Plugin Development Specification V1](docs/lumichera-plugin-development-spec.en.md) — Manifest, runtime modes, packaging, and release requirements for plugin developers.
-- [GitHub Plugin Publishing and Registry Operations Plan](docs/lumichera-github-plugin-registry-operations-plan.en.md) — Registry setup, GitHub Releases, candidate review, signing, and routine operations.
+- [Lumichera Plugin Development and Debugging Guide (Chinese)](docs/lumichera-plugin-development-debugging-guide.md) — For plugin developers: Manifest, runtime modes, packaging, publishing, installation, and debugging.
+- [Registry Publishing and Operations Guide (Chinese)](docs/operations.md) — For maintainers: candidate review, signing and publishing, revocation, renewal, and verification.
 
 ## Registering and Publishing Plugins
 
-1. **Register the plugin.** Each plugin corresponds to one GitHub repository, with its registration file at `registry/plugins/<plugin-id>.yaml`. For initial onboarding, you can submit a PR that registers only the plugin identity with `versions: []` and increments `catalog_revision` in the same PR. Once merged, the discovery workflow creates candidate PRs for new releases and increments the catalog revision. [Registration Format](registry/plugins/README.md) · [Registration Example](registry/plugins/_example.yaml) · [Revision Config](registry/revision.yaml)
-2. **Publish a Release.** Use tags in the format `v<MAJOR.MINOR.PATCH[-prerelease]>`; stripping the leading `v` must match `manifest.version` inside the package. `+build` metadata is disallowed, and any prerelease suffix must match the GitHub Release prerelease flag. Upload all platform ZIPs together with `release-assets.json`; draft releases are skipped.
-3. **Review the candidate PR.** Automated discovery downloads and performs initial verification of assets, creates or updates a candidate PR, and records the commit SHA, Release ID, Asset ID, exact byte size, and SHA-256. Read-only CI validates the registration format, revision numbers, and same-version repackaging, and re-verifies ZIP archives, embedded manifests, artifact manifests, and platform constraints for added or changed versions. Any change to asset contents or identity requires publishing a new version. [Candidate PR Validation](.github/workflows/validate.yml)
-4. **Sign and publish.** After the candidate PR is merged, manually run **Sign and publish** from `main`, provide a `reason`, and approve it via the `signing` environment. Enable `bootstrap=true` only when seeding an empty site for the first time. When publishing the full panel for the first time on an existing legacy site, keep `bootstrap=false` and `persist_approved_only=false`. The workflow re-verifies release assets, marks approved versions in the workspace, and generates the signed catalog and full panel. A separate deploy job uses the artifacts produced by this run attempt after upload succeeds. Once deployed, the workflow verifies this batch's role versions, target digests, and full panel using a fresh client; sites with an existing publication are also re-verified using the pre-publish client cache. If the deploy job fails, start a new run from `main` to re-fetch the live baseline. [Sign and Publish Workflow](.github/workflows/sign-publish.yml)
-5. **Persist approval status.** After live signature verification passes, the workflow opens an `approved` persistence PR if there are versions pending write-back for maintainers to review and merge. If a release is already published and you only need to re-open the write-back PR, set `persist_approved_only=true`; the workflow uses the verified live catalog as the source of truth. `bootstrap` and `persist_approved_only` are mutually exclusive. [Operations Guide](docs/operations.md)
+1. **Register the plugin**: Each plugin maps to one GitHub repository, with its registration file at `registry/plugins/<plugin-id>.yaml`. For initial onboarding, submit a PR with basic plugin info (`versions: []`) and increment `catalog_revision` in the same PR. Once merged, automated discovery opens candidate PRs for new releases and increments the catalog revision. [Registration Format](registry/plugins/README.md) · [Registration Example](registry/plugins/_example.yaml) · [Revision Config](registry/revision.yaml)
+2. **Publish a GitHub Release**: Use tags formatted as `v<MAJOR.MINOR.PATCH[-prerelease]>`; removing the leading `v` must match `manifest.version` inside the package. `+build` metadata is disallowed, and prerelease suffixes must match the GitHub Release Pre-release flag. Upload all platform ZIP packages alongside `release-assets.json` (draft releases are skipped).
+3. **Review the candidate PR**: Automated discovery downloads and pre-checks release files, opens or updates a candidate PR, and records the commit SHA, Release ID, Asset ID, file size, and SHA-256. CI validates the registration format, revision numbers, and same-version repackaging, and re-checks the ZIP packages, embedded manifests, `release-assets.json`, and platform rules for added or changed versions. Any change to file contents or identity requires publishing a new version. [Candidate PR Validation](.github/workflows/validate.yml)
+4. **Sign and publish**: After merging the candidate PR, manually trigger **Sign and publish** from `main`, enter a `reason`, and approve it in the `signing` environment. The workflow re-verifies the release files, builds the signed catalog and full panel, deploys to GitHub Pages, and verifies the live site with a fresh client (sites with prior releases are also re-verified using the pre-publish client cache).
+   - First-time setup on an empty site: set `bootstrap=true`.
+   - First full-panel upgrade on an existing legacy site: keep `bootstrap=false` and `persist_approved_only=false`.
+   - If deployment fails: start a new run from `main` to re-fetch the live baseline. [Sign and Publish Workflow](.github/workflows/sign-publish.yml)
+5. **Write back approval status**: After live verification passes, if any versions need their status updated, the workflow opens an `approved` status write-back PR for maintainers to merge. If a release is already live and you only need to re-open the write-back PR, set `persist_approved_only=true` (mutually exclusive with `bootstrap`); the workflow uses the verified live catalog as the source of truth. [Operations Guide](docs/operations.md)
 
-New releases use the V1 object format for `release-assets.json`, with top-level `schema_version: 1` and an `artifacts` array. Each artifact declares `file`, `os`, `arch`, `min_nas_version`, and `max_nas_version`. An empty string denotes an unbounded limit, and both bounds must be explicitly declared. In registrations, they map to `min_service_version` and `max_service_version` respectively. `managed` artifacts must specify a concrete `os`; `os=any` must be paired with `arch=any`; and closed host compatibility ranges for the same version and platform must not overlap (including endpoints).
+### Release Manifest and Constraints
+
+- **Manifest format**: New releases use the V1 object format for `release-assets.json`, with top-level `schema_version: 1` and an `artifacts` array. Each entry specifies `file`, `os`, `arch`, `min_service_version`, and `max_service_version` (strict SemVer strings; empty or omitted means unbounded). For backwards compatibility, reads prefer the new fields and fall back to legacy `min_nas_version`/`max_nas_version`; `fetch_candidate_assets.py` currently only converts the legacy top-level array format into a V1 object.
+- **Types and platforms**: `managed` mode is only allowed for `Storage` plugins and requires concrete `os` and `arch` values; `FaceDetect`, `ImageTextToVector`, and `GeoDetect` are `external` only and may use `any/any` (`os=any` must be paired with `arch=any`).
+- **Host version ranges**: Supported host version ranges for the same version and platform must not overlap (inclusive of endpoints).
+- **`Storage`-specific requirements**: Version entries must also declare `storage_type`, `storage_protocol_version: "1"`, and object-form `transport` (`grpc`/`1`/`mtls`); each package's `min_service_version` must be `>= 1.5.0` and match the embedded manifest.
+
+### Approval Notes and Legacy Compatibility
+
+- **Verify asset checks passed**: Before approving and merging a candidate PR, confirm the logs explicitly show GitHub asset identity verification (`asset_id` and `download_url` against the actual Release assets) ran and passed; do not approve if fallback or skipped-check warnings appear.
+- **Legacy exemptions**: Previously approved versions are not retroactively changed. `example-plugin` 1.0.0 (`FaceDetect` + `managed`) is kept via file-fingerprint exemption in `scripts/registry_rules.py`, and `lumichera_plugin_imgtext_to_vector` 1.0.0 remains unchanged.
+- **Pinned control repo notice**: The control repository commits currently pinned in workflows (`f184c71` in `validate.yml`; `6e284a97` for panel/sign/renew) do not yet support `Storage` or the new fields. Upgrades can proceed in parallel, but all must be completed and pass regression checks before the first `Storage` plugin ships (see the [Development and Debugging Guide (Chinese)](docs/lumichera-plugin-development-debugging-guide.md) and [Registry Operations Guide (Chinese)](docs/operations.md)).
 
 ### Automated Discovery
 
-**Discover releases** runs on a schedule daily at `02:00` and `14:00 UTC`, and can also be triggered manually. Install the GitHub App only on this repository with read and write permissions for `Contents`, `Pull requests`, and `Issues`, and configure repository secrets `REGISTRY_APP_ID` and `REGISTRY_APP_PRIVATE_KEY`. The discovery workflow uses the App installation token to push candidate branches and open PRs so that candidate validation checks are triggered. If same-version repackaging is detected, the workflow refuses to overwrite and opens an alert issue using the `Issues` permission. Without an App token, only read-only discovery is performed. Re-discovering the same artifact reuses the existing candidate record. [Discovery Workflow](.github/workflows/discover.yml)
+**Discover releases** runs automatically at `02:00` and `14:00 UTC` daily, and can also be triggered manually.
 
-Sign and publish uses the same App configuration to open `approved` persistence PRs, requesting `Contents` and `Pull requests` permissions. When no App is configured, it falls back to the default `GITHUB_TOKEN`, and the repository must allow GitHub Actions to create PRs. PRs created by that token trigger pending registration validation workflows, so a maintainer with write access must click **Approve workflows to run** on the PR to start required checks. [Sign and Publish Workflow](.github/workflows/sign-publish.yml) · [GitHub's token trigger rules](https://docs.github.com/en/actions/concepts/security/github_token#when-github_token-triggers-workflow-runs)
+- **Permissions**: Install the GitHub App only on this repository with read/write permissions for `Contents`, `Pull requests`, and `Issues`, and configure repository secrets `REGISTRY_APP_ID` and `REGISTRY_APP_PRIVATE_KEY`.
+- **Discovery and alerts**: The workflow uses the App token to push candidate branches and open PRs (which triggers CI checks automatically). If same-version repackaging is detected, it refuses to overwrite and opens an alert issue. Re-discovering the same package reuses the existing candidate record. Without an App token, only read-only discovery runs. [Discovery Workflow](.github/workflows/discover.yml)
+- **Status write-back**: Sign and publish reuses this App configuration (requesting `Contents` and `Pull requests` permissions) to open `approved` status write-back PRs. Without an App configured, it falls back to the default `GITHUB_TOKEN` (requires allowing GitHub Actions to create PRs); PRs created this way do not run checks automatically, so a maintainer with write access must click **Approve workflows to run** on the PR. [Sign and Publish Workflow](.github/workflows/sign-publish.yml) · [GitHub's token trigger rules](https://docs.github.com/en/actions/concepts/security/github_token#when-github_token-triggers-workflow-runs)
 
-## Signed Artifacts and Revisions
+## Published Files and Revisions
 
-| Pages Path | Contents |
+| Pages Path | Description |
 | --- | --- |
-| `metadata/` | TUF role metadata, retaining historical root versions with consistent snapshots enabled. |
-| `targets/` | Logical targets including `catalog.json`, `revocations.json`, `panel-manifest.json`, and `icons/<sha256>.png`. TUF resolves digest-prefixed target filenames from metadata references. |
-| `/` (`index.html`), `panel-config.json`, `assets/`, `data/`, `icons/<sha256>.png` | Public read-only panel and static assets. The signed target `panel-manifest.json` records the exact byte size and SHA-256 digest of each file. |
-| `panel.json` | Legacy panel summary for backwards compatibility with older clients, also verified by `panel-manifest.json`. |
-| Unprefixed aliases under `targets/icons/` | Legacy icon paths for backwards compatibility with older clients, verified byte-for-byte against the corresponding TUF-signed icons. |
+| `metadata/` | TUF signing metadata, keeping historical root versions with consistent snapshots enabled. |
+| `targets/` | Core signed files including `catalog.json`, `revocations.json`, `panel-manifest.json`, and `icons/<sha256>.png`. TUF resolves hash-prefixed filenames from metadata references. |
+| `/` (`index.html`), `panel-config.json`, `assets/`, `data/`, `icons/<sha256>.png` | Public read-only panel and static assets; their file sizes and SHA-256 hashes are recorded and verified via `panel-manifest.json`. |
+| `panel.json` | Legacy panel summary for older clients, also verified by `panel-manifest.json`. |
+| Unprefixed files under `targets/icons/` | Legacy icon aliases for older clients, verified byte-for-byte against the corresponding TUF-signed icons. |
 
-When manually modifying registrations, update the corresponding revision in the same PR. Increment `catalog_revision` for catalog content changes, and increment `revocations_revision` for changes to revocation rules or release lists. The two revisions increment independently; PRs that only persist `approved` status keep the existing revision numbers. [Revision Config](registry/revision.yaml) · [PR Revision Check Script](scripts/check_revision.py)
-
-During publishing, `check-publish` compares against the verified live baseline. Any change to the raw bytes of `catalog.json` or `revocations.json` requires the corresponding revision to strictly increase. Byte-identical re-signing may keep the same revision number. [TUF Publish & Verify Script](scripts/tuf_publish.py)
-
-Revocations are added by introducing rules via a registration PR and delivered through signed publishing. To lift a revocation, remove the rule in the same PR, explicitly reference the original rule ID in `revocation_releases`, and increment `revocations_revision`. All active revocations are preserved when republishing a recovery catalog. [Revocation Rule Format](registry/plugins/README.md#撤销规则格式)
+- **Revision rules**: When editing registrations manually, update the matching revision in the same PR—increment `catalog_revision` for catalog changes and `revocations_revision` for revocation rule or release-list changes. Both increment independently; PRs that only write back `approved` status keep the existing revision numbers. [Revision Config](registry/revision.yaml) · [PR Revision Check Script](scripts/check_revision.py)
+- **Publish comparison**: Before publishing, `check-publish` compares against the verified live files. Any change to `catalog.json` or `revocations.json` requires the matching revision to strictly increase; re-signing identical contents may keep the same revision number. [TUF Publish & Verify Script](scripts/tuf_publish.py)
+- **Revocation and recovery**: To revoke a problematic version, add a revocation rule via a registration PR and publish it. To lift a revocation, remove the rule in the same PR, list the original rule ID in `revocation_releases`, and increment `revocations_revision`. All active revocations are preserved whenever the catalog is republished. [Revocation Rule Format](registry/plugins/README.md#撤销规则格式)
 
 ## Renewal and Verification
 
 | TUF Role | Lifetime | Maintenance |
 | --- | --- | --- |
-| `root` | 1 year (initial) | Offline 2-of-3 threshold signing; alerts and initiates rotation when 90 days or fewer remain. |
-| `targets` | 90 days | Signed with `signing` environment approval; alerts and schedules manual renewal when 30 days or fewer remain. |
-| `snapshot` | 14 days | Automatically renewed when fewer than 3 days remain, also re-signing `timestamp`. |
-| `timestamp` | 72 hours | Automatically renewed when fewer than 2 days remain. |
+| `root` | 1 year (initial) | Offline 2-of-3 multisig; alerts and starts key rotation when <= 90 days remain. |
+| `targets` | 90 days | Signed with `signing` environment approval; alerts and schedules manual renewal when <= 30 days remain. |
+| `snapshot` | 14 days | Auto-renewed when < 3 days remain (also re-signs `timestamp`). |
+| `timestamp` | 72 hours | Auto-renewed when < 2 days remain. |
 
-**Renew online roles** checks expiration times daily at `03:00 UTC` and can also be triggered manually. Renewal shares a concurrency group with publishing and only uploads and deploys when renewal is needed. Renewal preserves the raw bytes of un-resigned roles and preserves the full panel file-by-file according to the signed manifest, aborting deployment if any required file is missing or has a digest mismatch. After deployment, it re-verifies against the expected batch. See the following documents for the initial trust root, key rotation, and failure recovery. [Renewal Workflow](.github/workflows/renew.yml) · [TUF Trust Root & Key Management](tuf/README.md) · [Operations & Verification](docs/operations.md)
+**Renew online roles** checks expiration daily at `03:00 UTC` and can also be triggered manually. It shares a concurrency lock with publishing and only deploys when a renewal is needed. Renewal keeps un-resigned role files and the full panel intact file-by-file, aborts deployment if any required file is missing or fails hash verification, and re-verifies live after deployment. For trust root setup, key rotation, and recovery details, see: [Renewal Workflow](.github/workflows/renew.yml) · [TUF Trust Root & Key Management](tuf/README.md) · [Operations & Verification](docs/operations.md)
 
 ## Local Validation
 
-Registration and revision checks require Python 3 and PyYAML. First run `git fetch origin main` at the repository root to update `origin/main`, which both checks use as their baseline.
+Registration and revision checks require Python 3 and PyYAML. Run `git fetch origin main` at the repository root first, as both checks compare against `origin/main`.
 
 **Bash (Linux, macOS, or Git Bash)**
 
@@ -75,7 +95,11 @@ python scripts\check_revision.py --base-ref origin/main
 
 ### Panel Regression and Live Verification
 
-Both checks require the `tuf` Python package and `lumichera_plugins_control` checked out at the pinned commit specified in `panel-ci.yml`. Check out the control repository outside this repository and point `PLUGINS_CONTROL_DIR` to that directory. Offline regression tests also require the go-tuf CLI `v0.7.0` on `PATH` and run with ephemeral keys and a local HTTP server. Live verification validates the published catalog and full panel against the initial public trust root. [Panel & TUF CI](.github/workflows/panel-ci.yml) · [Integration Tests](tests/test_panel_tuf_integration.py) · [TUF Publish & Verify Script](scripts/tuf_publish.py) · [Initial Public Trust Root](tuf/1.root.json)
+Both checks require the `tuf` Python package and `lumichera_plugins_control` checked out outside this repository at the commit pinned in `panel-ci.yml`, pointed to via `PLUGINS_CONTROL_DIR`:
+- **Offline regression tests**: Also require go-tuf CLI `v0.7.0` on `PATH`; tests run with temporary keys and a local HTTP server.
+- **Live verification**: Validates the published catalog and full panel against the initial public trust root.
+
+[Panel & TUF CI](.github/workflows/panel-ci.yml) · [Integration Tests](tests/test_panel_tuf_integration.py) · [TUF Publish & Verify Script](scripts/tuf_publish.py) · [Initial Public Trust Root](tuf/1.root.json)
 
 **Bash**
 

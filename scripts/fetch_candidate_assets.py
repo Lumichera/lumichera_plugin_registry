@@ -133,9 +133,13 @@ def fetch_registration(path, out_dir, failures, only_version=None):
         # {schema_version: 1, artifacts: [...]} 再保存，供下游
         # lumichera_plugins_control 的 verify-release 使用（它只认 V1
         # 对象）；本仓库自己的 verify_release.py 两种格式都认，改写无害。
-        # 注意字段名翻译：旧格式用 min/max_service_version，控制侧
+        # 注意字段名翻译：旧格式用 min/max_service_version，旧版控制侧
         # 解析器只认 min/max_nas_version——不翻译的话非空宿主区间会
         # 被当成无界，兼容性检查失真。
+        # 仅旧顶层数组会被翻译；已是 V1 对象的 release-assets.json 保持
+        # 原样。validate.yml 当前固定的控制仓库提交 f184c71 仍只认旧字段名
+        # 且允许缺少 protocol_version，新字段与新校验由本仓库脚本强制补位，
+        # 待控制侧升级后再移除这里的旧字段翻译兼容层。
         try:
             parsed = json.loads(raw.decode("utf-8"))
         except (ValueError, UnicodeDecodeError):

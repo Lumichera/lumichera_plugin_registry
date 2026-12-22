@@ -1,0 +1,833 @@
+#!/usr/bin/env python3
+"""Registry 共享规则与脚本单测（无需控制仓库/go-tuf）。"""
+import contextlib
+import hashlib
+import io
+import json
+import os
+import stat
+import struct
+import sys
+import tempfile
+import unittest
+import zipfile
+import zlib
+from pathlib import Path
+
+import yaml
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+SCRIPTS_DIR = REPO_ROOT / "scripts"
+if str(SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_DIR))
+
+import build_catalog  # noqa: E402
+import check_registration  # noqa: E402
+import discover  # noqa: E402
+import registry_rules as rules  # noqa: E402
+import tuf_publish  # noqa: E402
+import verify_package  # noqa: E402
+import verify_release  # noqa: E402
+
+
+def _make_png(width=16, height=16, color=(0x20, 0x80, 0xE0, 0xFF)):
+    def chunk(ctype, body):
+        crc = zlib.crc32(ctype + body) & 0xFFFFFFFF
+        return struct.pack(">I", len(body)) + ctype + body + struct.pack(">I", crc)
+
+    ihdr = struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0)
+    row = b"\x00" + bytes(color) * width
+    idat = zlib.compress(row * height)
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", ihdr)
+        + chunk(b"IDAT", idat)
+        + chunk(b"IEND", b"")
+    )
+
+
+def _make_zip(files, *, extra_infos=None, compression=zipfile.ZIP_DEFLATED):
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=compression) as zf:
+        for name, data in files.items():
+            zf.writestr(name, data)
+        for info, data in extra_infos or []:
+            zf.writestr(info, data)
+    return buf.getvalue()
+
+
+def _storage_manifest(**overrides):
+    manifest = {
+        "schema_version": 1,
+        "kind": "expand",
+        "id": "s3-plugin",
+        "name": "S3 Storage",
+        "type": "Storage",
+        "version": "1.0.0",
+        "mode": "managed",
+        "protocol_version": "1",
+        "storage_type": "s3",
+        "storage_protocol_version": "1",
+        "transport": {"protocol": "grpc", "version": "1", "security": "mtls"},
+        "runtime": {
+            "env_type": "binary",
+            "command": "bin/worker.exe",
+            "args": ["--bootstrap-stdin", "--port", "${PORT}"],
+        },
+        "health": {"path": "", "interval_sec": 15, "timeout_sec": 5, "ready_timeout_sec": 120},
+        "compatibility": {"min_service_version": "1.5.0", "max_service_version": "2.0.0"},
+    }
+    manifest.update(overrides)
+    return manifest
+
+
+def _storage_zip(manifest=None, files=None, icon=None):
+    m = manifest if manifest is not None else _storage_manifest()
+    all_files = {
+        "manifest.json": json.dumps(m, ensure_ascii=False),
+        "bin/worker.exe": b"binary",
+    }
+    all_files.update(files or {})
+    if icon is not None:
+        all_files["icon.png"] = icon
+    return _make_zip(all_files)
+
+
+def _external_manifest(**overrides):
+    manifest = {
+        "schema_version": 1,
+        "kind": "expand",
+        "id": "demo-ext",
+        "name": "Demo External",
+        "type": "ImageTextToVector",
+        "version": "1.0.0",
+        "mode": "external",
+        "protocol_version": "1",
+        "health": {"path": "/model/status", "interval_sec": 15},
+        "compatibility": {"min_service_version": "1.0.0"},
+    }
+    manifest.update(overrides)
+    return manifest
+
+
+def _external_zip(manifest=None, files=None, icon=None):
+    m = manifest if manifest is not None else _external_manifest()
+    all_files = {"manifest.json": json.dumps(m, ensure_ascii=False)}
+    all_files.update(files or {})
+    if icon is not None:
+        all_files["icon.png"] = icon
+    return _make_zip(all_files)
+
+
+def _external_registration(plugin_id="demo-ext", version="1.0.0"):
+    file = f"{plugin_id}-{version}-any-any.zip"
+    return {
+        "plugin_id": plugin_id,
+        "repo": f"Lumichera/{plugin_id}",
+        "schema_version": 1,
+        "type": "ImageTextToVector",
+        "name": "Demo External",
+        "versions": [
+            {
+                "version": version,
+                "tag": f"v{version}",
+                "mode": "external",
+                "commit_sha": "a" * 40,
+                "release_id": 1,
+                "prerelease": False,
+                "approved": False,
+                "assets": [
+                    {
+                        "file": file,
+                        "asset_id": 2,
+                        "download_url": (
+                            f"https://github.com/Lumichera/{plugin_id}/releases/download/"
+                            f"v{version}/{file}"
+                        ),
+                        "sha256": "b" * 64,
+                        "size": 128,
+                        "os": "any",
+                        "arch": "any",
+                        "min_service_version": "",
+                        "max_service_version": None,
+                    }
+                ],
+            }
+        ],
+        "revocations": [],
+    }
+
+
+def _storage_registration(plugin_id="s3-plugin", version="1.0.0"):
+    file = f"{plugin_id}-{version}-linux-amd64.zip"
+    return {
+        "plugin_id": plugin_id,
+        "repo": f"Lumichera/{plugin_id}",
+        "schema_version": 1,
+        "type": "Storage",
+        "name": "S3 Storage",
+        "versions": [
+            {
+                "version": version,
+                "tag": f"v{version}",
+                "mode": "managed",
+                "commit_sha": "a" * 40,
+                "release_id": 1,
+                "prerelease": False,
+                "approved": False,
+                "storage_type": "s3",
+                "storage_protocol_version": "1",
+                "transport": {
+                    "protocol": "grpc",
+                    "version": "1",
+                    "security": "mtls",
+                },
+                "assets": [
+                    {
+                        "file": file,
+                        "asset_id": 2,
+                        "download_url": (
+                            f"https://github.com/Lumichera/{plugin_id}/releases/download/"
+                            f"v{version}/{file}"
+                        ),
+                        "sha256": "b" * 64,
+                        "size": 128,
+                        "os": "linux",
+                        "arch": "amd64",
+                        "min_service_version": "1.5.0",
+                        "max_service_version": "2.0.0",
+                    }
+                ],
+            }
+        ],
+        "revocations": [],
+    }
+
+
+def _write_yaml(tmpdir, name, data):
+    path = Path(tmpdir) / name
+    path.write_text(
+        yaml.safe_dump(data, allow_unicode=True, sort_keys=False), encoding="utf-8"
+    )
+    return str(path)
+
+
+class SemverTests(unittest.TestCase):
+    def test_strict_vs_manifest_semver_and_precedence(self):
+        self.assertIsNotNone(rules.parse_strict_semver("1.0.0-alpha.1"))
+        self.assertIsNone(rules.parse_strict_semver("v1.0.0"))
+        self.assertIsNone(rules.parse_strict_semver("1.0.0+build"))
+        self.assertIsNone(rules.parse_strict_semver(" 1.0.0"))
+        self.assertIsNone(rules.parse_strict_semver(1))
+        self.assertIsNotNone(rules.parse_manifest_semver(" v1.5.0-alpha.1+build.7 "))
+        self.assertLess(
+            rules.parse_manifest_semver("1.5.0-alpha.1"),
+            rules.parse_manifest_semver("1.5.0"),
+        )
+        self.assertLess(
+            rules.parse_manifest_semver("1.5.0-alpha.1"),
+            rules.parse_manifest_semver("1.5.0-alpha.beta"),
+        )
+        self.assertEqual(
+            rules.parse_manifest_semver("v1.5.0+abc"),
+            rules.parse_manifest_semver("1.5.0+xyz"),
+        )
+
+    def test_bound_pair_and_strict_types(self):
+        self.assertEqual(rules.validate_bound_pair("", None, label="x"), [])
+        self.assertEqual(rules.validate_bound_pair("1.0.0", "1.0.0", label="x"), [])
+        self.assertTrue(rules.validate_bound_pair("2.0.0", "1.0.0", label="x"))
+        self.assertTrue(rules.validate_bound_pair(1, None, label="x"))
+        self.assertTrue(rules.validate_bound_pair("v1.0.0", None, label="x"))
+        self.assertFalse(rules.is_strict_int(True))
+        self.assertFalse(rules.is_strict_int("1"))
+        self.assertTrue(rules.is_strict_int(1))
+
+
+class ManifestValidationTests(unittest.TestCase):
+    def test_valid_storage_and_external_packages(self):
+        manifest, info = rules.validate_package_zip(
+            _storage_zip(),
+            plugin_id="s3-plugin",
+            version="1.0.0",
+            reg_type="Storage",
+            reg_name="S3 Storage",
+            reg_mode="managed",
+        )
+        self.assertEqual(manifest["storage_type"], "s3")
+        self.assertEqual(info["storage_type"], "s3")
+        self.assertEqual(info["transport"], {"protocol": "grpc", "version": "1", "security": "mtls"})
+        manifest, info = rules.validate_package_zip(
+            _external_zip(icon=_make_png()),
+            plugin_id="demo-ext",
+            version="1.0.0",
+            reg_type="ImageTextToVector",
+            reg_name="Demo External",
+            reg_mode="external",
+        )
+        self.assertIsNone(info["storage_type"])
+        self.assertEqual(
+            info["icon_sha256"], hashlib.sha256(_make_png()).hexdigest()
+        )
+
+    def test_common_manifest_constraints(self):
+        cases = [
+            (_storage_manifest(protocol_version=1), "protocol_version"),
+            (_storage_manifest(protocol_version=" "), "protocol_version"),
+            (_storage_manifest(kind="other"), "kind"),
+            (_storage_manifest(schema_version=True), "schema_version"),
+            (_storage_manifest(name="x" * 33), "name"),
+            (_storage_manifest(type="Backup"), "Backup"),
+            (_storage_manifest(version="v1.0.0"), "version"),
+            (_storage_manifest(name=123), "name"),
+        ]
+        for manifest, label in cases:
+            with self.subTest(label=label):
+                with self.assertRaises(rules.RegistryRuleError):
+                    rules.validate_package_zip(
+                        _storage_zip(manifest),
+                        plugin_id=manifest.get("id"),
+                        version="1.0.0",
+                    )
+
+    def test_type_mode_pairs(self):
+        for typ, mode in (("FaceDetect", "managed"), ("ImageTextToVector", "managed"), ("GeoDetect", "managed")):
+            with self.subTest(typ=typ):
+                manifest = _external_manifest(type=typ, mode=mode)
+                with self.assertRaisesRegex(rules.RegistryRuleError, "ErrManagedNonStorage"):
+                    rules.validate_package_zip(_external_zip(manifest), plugin_id="demo-ext", version="1.0.0")
+        m = _storage_manifest(mode="external")
+        with self.assertRaises(rules.RegistryRuleError):
+            rules.validate_package_zip(_storage_zip(m), plugin_id="s3-plugin", version="1.0.0")
+        m = _external_manifest(type="Backup")
+        with self.assertRaises(rules.RegistryRuleError):
+            rules.validate_package_zip(_external_zip(m), plugin_id="demo-ext", version="1.0.0")
+
+    def test_storage_field_rules(self):
+        cases = []
+        cases.append((_storage_manifest(storage_type="local"), "local"))
+        cases.append((_storage_manifest(storage_type="1bad"), "storage_type"))
+        cases.append((_storage_manifest(storage_type=123), "storage_type"))
+        cases.append((_storage_manifest(storage_protocol_version="2"), "storage_protocol_version"))
+        cases.append((_storage_manifest(storage_protocol_version=1), "storage_protocol_version"))
+        cases.append((_storage_manifest(transport="grpc/1/mtls"), "transport"))
+        cases.append((_storage_manifest(transport={"protocol": "http", "version": "1", "security": "mtls"}), "transport"))
+        cases.append((_storage_manifest(transport={"protocol": "grpc", "version": "1"}), "transport"))
+        cases.append((_storage_manifest(storage_drivers=["s3"]), "storage_drivers"))
+        for manifest, label in cases:
+            with self.subTest(label=label):
+                with self.assertRaises(rules.RegistryRuleError):
+                    rules.validate_package_zip(_storage_zip(manifest), plugin_id="s3-plugin", version="1.0.0")
+        # 去首尾空白/小写规范化
+        manifest, info = rules.validate_package_zip(
+            _storage_zip(_storage_manifest(
+                storage_type="  S3-Driver ",
+                transport={"protocol": " GRPC ", "version": " 1 ", "security": " MTLS "},
+            )),
+            plugin_id="s3-plugin",
+            version="1.0.0",
+        )
+        self.assertEqual(info["storage_type"], "s3-driver")
+        self.assertEqual(info["transport"]["protocol"], "grpc")
+
+    def test_external_forbidden_fields(self):
+        for extra in (
+            {"storage_type": "s3"},
+            {"storage_protocol_version": "1"},
+            {"transport": {"protocol": "grpc", "version": "1", "security": "mtls"}},
+            {"config_schema": "config.schema.json"},
+            {"runtime": {"env_type": "binary"}},
+        ):
+            manifest = _external_manifest(**extra)
+            with self.subTest(extra=list(extra)):
+                with self.assertRaises(rules.RegistryRuleError):
+                    rules.validate_package_zip(
+                        _external_zip(manifest, files={"config.schema.json": b"{}"}),
+                        plugin_id="demo-ext",
+                        version="1.0.0",
+                    )
+
+    def test_storage_runtime_rules(self):
+        bad_runtimes = [
+            {"command": "bin/worker.exe", "args": ["--bootstrap-stdin", "${PORT}"]},  # env_type missing
+            {"env_type": "binary", "command": "bin/missing.exe", "args": ["--bootstrap-stdin", "${PORT}"]},
+            {"env_type": "binary", "command": "/abs/worker", "args": ["--bootstrap-stdin", "${PORT}"]},
+            {"env_type": "binary", "command": "../worker", "args": ["--bootstrap-stdin", "${PORT}"]},
+            {"env_type": "system", "command": "bin/worker", "args": ["--bootstrap-stdin", "${PORT}"]},
+            {"env_type": "binary", "command": "bin/worker.exe", "args": ["${PORT}"]},
+            {"env_type": "binary", "command": "bin/worker.exe", "args": ["--bootstrap-stdin"]},
+            {"env_type": "binary", "command": "bin/worker.exe", "args": ["--bootstrap-stdin", "${PORT}", "--token", "x"]},
+            {"env_type": "binary", "command": "bin/worker.exe", "args": ["--bootstrap-stdin", "${PORT}", "-token", "x"]},
+            {"env_type": "binary", "command": "bin/worker.exe", "args": ["--bootstrap-stdin", "${PORT}", "--token=x"]},
+            {"env_type": "binary", "command": "bin/worker.exe", "args": ["--bootstrap-stdin", "${PORT}", "--token", "${TOKEN}"]},
+            {"env_type": "binary", "command": "bin/worker.exe", "args": ["--bootstrap-stdin", "${PORT}", "--service-url", "http://x"]},
+            {"env_type": "binary", "command": "bin/worker.exe", "args": ["--bootstrap-stdin", "${PORT}", "--register"]},
+            {"env_type": "binary", "command": "bin/worker.exe", "args": ["--bootstrap-stdin", "${PORT}"], "auto_start": False},
+            {"env_type": "binary", "command": "bin/worker.exe", "args": ["--bootstrap-stdin", "${PORT}"], "auto_start": 1},
+            {"env_type": "binary", "command": "bin/worker.exe", "args": ["--bootstrap-stdin", "${PORT}"], "required_files": ["missing.dat"]},
+            {"env_type": "binary", "command": "bin/worker.exe", "args": ["--bootstrap-stdin", "${PORT}"], "workdir": "../out"},
+            {"env_type": "binary", "command": "bin/worker.exe", "args": ["--bootstrap-stdin", "${PORT}"], "check_args": ["${PORT}"]},
+            {"env_type": "binary", "command": "bin/worker.exe", "args": ["--bootstrap-stdin", "${PORT}"], "check_args": ["--token", "x"]},
+            {"env_type": "binary", "command": "bin/worker.exe", "args": ["--bootstrap-stdin", "${PORT}"], "check_args": "x"},
+        ]
+        for rt in bad_runtimes:
+            with self.subTest(rt=rt):
+                with self.assertRaises(rules.RegistryRuleError):
+                    rules.validate_package_zip(
+                        _storage_zip(_storage_manifest(runtime=rt)),
+                        plugin_id="s3-plugin",
+                        version="1.0.0",
+                    )
+        good = {
+            "env_type": " binary ",
+            "command": "bin/worker.exe",
+            "args": ["--bootstrap-stdin", "--port", "${PORT}"],
+            "auto_start": True,
+            "check_args": ["--check"],
+            "required_files": ["bin/worker.exe"],
+            "workdir": ".",
+        }
+        rules.validate_package_zip(
+            _storage_zip(_storage_manifest(runtime=good)),
+            plugin_id="s3-plugin",
+            version="1.0.0",
+        )
+
+    def test_storage_health_rules(self):
+        for health in (
+            {"path": "/model/status"},
+            {"path": "/"},
+            {"path": 123},
+            {"path": "", "interval_sec": True},
+            {"path": "", "timeout_sec": 301},
+            {"path": "", "interval_sec": 3601},
+            {"path": "", "ready_timeout_sec": -1},
+        ):
+            with self.subTest(health=health):
+                with self.assertRaises(rules.RegistryRuleError):
+                    rules.validate_package_zip(
+                        _storage_zip(_storage_manifest(health=health)),
+                        plugin_id="s3-plugin",
+                        version="1.0.0",
+                    )
+        for health in (None, {}, {"path": "   "}, {"path": None}, {"path": {}}):
+            m = _storage_manifest()
+            if health is None:
+                m.pop("health", None)
+            else:
+                m["health"] = health
+            rules.validate_package_zip(_storage_zip(m), plugin_id="s3-plugin", version="1.0.0")
+
+    def test_config_schema_rules(self):
+        base = {
+            "schema_version": 1,
+            "driver_type": "s3",
+            "fields": [{"name": "bucket"}],
+            "groups": [{"name": "basic"}],
+        }
+        good = json.dumps(base, ensure_ascii=False).encode("utf-8")
+        rules.validate_package_zip(
+            _storage_zip(_storage_manifest(config_schema="config.schema.json"),
+                         {"config.schema.json": good}),
+            plugin_id="s3-plugin", version="1.0.0",
+        )
+        crlf = json.dumps(base, ensure_ascii=False, indent=2).encode("utf-8").replace(b"\n", b"\r\n")
+        bad_schemas = [
+            b"\xef\xbb\xbf" + good,
+            crlf,
+            b" " * (32 * 1024 + 1),
+            b"{} trailing",
+            b'{"schema_version": 1, "driver_type": "s3", "extra": 1}',
+            json.dumps({**base, "schema_version": True}).encode(),
+            json.dumps({**base, "driver_type": "minio"}).encode(),
+            json.dumps({**base, "fields": {}}).encode(),
+            json.dumps({**base, "fields": [1]}).encode(),
+            json.dumps({**base, "fields": [{}] * 65}).encode(),
+            json.dumps({**base, "groups": [{}] * 17}).encode(),
+            json.dumps({**base, "groups": [[]]}).encode(),
+            b'{"schema_version":1,"driver_type":"s3","fields":[{"a":NaN}]}',
+        ]
+        for raw in bad_schemas:
+            with self.subTest(raw=raw[:40]):
+                with self.assertRaises(rules.RegistryRuleError):
+                    rules.validate_package_zip(
+                        _storage_zip(_storage_manifest(config_schema="config.schema.json"),
+                                     {"config.schema.json": raw}),
+                        plugin_id="s3-plugin", version="1.0.0",
+                    )
+        for path in ("/abs.json", "../schema.json"):
+            with self.assertRaises(rules.RegistryRuleError):
+                rules.validate_package_zip(
+                    _storage_zip(_storage_manifest(config_schema=path), {"config.schema.json": good}),
+                    plugin_id="s3-plugin", version="1.0.0",
+                )
+        with self.assertRaises(rules.RegistryRuleError):
+            rules.validate_package_zip(
+                _storage_zip(_storage_manifest(config_schema="missing.json")),
+                plugin_id="s3-plugin", version="1.0.0",
+            )
+
+
+class ZipAndIconTests(unittest.TestCase):
+    def test_zip_safety_and_icon(self):
+        # manifest 必须在 ZIP 根部
+        with self.assertRaises(rules.RegistryRuleError):
+            rules.validate_package_zip(
+                _make_zip({"wrapper/manifest.json": json.dumps(_external_manifest())}),
+                plugin_id="demo-ext", version="1.0.0",
+            )
+        # 路径穿越 / 绝对路径 / 符号链接 / 重名
+        for name in ("../evil", "/abs", "a/../../b"):
+            with self.assertRaises(rules.RegistryRuleError):
+                rules.validate_package_zip(
+                    _external_zip(files={name: "x"}),
+                    plugin_id="demo-ext", version="1.0.0",
+                )
+        link = zipfile.ZipInfo("link.txt")
+        link.create_system = 3
+        link.external_attr = (stat.S_IFLNK | 0o777) << 16
+        with self.assertRaises(rules.RegistryRuleError):
+            rules.validate_package_zip(
+                _make_zip({"manifest.json": json.dumps(_external_manifest())},
+                          extra_infos=[(link, "target")]),
+                plugin_id="demo-ext", version="1.0.0",
+            )
+        path = Path(tempfile.mkdtemp()) / "dup.zip"
+        try:
+            import warnings
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                with zipfile.ZipFile(path, "w") as zf:
+                    zf.writestr("manifest.json", json.dumps(_external_manifest()))
+                    zf.writestr("manifest.json", json.dumps(_external_manifest()))
+            with self.assertRaises(rules.RegistryRuleError):
+                rules.validate_package_zip(
+                    path.read_bytes(), plugin_id="demo-ext", version="1.0.0"
+                )
+        finally:
+            try:
+                path.unlink()
+                path.parent.rmdir()
+            except OSError:
+                pass
+        self.assertIsNone(rules.registry_icon_problem("ICON.PNG", _make_png()))
+        self.assertTrue(rules.registry_icon_problem("icon.jpg", _make_png()))
+        self.assertTrue(rules.registry_icon_problem("icon.png", b"not-png"))
+        self.assertTrue(rules.registry_icon_problem("icon.png", _make_png(1025, 16)))
+        self.assertTrue(rules.registry_icon_problem("icon.png", b"\x89PNG\r\n\x1a\n" + b"x" * (1024 * 1024)))
+        with self.assertRaises(rules.RegistryRuleError):
+            rules.validate_package_zip(
+                _external_zip(manifest=_external_manifest(icon="icon.png"), files={"icon.png": b"bad"}),
+                plugin_id="demo-ext", version="1.0.0",
+            )
+
+
+class RegistrationTests(unittest.TestCase):
+    def test_repository_files_and_template(self):
+        for name in ("_example.yaml", "example-plugin.yaml", "lumichera_plugin_imgtext_to_vector.yaml"):
+            with self.subTest(name=name):
+                self.assertTrue(check_registration.check_file(str(REPO_ROOT / "registry" / "plugins" / name)))
+
+    def test_legacy_exemption_fingerprint(self):
+        data = yaml.safe_load((REPO_ROOT / "registry/plugins/example-plugin.yaml").read_text(encoding="utf-8"))
+        v = data["versions"][0]
+        self.assertTrue(rules.is_legacy_exempt(
+            data["plugin_id"], "1.0.0", v, v["assets"], reg_type=data["type"]
+        ))
+        modified = dict(v)
+        modified["commit_sha"] = "0" * 40
+        self.assertFalse(rules.is_legacy_exempt(
+            data["plugin_id"], "1.0.0", modified, modified["assets"], reg_type=data["type"]
+        ))
+        assets2 = [dict(v["assets"][0], size=1763)]
+        self.assertFalse(rules.is_legacy_exempt(
+            data["plugin_id"], "1.0.0", v, assets2, reg_type=data["type"]
+        ))
+        modified_v = dict(v, approved=False)
+        self.assertFalse(rules.is_legacy_exempt(
+            data["plugin_id"], "1.0.0", modified_v, modified_v["assets"], reg_type=data["type"]
+        ))
+        # 模板改用不同 plugin_id 且合法，不能依赖豁免
+        tpl = yaml.safe_load((REPO_ROOT / "registry/plugins/_example.yaml").read_text(encoding="utf-8"))
+        self.assertNotEqual(tpl["plugin_id"], "example-plugin")
+        self.assertFalse(rules.is_legacy_exempt(
+            tpl["plugin_id"], "1.0.0", tpl["versions"][0], tpl["versions"][0]["assets"], reg_type=tpl["type"]
+        ))
+
+    def test_registration_asset_rules(self):
+        with tempfile.TemporaryDirectory() as td:
+            # 合法 external / Storage
+            self.assertTrue(check_registration.check_file(
+                _write_yaml(td, "ext.yaml", _external_registration())))
+            self.assertTrue(check_registration.check_file(
+                _write_yaml(td, "st.yaml", _storage_registration())))
+            mutate_cases = []
+            def add_case(label, fn, base=_external_registration):
+                d = base()
+                fn(d["versions"][0], d["versions"][0]["assets"][0])
+                mutate_cases.append((label, d))
+            add_case("bad-url-query", lambda v, a: a.update(download_url=a["download_url"] + "?x=1"))
+            add_case("bad-url-host", lambda v, a: a.update(download_url=a["download_url"].replace("github.com", "example.com")))
+            add_case("bad-file-path", lambda v, a: a.update(file="../x.zip"))
+            add_case("bad-file-ext", lambda v, a: a.update(file="x.tar"))
+            add_case("zero-size", lambda v, a: a.update(size=0))
+            add_case("bool-size", lambda v, a: a.update(size=True))
+            add_case("too-large", lambda v, a: a.update(size=512 * 1024 * 1024 + 1))
+            add_case("bool-asset-id", lambda v, a: a.update(asset_id=True))
+            add_case("zero-release-id", lambda v, a: v.update(release_id=0))
+            add_case("bad-os-upper", lambda v, a: a.update(os="Linux", arch="amd64"))
+            add_case("any-concrete-arch", lambda v, a: a.update(os="any", arch="amd64"))
+            add_case("concrete-os-any-arch", lambda v, a: a.update(os="linux", arch="any"))
+            add_case("v-bound", lambda v, a: a.update(min_service_version="v1.0.0"))
+            add_case("build-bound", lambda v, a: a.update(min_service_version="1.0.0+b"))
+            add_case("min-gt-max", lambda v, a: a.update(min_service_version="2.0.0", max_service_version="1.0.0"))
+            add_case("overlap", lambda v, a: v["assets"].append(dict(a, file="overlap.zip", os="any", arch="any")), _external_registration)
+            add_case("storage-local", lambda v, a: v.update(storage_type="Local"), _storage_registration)
+            add_case("storage-missing-transport", lambda v, a: v.pop("transport"), _storage_registration)
+            add_case("storage-min-too-low", lambda v, a: a.update(min_service_version="1.4.0"), _storage_registration)
+            add_case("storage-managed-any", lambda v, a: a.update(os="any", arch="any"), _storage_registration)
+            add_case("storage-legacy-drivers", lambda v, a: v.update(storage_drivers=["s3"]), _storage_registration)
+            add_case("external-storage-field", lambda v, a: v.update(storage_type="s3"))
+            add_case("bool-prerelease", lambda v, a: v.update(prerelease="false"))
+            add_case("tag-mismatch", lambda v, a: v.update(tag="v1.0.1"))
+            add_case("build-version", lambda v, a: v.update(version="1.0.0+build", tag="v1.0.0+build"))
+            for label, data in mutate_cases:
+                with self.subTest(label=label):
+                    self.assertFalse(check_registration.check_file(
+                        _write_yaml(td, "bad.yaml", data)))
+
+    def test_non_overlapping_intervals(self):
+        reg = _external_registration()
+        v = reg["versions"][0]
+        a1 = v["assets"][0]
+        base_url = f"https://github.com/{reg['repo']}/releases/download/v{reg['versions'][0]['version']}"
+        v["assets"] = [
+            dict(a1, file="a.zip", download_url=f"{base_url}/a.zip", os="linux", arch="amd64",
+                 min_service_version="1.0.0", max_service_version="2.0.0"),
+            dict(a1, file="b.zip", download_url=f"{base_url}/b.zip", os="linux", arch="amd64",
+                 min_service_version="2.0.0", max_service_version="3.0.0"),
+        ]
+        self.assertFalse(check_registration.check_file(_write_yaml(tempfile.mkdtemp(), "r.yaml", reg)))
+        v["assets"][1]["min_service_version"] = "2.0.1"
+        self.assertTrue(check_registration.check_file(_write_yaml(tempfile.mkdtemp(), "r.yaml", reg)))
+
+    def test_no_repack_storage_fields_not_in_unit_git(self):
+        old = _storage_registration()["versions"][0]
+        new = _storage_registration()["versions"][0]
+        self.assertEqual(
+            rules.canonical_storage_meta(old), rules.canonical_storage_meta(new)
+        )
+        new["transport"] = {"protocol": "grpc", "version": "1", "security": "none"}
+        self.assertNotEqual(
+            rules.canonical_storage_meta(old), rules.canonical_storage_meta(new)
+        )
+
+
+class ScriptIntegrationUnitTests(unittest.TestCase):
+    def test_discover_parse_assets_priority(self):
+        raw_v1 = {
+            "schema_version": 1,
+            "artifacts": [
+                {
+                    "file": "a.zip", "os": "linux", "arch": "amd64",
+                    "min_service_version": "1.5.0", "max_service_version": "",
+                    "min_nas_version": "1.0.0", "max_nas_version": "9.0.0",
+                },
+                {
+                    "file": "b.zip", "os": "linux", "arch": "amd64",
+                    "min_nas_version": "1.2.0", "max_nas_version": "2.0.0",
+                },
+            ],
+        }
+        out = discover.parse_assets_doc(raw_v1)
+        self.assertEqual(out[0]["min_service_version"], "1.5.0")
+        self.assertIsNone(out[0]["max_service_version"])
+        self.assertEqual(out[1]["min_service_version"], "1.2.0")
+        self.assertEqual(out[1]["max_service_version"], "2.0.0")
+        raw_old = [{"file": "a.zip", "os": "any", "arch": "any",
+                    "min_service_version": "", "max_service_version": "2.0.0"}]
+        out = discover.parse_assets_doc(raw_old)
+        self.assertIsNone(out[0]["min_service_version"])
+        self.assertEqual(out[0]["max_service_version"], "2.0.0")
+
+    def test_discover_render_insert_storage_and_mismatch(self):
+        entry = _storage_registration()["versions"][0]
+        entry["approved"] = False
+        entry["asset_id"] = None
+        # render_version_block expects entry asset fields; build from registration entry
+        block = discover.render_version_block(entry)
+        parsed = yaml.safe_load(block)
+        self.assertEqual(parsed[0]["transport"], {"protocol": "grpc", "version": "1", "security": "mtls"})
+        base = _storage_registration()
+        base["versions"] = []
+        text = yaml.safe_dump(base, allow_unicode=True, sort_keys=False)
+        new_text = discover.insert_version_block(text, block)
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "s.yaml"
+            path.write_text(new_text, encoding="utf-8")
+            self.assertTrue(check_registration.check_file(str(path)))
+        # flow style insertion too
+        flow_text = "plugin_id: s3-plugin\nrepo: Lumichera/s3-plugin\nschema_version: 1\ntype: Storage\nname: S3 Storage\nversions: []\nrevocations: []\n"
+        flow_new = discover.insert_version_block(flow_text, block)
+        self.assertEqual(yaml.safe_load(flow_new)["versions"][0]["storage_type"], "s3")
+        branch_v = _storage_registration()["versions"][0]
+        changed = dict(entry, transport={"protocol": "grpc", "version": "1", "security": "none"})
+        self.assertTrue(discover._candidate_version_mismatches(changed, entry))
+        self.assertEqual(discover._candidate_version_mismatches(branch_v, entry), [])
+
+    def test_discover_validate_package_zip_and_manifests_against_registration(self):
+        manifest = _external_manifest()
+        self.assertEqual(
+            discover.validate_package_zip(_external_zip(manifest), plugin_id="demo-ext", version="1.0.0")["id"],
+            "demo-ext",
+        )
+        with self.assertRaises(RuntimeError):
+            discover.validate_package_zip(
+                _external_zip(_external_manifest(protocol_version=1)),
+                plugin_id="demo-ext", version="1.0.0",
+            )
+        storage_m = _storage_manifest()
+        doc = _storage_registration()
+        problems = discover._check_manifests_against_registration(
+            [("a.zip", storage_m)], doc, "origin/main"
+        )
+        self.assertEqual(problems, [])
+        doc_bad = _storage_registration()
+        doc_bad["versions"][0]["storage_type"] = "minio"
+        problems = discover._check_manifests_against_registration(
+            [("a.zip", storage_m)], doc_bad, "origin/main"
+        )
+        self.assertTrue(problems)
+
+    def test_verify_package_script_and_cross_zip(self):
+        with tempfile.TemporaryDirectory() as td:
+            reg = _storage_registration()
+            manifest = _storage_manifest()
+            zbytes = _storage_zip(manifest)
+            reg["versions"][0]["assets"][0]["size"] = len(zbytes)
+            reg["versions"][0]["assets"][0]["sha256"] = hashlib.sha256(zbytes).hexdigest()
+            path = _write_yaml(td, "s3-plugin.yaml", reg)
+            asset_dir = Path(td) / "assets" / "1.0.0"
+            asset_dir.mkdir(parents=True)
+            (asset_dir / reg["versions"][0]["assets"][0]["file"]).write_bytes(zbytes)
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                rc = verify_package.main(["verify_package.py", path, str(asset_dir)])
+            self.assertEqual(rc, 0, out.getvalue())
+            # 变更 Storage 元数据 -> 失败
+            reg["versions"][0]["storage_type"] = "minio"
+            path2 = _write_yaml(td, "bad.yaml", reg)
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                rc = verify_package.main(["verify_package.py", path2, str(asset_dir)])
+            self.assertEqual(rc, 1)
+
+    def test_verify_release_v1_priority_and_zip_checks(self):
+        with tempfile.TemporaryDirectory() as td:
+            reg = _external_registration()
+            v = reg["versions"][0]
+            a = v["assets"][0]
+            zbytes = _external_zip()
+            a["size"] = len(zbytes)
+            a["sha256"] = hashlib.sha256(zbytes).hexdigest()
+            reg_path = _write_yaml(td, "ext.yaml", reg)
+            asset_dir = Path(td) / "assets"
+            asset_dir.mkdir()
+            (asset_dir / a["file"]).write_bytes(zbytes)
+            ra = {
+                "schema_version": 1,
+                "artifacts": [
+                    {
+                        "file": a["file"], "os": "any", "arch": "any",
+                        "min_service_version": "1.5.0", "max_service_version": "",
+                        "min_nas_version": "1.0.0", "max_nas_version": "9.0.0",
+                    }
+                ],
+            }
+            (asset_dir / "release-assets.json").write_text(json.dumps(ra), encoding="utf-8")
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                rc = verify_release.main(["verify_release.py", reg_path, str(asset_dir)])
+            self.assertEqual(rc, 1)  # 1.5.0 与登记空边界不符，说明新版字段优先
+            ra["artifacts"][0]["min_service_version"] = ""
+            (asset_dir / "release-assets.json").write_text(json.dumps(ra), encoding="utf-8")
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                rc = verify_release.main(["verify_release.py", reg_path, str(asset_dir)])
+            self.assertEqual(rc, 0, out.getvalue())
+            # 旧字段回退
+            ra2 = {"schema_version": 1, "artifacts": [{
+                "file": a["file"], "os": "any", "arch": "any",
+                "min_nas_version": "", "max_nas_version": "",
+            }]}
+            (asset_dir / "release-assets.json").write_text(json.dumps(ra2), encoding="utf-8")
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                rc = verify_release.main(["verify_release.py", reg_path, str(asset_dir)])
+            self.assertEqual(rc, 0, out.getvalue())
+
+    def test_build_catalog_storage_fields_and_missing_fail(self):
+        with tempfile.TemporaryDirectory() as td:
+            reg = _storage_registration()
+            reg["versions"][0]["approved"] = True
+            reg_dir = Path(td) / "reg"
+            reg_dir.mkdir()
+            (reg_dir / "s3-plugin.yaml").write_text(
+                yaml.safe_dump(reg, allow_unicode=True, sort_keys=False), encoding="utf-8"
+            )
+            out_dir = Path(td) / "dist"
+            rev = Path(td) / "revision.yaml"
+            rev.write_text("catalog_revision: 1\nrevocations_revision: 1\n", encoding="utf-8")
+            with contextlib.redirect_stdout(io.StringIO()):
+                build_catalog.build_catalog(
+                    registry_dir=str(reg_dir), revision_file=str(rev),
+                    out_dir=str(out_dir), no_download=True,
+                )
+            cat = json.loads((out_dir / "targets" / "catalog.json").read_text(encoding="utf-8"))
+            ver = cat["plugins"][0]["versions"][0]
+            self.assertEqual(ver["storage_type"], "s3")
+            self.assertEqual(ver["storage_protocol_version"], "1")
+            self.assertEqual(ver["transport"], {"protocol": "grpc", "version": "1", "security": "mtls"})
+            # 缺字段直接失败
+            bad = _storage_registration()
+            bad["versions"][0]["approved"] = True
+            bad["versions"][0].pop("transport")
+            (reg_dir / "s3-plugin.yaml").write_text(
+                yaml.safe_dump(bad, allow_unicode=True, sort_keys=False), encoding="utf-8"
+            )
+            with self.assertRaises(SystemExit):
+                build_catalog.load_registrations(str(reg_dir))
+            # 非 Storage 不输出 Storage 字段
+            (reg_dir / "s3-plugin.yaml").unlink()
+            ext = _external_registration()
+            ext["versions"][0]["approved"] = True
+            (reg_dir / "ext.yaml").write_text(
+                yaml.safe_dump(ext, allow_unicode=True, sort_keys=False), encoding="utf-8"
+            )
+            loaded = build_catalog.load_registrations(str(reg_dir))
+            self.assertNotIn("storage_type", loaded[0]["versions"][0])
+
+    def test_tuf_publish_catalog_storage_compare(self):
+        reg_v = _storage_registration()["versions"][0]
+        cat_v = {
+            "version": "1.0.0", "channel": "stable", "mode": "managed",
+            "tag": "v1.0.0", "commit_sha": "a" * 40, "release_id": 1,
+            "storage_type": "s3", "storage_protocol_version": "1",
+            "transport": {"protocol": "grpc", "version": "1", "security": "mtls"},
+            "artifacts": [{
+                "file": reg_v["assets"][0]["file"], "asset_id": 2,
+                "download_url": reg_v["assets"][0]["download_url"],
+                "os": "linux", "arch": "amd64",
+                "min_service_version": "1.5.0", "max_service_version": "2.0.0",
+                "size": 128, "sha256": "b" * 64,
+            }],
+        }
+        self.assertTrue(tuf_publish._version_matches_catalog(reg_v, cat_v))
+        cat_bad = dict(cat_v, storage_type="minio")
+        self.assertFalse(tuf_publish._version_matches_catalog(reg_v, cat_bad))
+        cat_transport_bad = dict(cat_v, transport={"protocol": "grpc", "version": "1", "security": "none"})
+        self.assertFalse(tuf_publish._version_matches_catalog(reg_v, cat_transport_bad))
+
+
+if __name__ == "__main__":
+    unittest.main()

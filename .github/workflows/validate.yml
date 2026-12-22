@@ -6,11 +6,21 @@ name: Validate candidate PR
 # 整个工作流，见 2026-12-05 Discover run #11）；本文件不使用 if + secrets。
 #
 # 包内验包分两步，都必须通过：
-# - 登记侧（verify_package.py）：核对 ZIP 内 Manifest 与登记文件是否一致；
+# - 登记侧（check_registration.py / verify_package.py /
+#   verify_release.py / discover.py 复用 scripts/registry_rules.py）：
+#   本仓库侧已强制 manifest.json 的 kind=="expand"、protocol_version
+#   必须为字符串 "1"、Storage 清单/版本级字段/runtime/config_schema 等
+#   最新规则，以及 release-assets.json V1 新版区间字段优先读取；并核对
+#   ZIP 内 Manifest 与登记文件是否一致（verify_package.py）；
 # - 控制侧（verify_control.py）：调用 Lumichera/lumichera_plugins_control
 #   的 verify-release（固定提交号检出），复核 release-assets.json、
 #   平台组合、Unix 可执行位与宿主区间，并用 gh api 的附件身份清单
 #   强制核对登记的 asset_id 与真实 Release 附件。
+# 注意：当前控制侧 pin 仍为 f184c714dce066ed17e25cf228d56a647249cd3a，
+# 其代码允许缺少 protocol_version 且只读取旧区间字段
+# min/max_nas_version；panel-ci/sign-publish/renew 的控制侧 pin
+# 6e284a97 的 PUBLISHABLE_EXPAND_TYPES 不含 Storage。首个 Storage
+# 插件上线前必须另行升级这些控制侧固定提交（见 docs/operations.md）。
 
 on:
   pull_request:

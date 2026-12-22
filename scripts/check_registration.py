@@ -5,19 +5,22 @@
   python3 scripts/check_registration.py registry/plugins/*.yaml
   python3 scripts/check_registration.py --no-repack registry/plugins/*.yaml
 
-规则（依据总修订计划 §2.1、运维方案）：
-- 必填字段齐全；schema_version == 1。
-- version 是 SemVer，禁止 `+build` 元数据；tag 必须恰为 `v<version>`
+规则（依据最新插件开发指南 2026-12-18、总修订计划 §2.1、运维方案）：
+- 必填字段齐全；schema_version == 1；type 属于公开类型白名单。
+- 新版本仅允许 Storage + managed 或 FaceDetect/ImageTextToVector/GeoDetect +
+  external；Backup 与未知类型拒绝（历史 example-plugin 1.0.0 按精确指纹豁免）。
+- version 是严格 SemVer，禁止 `+build` 元数据；tag 必须恰为 `v<version>`
   （与包内 manifest.version 的一致性由验包步骤核对）。
 - 预发布后缀与登记的 prerelease 标记必须相符。
-- 制品字段与 release-assets.json 对齐：file、os、arch、min_service_version、
-  max_service_version 必须显式声明（空值 = 无界）；file 在同一版本内唯一。
-- 拒绝 os=any 搭配具体 arch；mode=managed 的制品 os 必须是具体平台
-  （external 经 Manifest 兼容性核对后可用 any/any）。
+- 制品字段与 release-assets.json 对齐：file 为纯文件名 .zip、download_url
+  为严格 GitHub Release 形式（无查询串）、size > 0 且 <= 512 MiB、
+  os/arch 为小写 token、min/max_service_version 显式声明（空值 = 无界）。
+- 拒绝 os=any 搭配具体 arch；any/any 仅允许 external；Storage 版本必须
+  声明版本级 storage_type / storage_protocol_version / transport。
 - 同一插件同一版本同一 (os, arch) 的宿主闭区间不得交叠（含端点）。
 - 同一版本只批准一组固定制品：同版本重复出现且制品不一致 -> 失败。
-- --no-repack：与 main 分支已登记的同一版本比对，任一制品 SHA-256
-  变化 -> 失败（拒绝覆盖；修正附件必须发新版本）。
+- --no-repack：与 main 分支已登记的同一版本比对，任一身份/制品/Storage
+  元数据字段变化 -> 失败（拒绝覆盖；修正附件必须发新版本）。
 
 依赖：PyYAML（CI 里先 pip install pyyaml）。
 """
@@ -37,17 +40,14 @@ _SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 if _SCRIPT_DIR not in sys.path:
     sys.path.insert(0, _SCRIPT_DIR)
 from tuf_publish import _flip_approved_yaml_ast, _skip_yaml_node
+import registry_rules as rules
 
-_PRERELEASE_ID = r"(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)"
-SEMVER = re.compile(
-    rf"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)"
-    rf"(?:-({_PRERELEASE_ID}(?:\.{_PRERELEASE_ID})*))?"
-    rf"(?:\+([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?\Z",
-    re.ASCII,
+SEMVER = rules.STRICT_SEMVER_RE
+SHA256 = rules.SHA256_RE
+ASSET_FIELDS = (
+    "file", "asset_id", "sha256", "size", "download_url",
+    "os", "arch", "min_service_version", "max_service_version",
 )
-SHA256 = re.compile(r"^[0-9a-f]{64}\Z", re.ASCII)
-ASSET_FIELDS = ("file", "asset_id", "sha256", "size", "download_url",
-                "os", "arch", "min_service_version", "max_service_version")
 
 
 def fail(msg):
@@ -55,33 +55,9 @@ def fail(msg):
     return False
 
 
-def parse_semver(s):
-    """返回 (major, minor, patch) 元组；非法返回 None。"""
-    m = re.fullmatch(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)", str(s or ""), re.ASCII)
-    if not m:
-        return None
-    return tuple(int(x) for x in m.groups())
-
-
 def interval_overlaps(assets):
-    """同 (os, arch) 分组内闭区间 [min, max] 是否交叠（含端点）。
-
-    空边界表示无界：min 缺省 0.0.0，max 缺省无穷。
-    """
-    groups = {}
-    for a in assets:
-        groups.setdefault((a.get("os"), a.get("arch")), []).append(a)
-    for key, items in groups.items():
-        spans = []
-        for a in items:
-            lo = parse_semver(a.get("min_service_version")) or (0, 0, 0)
-            hi = parse_semver(a.get("max_service_version")) or (float("inf"),) * 3
-            spans.append((lo, hi, a.get("file")))
-        spans.sort(key=lambda x: x[0])
-        for i in range(1, len(spans)):
-            if spans[i - 1][1] >= spans[i][0]:  # 闭区间：相接也算交叠
-                return key, spans[i - 1][2], spans[i][2]
-    return None
+    """同 (os, arch) 分组内闭区间 [min, max] 是否交叠（含端点）。"""
+    return rules.interval_overlaps(assets)
 
 
 def _check_yaml_flip_structure(text, data, path):
@@ -174,14 +150,28 @@ def check_file(path):
     for field in ("plugin_id", "repo", "schema_version", "versions", "type", "name"):
         if field not in data:
             ok = fail(f"{path}: 缺少字段 {field}") and ok
-    if data.get("schema_version") != 1:
+    if not rules.is_strict_int(data.get("schema_version")) or data.get("schema_version") != 1:
         ok = fail(f"{path}: schema_version 必须是 1") and ok
+    plugin_id = data.get("plugin_id")
+    if not isinstance(plugin_id, str) or not plugin_id.strip() or plugin_id != plugin_id.strip():
+        ok = fail(f"{path}: plugin_id 必须是不含首尾空白的非空字符串") and ok
+    repo = data.get("repo")
+    if not isinstance(repo, str) or not repo.strip() or repo != repo.strip():
+        ok = fail(f"{path}: repo 必须是不含首尾空白的非空字符串") and ok
     reg_type = data.get("type")
     if not isinstance(reg_type, str) or not reg_type.strip() or reg_type != reg_type.strip():
         ok = fail(f"{path}: type 必须是不含首尾空白的非空字符串（服务端支持的公开扩展类型）") and ok
+    elif reg_type == "Backup":
+        ok = fail(f"{path}: type='Backup' 已收回内置，禁止新登记") and ok
+    elif reg_type not in rules.TYPE_MODE:
+        ok = fail(
+            f"{path}: type {reg_type!r} 不受支持（允许：{', '.join(rules.SUPPORTED_TYPES)}）"
+        ) and ok
     reg_name = data.get("name")
     if not isinstance(reg_name, str) or not reg_name.strip() or reg_name != reg_name.strip():
         ok = fail(f"{path}: name 必须是不含首尾空白的非空字符串") and ok
+    elif len(reg_name.encode("utf-8")) > rules.MAX_NAME_BYTES:
+        ok = fail(f"{path}: name 超过 {rules.MAX_NAME_BYTES} UTF-8 字节") and ok
     versions = data.get("versions") or []
     if not isinstance(versions, list):
         ok = fail(f"{path}: versions 必须是列表") and ok
@@ -191,49 +181,13 @@ def check_file(path):
         if not isinstance(v, dict):
             ok = fail(f"{path}: 版本条目必须是映射") and ok
             continue
-        ver = str(v.get("version", ""))
-        m = SEMVER.fullmatch(ver)
-        if not m:
-            ok = fail(f"{path}: 版本 {ver!r} 不是 SemVer") and ok
-            continue
-        if m.group(5):
-            ok = fail(f"{path}: 版本 {ver} 含 +build 元数据，新 Registry 拒绝") and ok
-        has_prerelease = m.group(4) is not None
-        if bool(v.get("prerelease")) != has_prerelease:
-            ok = fail(f"{path}: 版本 {ver} 的预发布后缀与 prerelease 标记不符") and ok
-        tag = str(v.get("tag", ""))
-        if tag != f"v{ver}":
-            ok = fail(f"{path}: {ver} 的 tag {tag!r} 与版本不一致（应为 v{ver}）") and ok
-        if not v.get("commit_sha"):
-            ok = fail(f"{path}: {ver} 缺少 commit_sha") and ok
-        if "release_id" not in v or v.get("release_id") is None:
-            ok = fail(f"{path}: {ver} 缺少 release_id") and ok
-        if v.get("mode") not in ("managed", "external"):
-            ok = fail(f"{path}: {ver} 的 mode 必须是 managed 或 external") and ok
-        assets = v.get("assets") or []
-        if not assets:
-            ok = fail(f"{path}: {ver} 没有制品") and ok
-        files = [a.get("file") for a in assets]
-        if len(files) != len(set(files)):
-            ok = fail(f"{path}: {ver} 的制品 file 重复（必须唯一匹配附件）") and ok
-        for a in assets:
-            if not SHA256.fullmatch(str(a.get("sha256", ""))):
-                ok = fail(f"{path}: {ver} 制品 {a.get('file')} 的 sha256 不是 64 位十六进制") and ok
-            for field in ASSET_FIELDS:
-                if field not in a:
-                    ok = fail(f"{path}: {ver} 制品缺少字段 {field}（空边界也要显式声明）") and ok
-            if a.get("os") == "any" and a.get("arch") not in ("any", None):
-                ok = fail(f"{path}: {ver} 制品 {a.get('file')} 是 os=any 搭配具体 arch，拒绝") and ok
-            if v.get("mode") == "managed" and a.get("os") in ("any", None):
-                ok = fail(f"{path}: {ver} 是 managed 制品，必须指定具体 os（{a.get('file')}）") and ok
-            for bound in ("min_service_version", "max_service_version"):
-                val = a.get(bound)
-                if val not in (None, "") and parse_semver(val) is None:
-                    ok = fail(f"{path}: {ver} 制品 {a.get('file')} 的 {bound}={val!r} 不是合法版本") and ok
-        overlap = interval_overlaps(assets)
-        if overlap:
-            key, f1, f2 = overlap
-            ok = fail(f"{path}: {ver} 平台 {key} 的宿主闭区间交叠：{f1} 与 {f2}") and ok
+        ver_raw = v.get("version")
+        ver = ver_raw if isinstance(ver_raw, str) else str(ver_raw if ver_raw is not None else "")
+        problems, _meta = rules.validate_registration_version(
+            v, plugin_id=plugin_id, repo=repo, reg_type=reg_type
+        )
+        for problem in problems:
+            ok = fail(f"{path}: {problem}") and ok
         if ver in seen:
             ok = fail(f"{path}: 版本 {ver} 重复出现（同一版本只允许一组固定制品）") and ok
         seen[ver] = True
@@ -348,6 +302,14 @@ def _compare_against_baseline(path, old_data, new_data):
                 ok = fail(
                     f"{path}: 版本 {ver} 的 {field} 发生变化（同版本换包/篡改身份，拒绝覆盖："
                     f"{old_v.get(field)!r} -> {new_v.get(field)!r}）"
+                ) and ok
+        old_storage = rules.canonical_storage_meta(old_v)
+        new_storage = rules.canonical_storage_meta(new_v)
+        for sfield in ("storage_type", "storage_protocol_version", "transport"):
+            if old_storage.get(sfield) != new_storage.get(sfield):
+                ok = fail(
+                    f"{path}: 版本 {ver} 的 {sfield} 发生变化（拒绝覆盖："
+                    f"{old_storage.get(sfield)!r} -> {new_storage.get(sfield)!r}）"
                 ) and ok
         if bool(old_v.get("prerelease")) != bool(new_v.get("prerelease")):
             ok = fail(f"{path}: 版本 {ver} 的 prerelease 标记发生变化（拒绝覆盖）") and ok

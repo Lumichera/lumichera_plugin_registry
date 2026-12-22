@@ -1,32 +1,75 @@
 # 登记文件格式
 
-每个插件一个文件：`registry/plugins/<plugin-id>.yaml`。字段依据总修订计划 §2 / §2.1 与运维方案：登记插件 ID 与仓库的绑定，记录已批准的提交 SHA、Release ID、Asset ID 和实际 SHA-256。
+每个插件一个文件：`registry/plugins/<plugin-id>.yaml`。字段依据最新插件开发指南（2026-12-18）、总修订计划 §2 / §2.1 与运维方案：登记插件 ID 与仓库的绑定，记录已批准的提交 SHA、Release ID、Asset ID 和实际 SHA-256。
+
+合法组合（新版本）：`Storage` + `managed`；`FaceDetect` / `ImageTextToVector` / `GeoDetect` + `external`。`Backup` 已收回内置；非 Storage 声明 `managed` 会被拒绝（`ErrManagedNonStorage`）。公开类型与模式见[插件开发与调试指南](../../docs/lumichera-plugin-development-debugging-guide.md)。
+
+## 合法 external 示例（GeoDetect）
 
 ```yaml
-plugin_id: example-plugin
-repo: Lumichera/example-plugin   # TODO(试点)：换成试点插件仓库（一插件一仓库）
+plugin_id: example-geo-service
+repo: Lumichera/example-geo-service
 schema_version: 1
-type: FaceDetect                 # 服务端支持的公开扩展类型（与包内 Manifest 一致）
-name: Example Plugin             # 展示名，非空（与包内 Manifest 一致）
+type: GeoDetect                   # Storage（仅 managed）| FaceDetect / ImageTextToVector / GeoDetect（external）
+name: Example Geo Service         # 展示名，非空（与包内 Manifest 一致，<= 32 UTF-8 字节）
 
 versions:
-  - version: "1.0.0"             # SemVer；禁止 +build；去掉 v 的 tag 必须与此及包内 manifest.version 完全相同
+  - version: "1.0.0"               # 严格 SemVer；禁止 v 前缀/+build；tag 必须为 v<version>
     tag: v1.0.0
-    mode: managed                # managed | external（包内 Manifest 的运行模式）
+    mode: external                 # Storage 必须 managed；其余公开类型必须 external
     commit_sha: "…"
-    release_id: 0
-    prerelease: false            # 必须与版本预发布后缀相符；草稿 Release 不登记、不发现
-    approved: false              # 只能由签名发布流程在批准记录存在时置 true，勿手工改
+    release_id: 1                  # 正整数
+    prerelease: false              # 必须与版本预发布后缀相符；草稿 Release 不登记、不发现
+    approved: false                # 只能由签名发布流程在批准记录存在时置 true，勿手工改
     assets:
-      - file: example-plugin-1.0.0-linux-amd64.zip   # 与 release-assets.json 的 file 一致，版本内唯一
-        asset_id: 0
-        download_url: "https://github.com/…/releases/download/v1.0.0/…"
-        sha256: "…"              # CI 计算的实际 SHA-256
-        size: 0                  # CI 计算的实际字节数
-        os: linux                # managed 必须具体 os；external 可 any/any；os=any 不得搭配具体 arch
+      - file: example-geo-service-1.0.0-any-any.zip   # 纯文件名、.zip、版本内唯一
+        asset_id: 1
+        download_url: "https://github.com/Lumichera/example-geo-service/releases/download/v1.0.0/example-geo-service-1.0.0-any-any.zip"
+        sha256: "…"                # 64 位小写十六进制（CI 计算的实际值）
+        size: 1024                 # 正整数且 <= 512 MiB（CI 计算的实际字节数）
+        os: any                    # 小写 token（1–32 字符）；external 可用 any/any，any 必须搭配 any
+        arch: any
+        min_service_version: ""    # 严格字符串 SemVer 或空/省略 = 无界；与 release-assets.json 一致
+        max_service_version:       # 空 = 无界；字段必须显式声明
+
+revocations: []
+```
+
+## 合法 Storage（managed）版本示例
+
+Storage 版本条目必须额外声明版本级 `storage_type`、`storage_protocol_version` 和对象形态 `transport`：
+
+```yaml
+plugin_id: example-s3-storage
+repo: Lumichera/example-s3-storage
+schema_version: 1
+type: Storage
+name: Example S3 Storage
+
+versions:
+  - version: "1.0.0"
+    tag: v1.0.0
+    mode: managed
+    commit_sha: "…"
+    release_id: 1
+    prerelease: false
+    approved: false
+    storage_type: s3               # 去空白转小写后匹配 ^[a-z][a-z0-9_-]{0,63}$，禁止 local
+    storage_protocol_version: "1"  # 仅支持字符串 "1"
+    transport:                     # 简化写法 grpc/1/mtls；必须为三字段对象
+      protocol: grpc
+      version: "1"
+      security: mtls
+    assets:
+      - file: example-s3-storage-1.0.0-linux-amd64.zip
+        asset_id: 1
+        download_url: "https://github.com/Lumichera/example-s3-storage/releases/download/v1.0.0/example-s3-storage-1.0.0-linux-amd64.zip"
+        sha256: "…"
+        size: 1024
+        os: linux                  # managed 必须具体 os/arch，不得 any
         arch: amd64
-        min_service_version: "1.0.0" # 与 release-assets.json 一致；空 = 无界，但字段必须显式声明
-        max_service_version:         # 空 = 无界
+        min_service_version: "1.5.0"   # 声明 transport 时必须非空且 >= 1.5.0，并与包内 compatibility 下界语义一致
+        max_service_version:           # 不得超过包内 compatibility 声明的范围；空 = 无界
 
 revocations: []
 ```
@@ -35,7 +78,12 @@ revocations: []
 
 - 登记文件只登记「插件 ID 与仓库的绑定」和「已审批版本」；发现新版本一律走候选 PR，不直接改 `main`。重复发现同一制品保持幂等。
 - 同一插件的同一版本只批准一组固定制品。附件缺失或记录的 SHA/Release/Asset 身份变化时告警并拒绝覆盖，修正必须发新版本（`check_registration.py --no-repack` 强制）。
-- 同一版本同一 (os, arch) 的宿主兼容闭区间不得交叠（含相接端点）。
+- 同一版本同一 (os, arch) 的宿主兼容闭区间不得交叠（含相接端点）。非空边界必须是严格字符串 SemVer（禁止 `v` 前缀、`+build`、首尾空白），且 `min <= max`。
+- `file`、`download_url`、`size`、`asset_id`、`os`、`arch` 等字段严格校验类型与格式；`any/any` 仅允许 external；`os=any` 必须搭配 `arch=any`。
+- external 版本不得声明 `storage_type`、`storage_protocol_version`、`transport`；旧字段 `storage_drivers` 一律拒绝。
+- 历史已批准版本 `example-plugin` 1.0.0 为 `managed` + `FaceDetect`，由 `scripts/registry_rules.py` 的精确指纹豁免保留、不追溯；不可修改其字段（修改指纹即失效）。新版本请迁移到合法组合（推荐 Storage managed 或 external）。
+- `lumichera_plugin_imgtext_to_vector` 1.0.0 为已批准 external 版本；其候选制品/兼容范围记录保持不变，变更须发新版本。
+- `release-assets.json`（V1）：顶层 `{schema_version: 1, artifacts: [...]}`；每条 `file`/`os`/`arch` 与区间字段。区间优先采用新版 `min_service_version`/`max_service_version`，缺省回退旧 `min_nas_version`/`max_nas_version`；空字符串/省略 = 无界，非空必须为严格 SemVer 字符串（禁止 `null`）。旧顶层数组格式在 `fetch_candidate_assets.py` 中被翻译为 V1（仅旧数组格式，已是 V1 对象的不改写）。
 - 获批预发布版只供 服务端 显式选版，不作为默认版本。
 
 ## 撤销规则格式

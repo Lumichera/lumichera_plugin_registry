@@ -79,11 +79,12 @@ def _make_plugin_zip(
     manifest = {
         "schema_version": 1,
         "id": plugin_id,
+        "kind": "expand",
         "name": name,
         "type": plugin_type,
         "version": version,
         "mode": mode,
-        "protocol_version": 1,
+        "protocol_version": "1",
     }
     if icon_name:
         manifest["icon"] = icon_name
@@ -346,7 +347,7 @@ class _TufTestHarness:
                 "1.0.0",
                 name="示例插件",
                 plugin_type="FaceDetect",
-                mode="managed",
+                mode="external",
                 icon_name="icon.png",
                 icon_bytes=b"not-a-valid-png",
             )
@@ -375,7 +376,7 @@ class _TufTestHarness:
                     {
                         "version": "1.0.0",
                         "tag": "v1.0.0",
-                        "mode": "managed",
+                        "mode": "external",
                         "commit_sha": "b" * 40,
                         "release_id": 10002,
                         "prerelease": False,

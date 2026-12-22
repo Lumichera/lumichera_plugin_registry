@@ -28,12 +28,19 @@ Rules (registry contract, total revision plan section 2.1):
   values, never from a hand-written claim.
 - ``release-assets.json`` supports both formats: the old top-level array
   (fields ``min/max_service_version``) and the plugin spec V1 object
-  (``{schema_version: 1, artifacts: [...]}``, fields
-  ``min/max_nas_version``, empty string = unbounded). Missing bounds in
-  either format mean unbounded, matching ``verify_release.py``.
+  (``{schema_version: 1, artifacts: [...]}``). V1 prefers the new
+  ``min/max_service_version`` fields when present and falls back to
+  ``min/max_nas_version``; empty string/null = unbounded, matching
+  ``verify_release.py``.
+- Package manifests are validated with ``scripts/registry_rules.py``
+  (schema_version/kind/protocol_version, type-mode pairing, Storage fields,
+  runtime/health/config_schema, composer compatibility, ZIP/icon safety).
+  Storage candidates add version-level ``storage_type``,
+  ``storage_protocol_version`` and object-form ``transport`` to the entry.
 - ``os=any`` must not pair with a concrete ``arch``; ``mode=managed``
-  artifacts must name a concrete ``os``. These are re-checked by
-  ``check_registration.py`` on the candidate PR.
+  artifacts must name a concrete ``os``/``arch``; ``any/any`` is allowed only
+  for external. These are re-checked by ``check_registration.py`` on the
+  candidate PR.
 
 Usage:
   python3 scripts/discover.py [--dry-run] [--write] [--token-env VAR]
@@ -69,14 +76,10 @@ if _SCRIPT_DIR not in sys.path:
     sys.path.insert(0, _SCRIPT_DIR)
 from check_registration import check_file as check_registration_file
 from tuf_publish import _skip_yaml_node
+import registry_rules as rules
 
-_PRERELEASE_ID = r"(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)"
-SEMVER = re.compile(
-    rf"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)"
-    rf"(?:-({_PRERELEASE_ID}(?:\.{_PRERELEASE_ID})*))?\Z",
-    re.ASCII,
-)
-SHA256 = re.compile(r"^[0-9a-f]{64}\Z", re.ASCII)
+SEMVER = rules.STRICT_SEMVER_RE
+SHA256 = rules.SHA256_RE
 API = "https://api.github.com"
 API_TIMEOUT = 60
 DOWNLOAD_TIMEOUT = 180
@@ -137,30 +140,42 @@ class GitHub:
 
 
 def parse_assets_doc(raw: dict | list) -> list[dict]:
-    """Normalise release-assets.json to registration field names."""
+    """Normalise release-assets.json to registration field names.
+
+    V1 object: prefer new min/max_service_version when present, otherwise
+    fall back to legacy min/max_nas_version (same priority as verify_release.py).
+    """
     if isinstance(raw, list):
         records = raw
-        field_map = {"min_service_version": "min_service_version",
-                     "max_service_version": "max_service_version"}
+        is_v1 = False
     elif isinstance(raw, dict):
-        if raw.get("schema_version") != 1:
+        if not rules.is_strict_int(raw.get("schema_version")) or raw.get("schema_version") != 1:
             raise RuntimeError("release-assets.json: schema_version must be 1")
         records = raw.get("artifacts")
         if not isinstance(records, list):
             raise RuntimeError("release-assets.json: artifacts must be a list")
-        field_map = {"min_service_version": "min_nas_version",
-                     "max_service_version": "max_nas_version"}
+        is_v1 = True
     else:
         raise RuntimeError("release-assets.json: top level must be array or object")
     out = []
     for rec in records:
-        if not isinstance(rec, dict) or not rec.get("file"):
+        if not isinstance(rec, dict) or not isinstance(rec.get("file"), str) or not rec.get("file"):
             raise RuntimeError(f"release-assets.json: invalid entry: {rec!r}")
-        entry = {"file": rec["file"], "os": rec.get("os"), "arch": rec.get("arch")}
-        for reg_field, src in field_map.items():
-            val = rec.get(src)
-            if val is None and src != reg_field:
-                val = rec.get(reg_field)
+        os_val = rec.get("os")
+        arch_val = rec.get("arch")
+        if os_val is not None and not isinstance(os_val, str):
+            raise RuntimeError(f"release-assets.json: {rec['file']} os must be a string")
+        if arch_val is not None and not isinstance(arch_val, str):
+            raise RuntimeError(f"release-assets.json: {rec['file']} arch must be a string")
+        entry = {"file": rec["file"], "os": os_val, "arch": arch_val}
+        for reg_field, old_field in (
+            ("min_service_version", "min_nas_version"),
+            ("max_service_version", "max_nas_version"),
+        ):
+            val = rules.resolve_release_bound(rec, reg_field, old_field, v1=is_v1)
+            if val not in (None, "") and not isinstance(val, str):
+                raise RuntimeError(
+                    f"release-assets.json: {rec['file']} {reg_field} must be a string")
             entry[reg_field] = val if val not in ("", None) else None
         out.append(entry)
     return out
@@ -169,28 +184,14 @@ def parse_assets_doc(raw: dict | list) -> list[dict]:
 def validate_package_zip(data: bytes, *, plugin_id: str, version: str,
                          reg_type: str | None = None,
                          reg_name: str | None = None) -> dict:
-    """Check the registration ZIP's manifest (optionally against reg_type/reg_name)."""
-    with zipfile.ZipFile(io.BytesIO(data)) as zf:
-        names = zf.namelist()
-        if "manifest.json" not in names:
-            raise RuntimeError("package ZIP: manifest.json missing at ZIP root")
-        manifest = json.loads(zf.read("manifest.json").decode("utf-8"))
-    problems = []
-    if manifest.get("id") != plugin_id:
-        problems.append(f"manifest id {manifest.get('id')!r} != {plugin_id!r}")
-    if str(manifest.get("version")) != version:
-        problems.append(
-            f"manifest version {manifest.get('version')!r} != {version!r}")
-    if manifest.get("mode") not in ("managed", "external"):
-        problems.append(f"manifest mode {manifest.get('mode')!r} is invalid")
-    if reg_type is not None and manifest.get("type") != reg_type:
-        problems.append(f"manifest type {manifest.get('type')!r} != {reg_type!r}")
-    if reg_name is not None and str(manifest.get("name") or "").strip() != reg_name:
-        problems.append(f"manifest name {manifest.get('name')!r} != {reg_name!r}")
-    if manifest.get("schema_version") != 1:
-        problems.append("manifest schema_version must be 1")
-    if problems:
-        raise RuntimeError("package ZIP manifest mismatch: " + "; ".join(problems))
+    """Check the registration ZIP's manifest using shared registry rules."""
+    try:
+        manifest, _info = rules.validate_package_zip(
+            data, plugin_id=plugin_id, version=version,
+            reg_type=reg_type, reg_name=reg_name,
+        )
+    except rules.RegistryRuleError as e:
+        raise RuntimeError(str(e)) from e
     return manifest
 
 
@@ -204,8 +205,17 @@ def render_version_block(entry: dict) -> str:
         f"    release_id: {entry['release_id']}",
         f"    prerelease: {'true' if entry['prerelease'] else 'false'}",
         "    approved: false",
-        "    assets:",
     ]
+    if entry.get("storage_type"):
+        lines += [
+            f"    storage_type: \"{entry['storage_type']}\"",
+            f"    storage_protocol_version: \"{entry['storage_protocol_version']}\"",
+            "    transport:",
+            f"      protocol: {entry['transport']['protocol']}",
+            f"      version: \"{entry['transport']['version']}\"",
+            f"      security: {entry['transport']['security']}",
+        ]
+    lines.append("    assets:")
     for a in entry["assets"]:
         lo = f"\"{a['min_service_version']}\"" if a.get("min_service_version") else ""
         hi = f"\"{a['max_service_version']}\"" if a.get("max_service_version") else ""
@@ -451,19 +461,39 @@ def _check_worktree_revision(wt_path: Path, base_ref: str = "origin/main") -> tu
 def _check_manifests_against_registration(
     manifests: list[tuple[str, dict]], target_doc: dict, label: str
 ) -> list[str]:
-    """Re-verify downloaded package manifests' type/name against ``target_doc``."""
+    """Re-verify package manifests' type/name and Storage version fields."""
     target_type = target_doc.get("type")
     target_name = target_doc.get("name")
+    target_versions = {}
+    for v in target_doc.get("versions") or []:
+        if isinstance(v, dict):
+            target_versions[str(v.get("version"))] = v
     problems: list[str] = []
     for fname, manifest in manifests:
         if manifest.get("type") != target_type:
             problems.append(
                 f"{fname}: manifest type {manifest.get('type')!r} != {label} type {target_type!r}"
             )
-        if str(manifest.get("name") or "").strip() != target_name:
+        if not isinstance(manifest.get("name"), str) or manifest.get("name").strip() != target_name:
             problems.append(
                 f"{fname}: manifest name {manifest.get('name')!r} != {label} name {target_name!r}"
             )
+        if manifest.get("type") == "Storage":
+            info = rules.extract_manifest_info(manifest)
+            manifest_meta = {
+                "storage_type": info.get("storage_type"),
+                "storage_protocol_version": info.get("storage_protocol_version"),
+                "transport": info.get("transport"),
+            }
+            target_v = target_versions.get(str(manifest.get("version")))
+            if target_v is not None:
+                target_meta, _ = rules.normalize_registration_storage(target_v)
+                diff = rules.first_storage_diff(manifest_meta, target_meta)
+                if diff:
+                    problems.append(
+                        f"{fname}: manifest Storage metadata differs from {label} "
+                        f"registration ({diff})"
+                    )
     return problems
 
 
@@ -506,6 +536,13 @@ def _candidate_version_mismatches(branch_v: dict, entry: dict) -> list[str]:
     for field in ("tag", "mode", "commit_sha", "release_id"):
         if branch_v.get(field) != entry.get(field):
             diffs.append(f"{field}: branch={branch_v.get(field)!r} vs release={entry.get(field)!r}")
+    branch_meta = rules.canonical_storage_meta(branch_v)
+    entry_meta = rules.canonical_storage_meta(entry)
+    for field in ("storage_type", "storage_protocol_version", "transport"):
+        if branch_meta.get(field) != entry_meta.get(field):
+            diffs.append(
+                f"{field}: branch={branch_meta.get(field)!r} vs release={entry_meta.get(field)!r}"
+            )
     if bool(branch_v.get("prerelease")) != bool(entry.get("prerelease")):
         diffs.append(
             f"prerelease: branch={bool(branch_v.get('prerelease'))!r} vs release={bool(entry.get('prerelease'))!r}"
@@ -724,34 +761,72 @@ def _discover_release(
     assets = []
     manifests: list[tuple[str, dict]] = []
     asset_modes: list[tuple[str, str | None]] = []
+    asset_infos: list[tuple[str, dict]] = []
     check_local_meta = dry_run or not write
     for decl in declared:
-        asset = assets_by_name.get(decl["file"])
+        fname = decl["file"]
+        if not rules.is_valid_zip_filename(fname):
+            raise RuntimeError(
+                f"{plugin_id} {version}: asset file {fname!r} must be a pure .zip filename")
+        os_val, arch_val = decl.get("os"), decl.get("arch")
+        if not rules.is_valid_platform_token(os_val):
+            raise RuntimeError(
+                f"{plugin_id} {version}: asset {fname} os {os_val!r} is not a lowercase token")
+        if not rules.is_valid_platform_token(arch_val):
+            raise RuntimeError(
+                f"{plugin_id} {version}: asset {fname} arch {arch_val!r} is not a lowercase token")
+        bound_problems = rules.validate_bound_pair(
+            decl.get("min_service_version"),
+            decl.get("max_service_version"),
+            label=f"asset {fname}",
+        )
+        if bound_problems:
+            raise RuntimeError(f"{plugin_id} {version}: " + "; ".join(bound_problems))
+        asset = assets_by_name.get(fname)
         if asset is None:
             raise RuntimeError(
                 f"{plugin_id} {version}: release-assets.json lists "
-                f"{decl['file']!r} but the Release has no such asset")
+                f"{fname!r} but the Release has no such asset")
         zip_bytes = gh.download(asset["browser_download_url"])
-        manifest = validate_package_zip(
-            zip_bytes, plugin_id=plugin_id, version=version,
-            reg_type=reg_type if check_local_meta else None,
-            reg_name=reg_name if check_local_meta else None)
-        manifests.append((decl["file"], manifest))
-        cur_mode = manifest.get("mode")
-        asset_modes.append((decl["file"], cur_mode))
-        if decl["os"] == "any" and decl["arch"] not in ("any", None):
+        try:
+            manifest, info = rules.validate_package_zip(
+                zip_bytes, plugin_id=plugin_id, version=version,
+                reg_type=reg_type if check_local_meta else None,
+                reg_name=reg_name if check_local_meta else None)
+        except rules.RegistryRuleError as e:
+            raise RuntimeError(f"{plugin_id} {version}: {e}") from e
+        manifests.append((fname, manifest))
+        asset_infos.append((fname, info))
+        cur_mode = info["mode"]
+        asset_modes.append((fname, cur_mode))
+        if os_val == "any" and arch_val != "any":
             raise RuntimeError(
                 f"{plugin_id} {version}: os=any with concrete arch is rejected")
-        if cur_mode == "managed" and decl["os"] in ("any", None):
+        if arch_val == "any" and os_val != "any":
             raise RuntimeError(
-                f"{plugin_id} {version}: managed artifacts need a concrete os")
+                f"{plugin_id} {version}: arch=any with concrete os is rejected")
+        if cur_mode == "managed" and (os_val == "any" or arch_val == "any"):
+            raise RuntimeError(
+                f"{plugin_id} {version}: managed artifacts need a concrete os/arch")
+        if (os_val == "any" or arch_val == "any") and cur_mode != "external":
+            raise RuntimeError(
+                f"{plugin_id} {version}: any/any artifacts are allowed only for external")
+        range_problems = rules.check_artifact_range(
+            decl.get("min_service_version"),
+            decl.get("max_service_version"),
+            info.get("compatibility") or {},
+            has_transport=info.get("transport") is not None,
+            label=f"{fname} ",
+        )
+        if range_problems:
+            raise RuntimeError(f"{plugin_id} {version}: " + "; ".join(range_problems))
         assets.append({
-            "file": decl["file"],
+            "file": fname,
             "asset_id": asset["id"],
             "download_url": asset["browser_download_url"],
             "sha256": hashlib.sha256(zip_bytes).hexdigest(),
             "size": len(zip_bytes),
-            "os": decl["os"], "arch": decl["arch"],
+            "os": os_val, "arch": arch_val,
             "min_service_version": decl.get("min_service_version"),
             "max_service_version": decl.get("max_service_version"),
         })
@@ -760,6 +835,20 @@ def _discover_release(
         raise RuntimeError(
             f"{plugin_id} {version}: inconsistent manifest mode across assets ({details})"
         )
+    if asset_infos:
+        base_name, base_info = asset_infos[0]
+        for other_name, other_info in asset_infos[1:]:
+            for key in (
+                "id", "type", "version", "mode", "schema_version",
+                "protocol_version", "name", "storage_type",
+                "storage_protocol_version", "transport", "icon_sha256",
+            ):
+                if base_info.get(key) != other_info.get(key):
+                    raise RuntimeError(
+                        f"{plugin_id} {version}: inconsistent manifest {key} across "
+                        f"assets ({base_name}={base_info.get(key)!r}, "
+                        f"{other_name}={other_info.get(key)!r})"
+                    )
     mode = asset_modes[0][1] if asset_modes else None
     entry = {
         "version": version, "tag": tag, "mode": mode,
@@ -768,11 +857,22 @@ def _discover_release(
         "prerelease": bool(rel.get("prerelease")),
         "assets": assets,
     }
+    if asset_infos and asset_infos[0][1].get("type") == "Storage":
+        first_info = asset_infos[0][1]
+        entry["storage_type"] = first_info.get("storage_type")
+        entry["storage_protocol_version"] = first_info.get("storage_protocol_version")
+        entry["transport"] = first_info.get("transport")
     if entry["prerelease"] != prerelease_suffix:
         raise RuntimeError(
             f"{plugin_id} {version}: prerelease suffix does not match "
             f"the Release pre-release flag")
-    summary = (f"NEW {plugin_id} {version} ({tag}, mode={mode}, "
+    storage_summary = (
+        f", storage={entry['storage_type']}, "
+        f"transport={entry['transport']['protocol']}/{entry['transport']['version']}/"
+        f"{entry['transport']['security']}"
+        if entry.get("storage_type") else ""
+    )
+    summary = (f"NEW {plugin_id} {version} ({tag}, mode={mode}{storage_summary}, "
                f"release_id={rel['id']}, "
                + ", ".join(f"{a['file']} sha256={a['sha256'][:12]}… "
                            f"size={a['size']}" for a in assets) + ")")
@@ -1064,6 +1164,14 @@ def _discover_release(
                     f"- Tag: {tag}, commit {entry['commit_sha']}, "
                     f"Release ID {rel['id']}\n"
                     f"- Mode: {mode}\n"
+                    + (
+                        f"- Storage: storage_type={entry['storage_type']}, "
+                        f"storage_protocol_version={entry['storage_protocol_version']}, "
+                        f"transport={entry['transport']['protocol']}/"
+                        f"{entry['transport']['version']}/"
+                        f"{entry['transport']['security']}\n"
+                        if entry.get("storage_type") else ""
+                    )
                     + "".join(
                         f"- Asset: {a['file']}, asset ID {a['asset_id']}, "
                         f"size {a['size']} bytes, SHA-256 {a['sha256']}\n"
