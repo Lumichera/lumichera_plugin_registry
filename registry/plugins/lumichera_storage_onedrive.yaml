@@ -36,4 +36,36 @@ versions:
         arch: amd64
         min_service_version: "1.5.0"
         max_service_version: 
+  - version: "1.1.2"
+    tag: v1.1.2
+    mode: managed
+    commit_sha: "5be152948d9f3567360728b5ed4f5ef21427a064"
+    release_id: 493517991
+    prerelease: false
+    approved: false
+    storage_type: "onedrive"
+    storage_protocol_version: "1"
+    transport:
+      protocol: grpc
+      version: "1"
+      security: mtls
+    assets:
+      - file: windows-amd64-lumichera_storage_onedrive-1.1.2.zip
+        asset_id: 923879904
+        download_url: "https://github.com/Lumichera/lumichera_storage_onedriver/releases/download/v1.1.2/windows-amd64-lumichera_storage_onedrive-1.1.2.zip"
+        sha256: "2f19b536eadf4adac6aa56abb40ee1b4c92a3a9f78f394895c19d91b10cc45a1"
+        size: 5578057
+        os: windows
+        arch: amd64
+        min_service_version: "1.5.0"
+        max_service_version: 
+      - file: linux-amd64-lumichera_storage_onedrive-1.1.2.zip
+        asset_id: 923879910
+        download_url: "https://github.com/Lumichera/lumichera_storage_onedriver/releases/download/v1.1.2/linux-amd64-lumichera_storage_onedrive-1.1.2.zip"
+        sha256: "c36c83d7648859a588ff0f81fdf593b7a0e40ba06e01d6023365a4a1a9c42742"
+        size: 5435175
+        os: linux
+        arch: amd64
+        min_service_version: "1.5.0"
+        max_service_version: 
 revocations: []
