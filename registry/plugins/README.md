@@ -81,9 +81,9 @@ revocations: []
 - 同一版本同一 (os, arch) 的宿主兼容闭区间不得交叠（含相接端点）。非空边界必须是严格字符串 SemVer（禁止 `v` 前缀、`+build`、首尾空白），且 `min <= max`。
 - `file`、`download_url`、`size`、`asset_id`、`os`、`arch` 等字段严格校验类型与格式；`any/any` 仅允许 external；`os=any` 必须搭配 `arch=any`。
 - external 版本不得声明 `storage_type`、`storage_protocol_version`、`transport`；旧字段 `storage_drivers` 一律拒绝。
-- 历史已批准版本 `example-plugin` 1.0.0 为 `managed` + `FaceDetect`，由 `scripts/registry_rules.py` 的精确指纹豁免保留、不追溯；不可修改其字段（修改指纹即失效）。新版本请迁移到合法组合（推荐 Storage managed 或 external）。
+- 历史已批准版本 `example-plugin` 1.0.0 为 `managed` + `FaceDetect`，由 `scripts/registry_rules.py` 的精确指纹豁免仅作历史归档保留、不追溯；不可修改其字段（修改指纹即失效）。因服务端要求同一 `plugin_id` 下全部版本的 `mode` 一致，不再沿用 `example-plugin` 发布新版本；新示例插件请使用新的 `plugin_id` 并遵循合法组合（`Storage` + `managed` 或其余公开类型 + `external`）。
 - `lumichera_plugin_imgtext_to_vector` 1.0.0 为已批准 external 版本；其候选制品/兼容范围记录保持不变，变更须发新版本。
-- `release-assets.json`（V1）：顶层 `{schema_version: 1, artifacts: [...]}`；每条 `file`/`os`/`arch` 与区间字段。区间优先采用新版 `min_service_version`/`max_service_version`，缺省回退旧 `min_nas_version`/`max_nas_version`；空字符串/省略 = 无界，非空必须为严格 SemVer 字符串（禁止 `null`）。旧顶层数组格式在 `fetch_candidate_assets.py` 中被翻译为 V1（仅旧数组格式，已是 V1 对象的不改写）。
+- `release-assets.json`（V1）：顶层 `{schema_version: 1, artifacts: [...]}`；每条 `file`/`os`/`arch` 与区间字段使用新版 `min_service_version`/`max_service_version`；空字符串/省略 = 无界，非空必须为严格 SemVer 字符串（禁止 `null`）。`fetch_candidate_assets.py` 已移除旧顶层数组与 `min/max_nas_version` 翻译兼容层，候选发布须直接提供标准 V1 对象清单。
 - 获批预发布版只供 服务端 显式选版，不作为默认版本。
 
 ## 撤销规则格式

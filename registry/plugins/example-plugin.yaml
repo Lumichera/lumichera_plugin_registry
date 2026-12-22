@@ -1,8 +1,10 @@
 # 试点示例插件登记（linux/amd64）
 # 历史说明：1.0.0 为已批准的 managed + FaceDetect 组合；最新宿主已不再支持
-# 非 Storage 类型声明 managed（ErrManagedNonStorage）。该版本按 scripts/registry_rules.py
-# 中的精确指纹豁免保留，不追溯撤销/重发；请勿修改本文件任何字段值，否则豁免失效。
-# 新版本应迁移为合法组合（Storage + managed 或 external 类型 + external）。
+# 非 Storage 类型声明 managed（ErrManagedNonStorage），且服务端要求同一
+# plugin_id 下全部版本的 mode 一致。该版本按 scripts/registry_rules.py
+# 中的精确指纹豁免仅作历史归档保留，不再沿用 example-plugin 发布新版本；
+# 请勿修改 1.0.0 任何字段值，否则豁免失效。新示例插件应使用新的 plugin_id
+# 并遵循合法组合（Storage + managed 或其余公开类型 + external）。
 plugin_id: example-plugin
 repo: Lumichera/example-plugin
 schema_version: 1
@@ -29,8 +31,8 @@ versions:
         max_service_version:   # 空 = 无界（字段必须显式声明）
 
 # 撤销规则（格式见 registry/plugins/README.md）；无规则时为空列表
-revocations:
-  - id: "rev-drill-001"          # 演练规则，唯一 ID；解除时列入顶层 revocation_releases
-    scope: version               # 只针对版本范围，不影响后续 1.0.1
-    version_range: ">=1.0.0,<1.0.1"
-    reason: "撤销演练测试规则：验证撤销的审批、签名交付、服务端阻断与重启持久化，演练完成后显式解除"
+revocations: []
+
+# 已显式解除的撤销规则 ID（同一 PR 中与 revocations 移出、revocations_revision 递增配套提交）
+revocation_releases:
+  - "rev-drill-001"

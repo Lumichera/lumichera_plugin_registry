@@ -208,6 +208,8 @@ class _TufTestHarness:
         revocations: Path,
         output_dir: Path,
         icons_dir: Path | None = None,
+        verifications: Path | None = None,
+        published_at: str = "2026-12-07T06:00:00Z",
     ) -> dict:
         env = dict(os.environ)
         env["PYTHONPATH"] = str(self.control_dir)
@@ -226,10 +228,12 @@ class _TufTestHarness:
             "--registry-repo",
             "https://github.com/Lumichera/lumichera_plugin_registry",
             "--published-at",
-            "2026-12-07T06:00:00Z",
+            published_at,
         ]
         if icons_dir and icons_dir.is_dir():
             cmd += ["--icons-dir", str(icons_dir)]
+        if verifications and verifications.exists():
+            cmd += ["--verifications", str(verifications)]
         proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", env=env)
         if proc.returncode != 0:
             raise AssertionError(f"build-panel 失败:\n{proc.stdout}\n{proc.stderr}")
@@ -424,6 +428,7 @@ class PanelAndTufIntegrationTests(unittest.TestCase):
         include_revocation: bool,
         icon_bytes: bytes | None,
         with_panel: bool = True,
+        published_at: str = "2026-12-07T06:00:00Z",
     ) -> dict:
         reg_root = batch_dir / "reg"
         plugins_dir, rev_file, cache_dir = harness.write_registry_fixture(
@@ -448,6 +453,7 @@ class PanelAndTufIntegrationTests(unittest.TestCase):
                 revocations=dist_dir / "targets" / "revocations.json",
                 output_dir=panel_staging,
                 icons_dir=dist_dir / "targets" / "icons",
+                published_at=published_at,
             )
             harness.run_cli(
                 "build-panel-manifest",
@@ -528,6 +534,7 @@ class PanelAndTufIntegrationTests(unittest.TestCase):
         return {
             "dist": dist_dir,
             "repo": repo_dir,
+            "plugins_dir": plugins_dir,
             "panel_staging": panel_staging,
             "prev_state": prev_state,
             "prev_cache": prev_cache,
@@ -1490,7 +1497,7 @@ class PanelAndTufIntegrationTests(unittest.TestCase):
                 )
 
         # 核对工作流固定提交、外部检出置于密钥物化前且 persist-credentials: false
-        pinned_panel_sha = "6e284a97f2f67c1284c8c25837d68218c312c772"
+        pinned_control_sha = "34221bda67cca3add57b5dafe0b6e2ca7d696b0d"
         for wf_name in ("sign-publish.yml", "renew.yml"):
             wf_path = REPO_ROOT / ".github" / "workflows" / wf_name
             wf = yaml.safe_load(wf_path.read_text(encoding="utf-8"))
@@ -1511,10 +1518,10 @@ class PanelAndTufIntegrationTests(unittest.TestCase):
                 f"{wf_name}: 外部控制仓库检出必须置于密钥物化之前",
             )
             with_cfg = steps[checkout_idx]["with"]
-            self.assertEqual(with_cfg["ref"], pinned_panel_sha)
+            self.assertEqual(with_cfg["ref"], pinned_control_sha)
             self.assertIs(with_cfg.get("persist-credentials"), False)
 
-        # validate.yml 保持其独立固定提交
+        # validate.yml 已与面板/签名/续签工作流统一至同一固定提交
         val_wf = yaml.safe_load(
             (REPO_ROOT / ".github" / "workflows" / "validate.yml").read_text(encoding="utf-8")
         )
@@ -1523,7 +1530,8 @@ class PanelAndTufIntegrationTests(unittest.TestCase):
             for s in val_wf["jobs"]["validate"]["steps"]
             if (s.get("with") or {}).get("repository") == "Lumichera/lumichera_plugins_control"
         )
-        self.assertEqual(val_checkout["with"]["ref"], "f184c714dce066ed17e25cf228d56a647249cd3a")
+        self.assertEqual(val_checkout["with"]["ref"], pinned_control_sha)
+        self.assertIs(val_checkout["with"].get("persist-credentials"), False)
 
         # panel-ci.yml 为只读权限且固定提交一致
         ci_wf = yaml.safe_load(
@@ -1535,7 +1543,7 @@ class PanelAndTufIntegrationTests(unittest.TestCase):
             for s in ci_wf["jobs"]["panel-tuf-tests"]["steps"]
             if (s.get("with") or {}).get("repository") == "Lumichera/lumichera_plugins_control"
         )
-        self.assertEqual(ci_checkout["with"]["ref"], pinned_panel_sha)
+        self.assertEqual(ci_checkout["with"]["ref"], pinned_control_sha)
         self.assertIs(ci_checkout["with"].get("persist-credentials"), False)
 
         # renew.yml 与 sign-publish.yml 必须显式传递 --expected-prev-mode
@@ -2960,6 +2968,740 @@ class PanelAndTufIntegrationTests(unittest.TestCase):
                     "--require-root-unchanged",
                     expect_ok=False,
                 )
+            finally:
+                server.close()
+
+    def test_12_interrupted_deployment_and_persist_approved_recovery(self):
+        """覆盖部署中断恢复全路径：发布/续签部署前中断重跑、部署后 persist_approved_only 回写恢复及工作流 attempt 保护契约。"""
+        with tempfile.TemporaryDirectory() as td:
+            work = Path(td)
+            harness = _TufTestHarness(work, self.control_dir)
+            empty_dir = work / "empty"
+            empty_dir.mkdir()
+            server = _MutableStaticServer(empty_dir)
+            try:
+                png1 = _make_valid_png(32, 32, (0x10, 0x90, 0xD0, 0xFF))
+                png2 = _make_valid_png(48, 48, (0xE0, 0x40, 0x30, 0xFF))
+
+                # 1. 基线批次 1 上线
+                b1 = self._build_publish_batch(
+                    harness,
+                    work / "b1",
+                    base_url=server.base_url,
+                    bootstrap=True,
+                    catalog_revision=1,
+                    revocations_revision=1,
+                    include_revocation=False,
+                    icon_bytes=png1,
+                    published_at="2026-12-22T00:00:00Z",
+                )
+                server.set_root(b1["dist"])
+
+                # 2. 模拟 Sign and publish 在 deploy 前中断：b2_aborted 已签名组装，但未切换线上站点
+                b2_aborted = self._build_publish_batch(
+                    harness,
+                    work / "b2-aborted",
+                    base_url=server.base_url,
+                    bootstrap=False,
+                    catalog_revision=2,
+                    revocations_revision=2,
+                    include_revocation=True,
+                    icon_bytes=png2,
+                    published_at="2026-12-22T01:00:00Z",
+                )
+                # 线上仍停留在批次 1，按中断批次 expected 验签必须失败
+                harness.run_cli(
+                    "verify",
+                    "--base-url",
+                    server.base_url,
+                    "--root",
+                    str(harness.root_json),
+                    "--prev-state",
+                    str(b2_aborted["prev_state"]),
+                    "--expected-prev-mode",
+                    "fetched",
+                    "--prev-metadata-dir",
+                    str(b2_aborted["prev_cache"]),
+                    "--expected-state",
+                    str(b2_aborted["expected"]),
+                    "--require-targets-bump",
+                    "--require-snapshot-bump",
+                    "--panel-mode",
+                    "required",
+                    "--control-dir",
+                    str(self.control_dir),
+                    expect_ok=False,
+                )
+
+                # 3. 从 main 发起新的 Sign and publish 运行重新拉取线上基线、签名并部署，新/旧缓存客户端均应通过
+                b2_recovered = self._build_publish_batch(
+                    harness,
+                    work / "b2-recovered",
+                    base_url=server.base_url,
+                    bootstrap=False,
+                    catalog_revision=2,
+                    revocations_revision=2,
+                    include_revocation=True,
+                    icon_bytes=png2,
+                    published_at="2026-12-22T01:05:00Z",
+                )
+                server.set_root(b2_recovered["dist"])
+                harness.run_cli(
+                    "verify",
+                    "--base-url",
+                    server.base_url,
+                    "--root",
+                    str(harness.root_json),
+                    "--prev-state",
+                    str(b2_recovered["prev_state"]),
+                    "--expected-prev-mode",
+                    "fetched",
+                    "--prev-metadata-dir",
+                    str(b2_recovered["prev_cache"]),
+                    "--expected-state",
+                    str(b2_recovered["expected"]),
+                    "--require-targets-bump",
+                    "--require-snapshot-bump",
+                    "--panel-mode",
+                    "required",
+                    "--control-dir",
+                    str(self.control_dir),
+                )
+                # 已废弃批次 b2_aborted 的 expected 状态与新部署批次面板清单摘要不同，必须被精确拦截
+                harness.run_cli(
+                    "verify",
+                    "--base-url",
+                    server.base_url,
+                    "--root",
+                    str(harness.root_json),
+                    "--prev-state",
+                    str(b2_aborted["prev_state"]),
+                    "--expected-prev-mode",
+                    "fetched",
+                    "--prev-metadata-dir",
+                    str(b2_aborted["prev_cache"]),
+                    "--expected-state",
+                    str(b2_aborted["expected"]),
+                    "--require-targets-bump",
+                    "--require-snapshot-bump",
+                    "--panel-mode",
+                    "required",
+                    "--control-dir",
+                    str(self.control_dir),
+                    expect_ok=False,
+                )
+
+                # 4. 模拟 Renew online roles 在 deploy 前中断后重跑恢复
+                def _prepare_renew(rdir: Path) -> Path:
+                    rrepo = rdir / "tufrepo"
+                    harness.copy_online_keys(rrepo, roles=("snapshot", "timestamp"))
+                    harness.run_cli(
+                        "fetch",
+                        "--base-url",
+                        server.base_url,
+                        "--repo-dir",
+                        str(rrepo),
+                        "--trusted-root",
+                        str(harness.root_json),
+                        "--allow-expired-recovery",
+                        "--state-out",
+                        str(rdir / "prev.json"),
+                        "--client-cache-dir",
+                        str(rdir / "prev-cache"),
+                    )
+                    harness.run_cli(
+                        "preserve-panel",
+                        "--base-url",
+                        server.base_url,
+                        "--repo-dir",
+                        str(rrepo),
+                        "--out",
+                        str(rdir / "preserved"),
+                        "--state-out",
+                        str(rdir / "panel-state.json"),
+                        "--trusted-root",
+                        str(harness.root_json),
+                        "--allow-expired-recovery",
+                        "--control-dir",
+                        str(self.control_dir),
+                    )
+                    harness.resign_online_and_commit(rrepo, renew_snapshot=False)
+                    harness.run_cli(
+                        "assemble",
+                        "--repo-dir",
+                        str(rrepo),
+                        "--dist",
+                        str(rdir / "dist"),
+                        "--panel-dir",
+                        str(rdir / "preserved"),
+                        "--control-dir",
+                        str(self.control_dir),
+                    )
+                    harness.run_cli(
+                        "check-publish",
+                        "--repo-dir",
+                        str(rrepo),
+                        "--prev-state",
+                        str(rdir / "prev.json"),
+                        "--expected-prev-mode",
+                        "fetched",
+                        "--require-root-unchanged",
+                        "--require-targets-unchanged",
+                        "--require-snapshot-unchanged",
+                        "--panel-dir",
+                        str(rdir / "dist"),
+                        "--control-dir",
+                        str(self.control_dir),
+                        "--require-nojekyll",
+                        "--trusted-root",
+                        str(harness.root_json),
+                        "--expected-out",
+                        str(rdir / "expected.json"),
+                    )
+                    return rdir
+
+                r_aborted = _prepare_renew(work / "renew-aborted")
+                # 未部署时，续签验收失败；随后重新发起续签运行并部署应恢复成功
+                harness.run_cli(
+                    "verify",
+                    "--base-url",
+                    server.base_url,
+                    "--root",
+                    str(harness.root_json),
+                    "--prev-state",
+                    str(r_aborted / "prev.json"),
+                    "--expected-prev-mode",
+                    "fetched",
+                    "--prev-metadata-dir",
+                    str(r_aborted / "prev-cache"),
+                    "--expected-state",
+                    str(r_aborted / "expected.json"),
+                    "--require-root-unchanged",
+                    "--require-targets-unchanged",
+                    "--require-snapshot-unchanged",
+                    "--panel-mode",
+                    "required",
+                    "--control-dir",
+                    str(self.control_dir),
+                    expect_ok=False,
+                )
+
+                r_recovered = _prepare_renew(work / "renew-recovered")
+                server.set_root(r_recovered / "dist")
+                harness.run_cli(
+                    "verify",
+                    "--base-url",
+                    server.base_url,
+                    "--root",
+                    str(harness.root_json),
+                    "--prev-state",
+                    str(r_recovered / "prev.json"),
+                    "--expected-prev-mode",
+                    "fetched",
+                    "--prev-metadata-dir",
+                    str(r_recovered / "prev-cache"),
+                    "--expected-state",
+                    str(r_recovered / "expected.json"),
+                    "--require-root-unchanged",
+                    "--require-targets-unchanged",
+                    "--require-snapshot-unchanged",
+                    "--panel-mode",
+                    "required",
+                    "--control-dir",
+                    str(self.control_dir),
+                )
+
+                # 5. 模拟 deploy 已成功但 approved 回写 PR 中断：通过 persist_approved_only 路径恢复
+                pending_reg = work / "pending-reg"
+                shutil.copytree(b2_recovered["plugins_dir"], pending_reg)
+                demo_yaml = pending_reg / "demo_with_icon.yaml"
+                demo_doc = yaml.safe_load(demo_yaml.read_text(encoding="utf-8"))
+                demo_doc["versions"][0]["approved"] = False
+                unpublished_v = json.loads(json.dumps(demo_doc["versions"][0]))
+                unpublished_v["version"] = "2.0.0"
+                unpublished_v["tag"] = "v2.0.0"
+                unpublished_v["approved"] = False
+                demo_doc["versions"].append(unpublished_v)
+                demo_yaml.write_text(
+                    yaml.safe_dump(demo_doc, allow_unicode=True, sort_keys=False),
+                    encoding="utf-8",
+                )
+
+                live_catalog = work / "live-catalog.json"
+                harness.run_cli(
+                    "verify",
+                    "--base-url",
+                    server.base_url,
+                    "--root",
+                    str(harness.root_json),
+                    "--dump-catalog",
+                    str(live_catalog),
+                )
+                flip_proc = harness.run_cli(
+                    "flip-approved",
+                    "--registry-dir",
+                    str(pending_reg),
+                    "--verified-catalog",
+                    str(live_catalog),
+                )
+                flip_out = json.loads(flip_proc.stdout)
+                self.assertEqual(
+                    [Path(p).name for p in flip_out["flipped_files"]],
+                    ["demo_with_icon.yaml"],
+                )
+                after_doc = yaml.safe_load(demo_yaml.read_text(encoding="utf-8"))
+                by_ver = {v["version"]: v["approved"] for v in after_doc["versions"]}
+                self.assertIs(by_ver["1.0.0"], True)
+                self.assertIs(by_ver["2.0.0"], False)
+                # 再次执行应保持幂等
+                flip_proc2 = harness.run_cli(
+                    "flip-approved",
+                    "--registry-dir",
+                    str(pending_reg),
+                    "--verified-catalog",
+                    str(live_catalog),
+                )
+                self.assertEqual(json.loads(flip_proc2.stdout)["flipped_files"], [])
+            finally:
+                server.close()
+
+        # 6. 核对工作流部署中断保护与恢复契约
+        for wf_name, sign_job in (("sign-publish.yml", "sign-publish"), ("renew.yml", "renew")):
+            wf_path = REPO_ROOT / ".github" / "workflows" / wf_name
+            wf_text = wf_path.read_text(encoding="utf-8")
+            wf = yaml.safe_load(wf_text)
+            self.assertEqual(
+                wf["concurrency"],
+                {"group": "pages", "cancel-in-progress": False},
+                f"{wf_name}: 必须串行且禁止取消进行中的部署",
+            )
+            self.assertEqual(
+                wf["jobs"][sign_job]["outputs"]["upload_attempt"],
+                "${{ github.run_attempt }}",
+            )
+            deploy_steps = wf["jobs"]["deploy"]["steps"]
+            self.assertTrue(
+                any(
+                    f"github.run_attempt != needs.{sign_job}.outputs.upload_attempt"
+                    in str(s.get("if", ""))
+                    for s in deploy_steps
+                ),
+                f"{wf_name}: deploy 作业必须阻止跨 attempt 复用旧产物",
+            )
+            self.assertIn("artifact_name: github-pages-${{ github.run_attempt }}", wf_text)
+
+        pub_text = (REPO_ROOT / ".github" / "workflows" / "sign-publish.yml").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("persist_approved_only", pub_text)
+        self.assertIn("--dump-catalog /tmp/live-catalog.json", pub_text)
+        self.assertIn("flip-approved --verified-catalog /tmp/live-catalog.json", pub_text)
+
+    def test_13_storage_plugin_verify_release_publish_panel_and_sync_preview(self):
+        """端到端回归：Storage 托管插件经控制侧 verify-release（v3 + 公开摘要）→
+        build_catalog → build-panel（含新旧公开验包摘要兼容）→ TUF 签名发布 →
+        线上验签 → sync-preview 全链路通过。"""
+        with tempfile.TemporaryDirectory(prefix="lumichera-tuf-t13-") as td:
+            work = Path(td)
+            harness = _TufTestHarness(work / "harness", self.control_dir)
+            icon_png = _make_valid_png(16, 16, (0x10, 0xA0, 0x60, 0xFF))
+            schema_bytes = (
+                json.dumps(
+                    {
+                        "schema_version": 1,
+                        "driver_type": "s3",
+                        "auth_mode": "static",
+                        "location_contract_version": 1,
+                        "location_guards": [],
+                        "root": {"supported": True, "required": False},
+                        "groups": [],
+                        "fields": [],
+                    },
+                    ensure_ascii=False,
+                    indent=2,
+                )
+                + "\n"
+            ).encode("utf-8")
+
+            # 1. 构造合规 Storage ZIP（含可执行位、config.schema.json、合规 PNG 图标）
+            storage_manifest = {
+                "schema_version": 1,
+                "id": "acme_storage",
+                "kind": "expand",
+                "name": "Acme Storage",
+                "type": "Storage",
+                "version": "1.0.0",
+                "mode": "managed",
+                "protocol_version": "1",
+                "storage_type": "s3",
+                "storage_protocol_version": "1",
+                "transport": {
+                    "protocol": "grpc",
+                    "version": "1",
+                    "security": "mtls",
+                },
+                "compatibility": {"min_service_version": "1.5.0"},
+                "runtime": {
+                    "env_type": "binary",
+                    "command": "bin/acme-storage",
+                    "args": ["--bootstrap-stdin", "--port", "${PORT}"],
+                    "auto_start": True,
+                    "check_args": ["--check"],
+                    "required_files": ["bin/acme-storage", "config.schema.json"],
+                },
+                "config_schema": "config.schema.json",
+                "icon": "icon.png",
+            }
+            s_buf = io.BytesIO()
+            with zipfile.ZipFile(s_buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+                zf.writestr("manifest.json", json.dumps(storage_manifest, ensure_ascii=False))
+                zf.writestr("config.schema.json", schema_bytes)
+                zf.writestr("icon.png", icon_png)
+                bin_info = zipfile.ZipInfo("bin/acme-storage")
+                bin_info.create_system = 3  # Unix
+                bin_info.external_attr = 0o100755 << 16
+                zf.writestr(bin_info, b"#!/bin/sh\necho ok\n")
+            storage_zip = s_buf.getvalue()
+            storage_sha = hashlib.sha256(storage_zip).hexdigest()
+            storage_fname = "acme_storage-1.0.0-linux-amd64.zip"
+
+            # 2. 写入登记与验证目录，包含 Storage 与 External 混合目录
+            reg_root = work / "reg"
+            plugins_dir, rev_file, cache_dir = harness.write_registry_fixture(
+                reg_root,
+                catalog_revision=1,
+                revocations_revision=1,
+                include_revocation=False,
+                icon_bytes=icon_png,
+                extra_plugin_no_icon=False,
+            )
+            s_vdir = cache_dir / "acme_storage" / "1.0.0"
+            s_vdir.mkdir(parents=True, exist_ok=True)
+            (s_vdir / storage_fname).write_bytes(storage_zip)
+            s_ra_path = s_vdir / "release-assets.json"
+            s_ra_path.write_text(
+                json.dumps(
+                    {
+                        "schema_version": 1,
+                        "artifacts": [
+                            {
+                                "file": storage_fname,
+                                "os": "linux",
+                                "arch": "amd64",
+                                "min_service_version": "1.5.0",
+                                "max_service_version": "",
+                            }
+                        ],
+                    },
+                    ensure_ascii=False,
+                    indent=2,
+                ),
+                encoding="utf-8",
+            )
+            s_reg_path = plugins_dir / "acme_storage.yaml"
+            s_reg_doc = {
+                "plugin_id": "acme_storage",
+                "repo": "Lumichera/acme_storage",
+                "schema_version": 1,
+                "type": "Storage",
+                "name": "Acme Storage",
+                "versions": [
+                    {
+                        "version": "1.0.0",
+                        "tag": "v1.0.0",
+                        "mode": "managed",
+                        "commit_sha": "c" * 40,
+                        "release_id": 10003,
+                        "prerelease": False,
+                        "approved": True,
+                        "storage_type": "s3",
+                        "storage_protocol_version": "1",
+                        "transport": {
+                            "protocol": "grpc",
+                            "version": "1",
+                            "security": "mtls",
+                        },
+                        "assets": [
+                            {
+                                "file": storage_fname,
+                                "asset_id": 20003,
+                                "download_url": f"https://github.com/Lumichera/acme_storage/releases/download/v1.0.0/{storage_fname}",
+                                "sha256": storage_sha,
+                                "size": len(storage_zip),
+                                "os": "linux",
+                                "arch": "amd64",
+                                "min_service_version": "1.5.0",
+                                "max_service_version": "",
+                            }
+                        ],
+                    }
+                ],
+                "revocations": [],
+            }
+            s_reg_path.write_text(
+                yaml.safe_dump(s_reg_doc, allow_unicode=True, sort_keys=False),
+                encoding="utf-8",
+            )
+
+            # 3. 登记侧脚本校验（check_registration / verify_release / verify_package）
+            env = dict(os.environ)
+            env["PYTHONPATH"] = str(self.control_dir)
+            env["PYTHONUTF8"] = "1"
+            for cmd in (
+                [sys.executable, str(SCRIPTS_DIR / "check_registration.py"), str(s_reg_path)],
+                [sys.executable, str(SCRIPTS_DIR / "verify_release.py"), str(s_reg_path), str(s_vdir), "--version", "1.0.0"],
+                [sys.executable, str(SCRIPTS_DIR / "verify_package.py"), str(s_reg_path), str(s_vdir), "--version", "1.0.0"],
+            ):
+                p = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", env=env)
+                self.assertEqual(p.returncode, 0, f"{cmd} 失败:\n{p.stdout}\n{p.stderr}")
+
+            # 4. 控制侧 verify-release 生成完整报告与公开摘要（lumichera-verification-public/1，含 Storage 字段）
+            verifications_dir = work / "verifications"
+            verifications_dir.mkdir(parents=True, exist_ok=True)
+            pub_storage_path = verifications_dir / "acme_storage-1.0.0.public.json"
+            vr_proc = subprocess.run(
+                [
+                    sys.executable,
+                    "-m",
+                    "app.cli",
+                    "verify-release",
+                    "--plugin-id",
+                    "acme_storage",
+                    "--release-assets",
+                    str(s_ra_path),
+                    "--assets-dir",
+                    str(s_vdir),
+                    "--tag",
+                    "v1.0.0",
+                    "--expected-version",
+                    "1.0.0",
+                    "--expected-type",
+                    "Storage",
+                    "--expected-mode",
+                    "managed",
+                    "--repo",
+                    "Lumichera/acme_storage",
+                    "--commit-sha",
+                    "c" * 40,
+                    "--release-id",
+                    "10003",
+                    "--no-prerelease",
+                    "--public-output",
+                    str(pub_storage_path),
+                    "--quiet",
+                ],
+                cwd=str(self.control_dir),
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                env=env,
+            )
+            self.assertEqual(vr_proc.returncode, 0, vr_proc.stdout + vr_proc.stderr)
+            pub_storage = json.loads(pub_storage_path.read_text(encoding="utf-8"))
+            self.assertEqual(pub_storage["format"], "lumichera-verification-public/1")
+            self.assertEqual(pub_storage["rule_version"], "v3")
+            self.assertEqual(pub_storage["storage_type"], "s3")
+            self.assertEqual(pub_storage["storage_protocol_version"], "1")
+            self.assertEqual(
+                pub_storage["transport"],
+                {"protocol": "grpc", "version": "1", "security": "mtls"},
+            )
+
+            # 同目录附带一份旧版（无 Storage 字段、rule_version=v2）的 external 公开摘要，验证新旧摘要共存兼容
+            ext_doc = yaml.safe_load((plugins_dir / "demo_with_icon.yaml").read_text(encoding="utf-8"))
+            ext_asset = ext_doc["versions"][0]["assets"][0]
+            pub_legacy_path = verifications_dir / "demo_with_icon-1.0.0.public.json"
+            pub_legacy_path.write_text(
+                json.dumps(
+                    {
+                        "format": "lumichera-verification-public/1",
+                        "schema_version": 1,
+                        "rule_version": "v2",
+                        "ok": True,
+                        "checked_at": "2026-12-22T08:00:00Z",
+                        "plugin_id": "demo_with_icon",
+                        "version": "1.0.0",
+                        "tag": "v1.0.0",
+                        "channel": "stable",
+                        "prerelease": False,
+                        "type": "ImageTextToVector",
+                        "mode": "external",
+                        "name": "带图标演示插件",
+                        "protocol_version": "1",
+                        "release": {
+                            "repo": "Lumichera/demo_with_icon",
+                            "commit_sha": "a" * 40,
+                            "release_id": 10001,
+                            "tag": "v1.0.0",
+                        },
+                        "artifacts": [
+                            {
+                                "file": ext_asset["file"],
+                                "os": "any",
+                                "arch": "any",
+                                "file_size": ext_asset["size"],
+                                "sha256": ext_asset["sha256"],
+                                "asset_id": ext_asset["asset_id"],
+                                "download_url": ext_asset["download_url"],
+                                "min_service_version": "",
+                                "max_service_version": "",
+                                "ok": True,
+                                "warning_count": 0,
+                                "error_count": 0,
+                            }
+                        ],
+                        "warning_count": 0,
+                        "error_count": 0,
+                    },
+                    ensure_ascii=False,
+                    indent=2,
+                ),
+                encoding="utf-8",
+            )
+
+            # 5. build_catalog + build-panel（消费 Storage + legacy 公开验包摘要）+ TUF 签名发布 + 线上验签 + sync-preview
+            dist_dir = work / "dist"
+            build_catalog.build_catalog(
+                registry_dir=str(plugins_dir),
+                revision_file=str(rev_file),
+                out_dir=str(dist_dir),
+                verified_assets_dir=str(cache_dir),
+                no_download=True,
+            )
+            cat_doc = json.loads((dist_dir / "targets" / "catalog.json").read_text(encoding="utf-8"))
+            by_id = {p["plugin_id"]: p for p in cat_doc["plugins"]}
+            self.assertIn("acme_storage", by_id)
+            sv = by_id["acme_storage"]["versions"][0]
+            self.assertEqual(sv["storage_type"], "s3")
+            self.assertEqual(sv["storage_protocol_version"], "1")
+            self.assertEqual(sv["transport"], {"protocol": "grpc", "version": "1", "security": "mtls"})
+
+            panel_staging = work / "panel-staging"
+            harness.run_build_panel(
+                catalog=dist_dir / "targets" / "catalog.json",
+                revocations=dist_dir / "targets" / "revocations.json",
+                output_dir=panel_staging,
+                icons_dir=dist_dir / "targets" / "icons",
+                verifications=verifications_dir,
+                published_at="2026-12-22T08:00:00Z",
+            )
+            harness.run_cli(
+                "build-panel-manifest",
+                "--panel-dir",
+                str(panel_staging),
+                "--catalog",
+                str(dist_dir / "targets" / "catalog.json"),
+                "--revocations",
+                str(dist_dir / "targets" / "revocations.json"),
+                "--legacy-panel",
+                str(dist_dir / "panel.json"),
+                "--control-dir",
+                str(self.control_dir),
+                "--out",
+                str(dist_dir / "targets" / "panel-manifest.json"),
+            )
+
+            empty_site = work / "empty-site"
+            empty_site.mkdir()
+            server = _MutableStaticServer(empty_site)
+            try:
+                repo_dir = work / "tufrepo"
+                prev_state = work / "prev-state.json"
+                expected_out = work / "expected.json"
+                harness.copy_online_keys(repo_dir)
+                harness.run_cli(
+                    "fetch",
+                    "--base-url",
+                    server.base_url,
+                    "--repo-dir",
+                    str(repo_dir),
+                    "--state-out",
+                    str(prev_state),
+                    "--bootstrap-root",
+                    str(harness.root_json),
+                )
+                harness.sign_targets_and_commit(repo_dir, dist_dir / "targets")
+                harness.run_cli(
+                    "check-publish",
+                    "--repo-dir",
+                    str(repo_dir),
+                    "--prev-state",
+                    str(prev_state),
+                    "--expected-prev-mode",
+                    "bootstrap",
+                    "--require-targets-bump",
+                    "--require-snapshot-bump",
+                    "--catalog",
+                    str(dist_dir / "targets" / "catalog.json"),
+                    "--revocations",
+                    str(dist_dir / "targets" / "revocations.json"),
+                    "--panel-dir",
+                    str(panel_staging),
+                    "--legacy-panel",
+                    str(dist_dir / "panel.json"),
+                    "--control-dir",
+                    str(self.control_dir),
+                    "--trusted-root",
+                    str(harness.root_json),
+                    "--expected-out",
+                    str(expected_out),
+                )
+                harness.run_cli(
+                    "assemble",
+                    "--repo-dir",
+                    str(repo_dir),
+                    "--dist",
+                    str(dist_dir),
+                    "--panel-dir",
+                    str(panel_staging),
+                    "--control-dir",
+                    str(self.control_dir),
+                )
+                server.set_root(dist_dir)
+                harness.run_cli(
+                    "verify",
+                    "--base-url",
+                    server.base_url,
+                    "--root",
+                    str(harness.root_json),
+                    "--prev-state",
+                    str(prev_state),
+                    "--expected-prev-mode",
+                    "bootstrap",
+                    "--expected-state",
+                    str(expected_out),
+                    "--require-targets-bump",
+                    "--require-snapshot-bump",
+                    "--panel-mode",
+                    "required",
+                    "--control-dir",
+                    str(self.control_dir),
+                )
+                sync_proc = subprocess.run(
+                    [
+                        sys.executable,
+                        "-m",
+                        "app.cli",
+                        "sync-preview",
+                        "--registry-url",
+                        server.base_url,
+                        "--root",
+                        str(harness.root_json),
+                        "--cache-dir",
+                        str(work / "sync-preview-cache"),
+                        "--sync-only",
+                        "--json",
+                    ],
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    env=env,
+                )
+                self.assertEqual(sync_proc.returncode, 0, sync_proc.stdout + sync_proc.stderr)
+                sync_doc = json.loads(sync_proc.stdout)
+                self.assertTrue(sync_doc["ok"])
+                self.assertEqual(sync_doc["catalog_revision"], 1)
+                self.assertFalse(sync_doc["used_fallback"])
             finally:
                 server.close()
 

@@ -48,7 +48,16 @@ _SUPPORTED_STORAGE_PROTOCOL_VERSION = "1"
 _TRANSPORT_FIELD_VALUES = (("protocol", "grpc"), ("version", "1"), ("security", "mtls"))
 _TRANSPORT_KEYS = frozenset({"protocol", "version", "security"})
 _CONFIG_SCHEMA_TOP_KEYS = frozenset(
-    {"schema_version", "driver_type", "title", "description", "fields", "groups"}
+    {
+        "schema_version",
+        "driver_type",
+        "auth_mode",
+        "location_contract_version",
+        "location_guards",
+        "root",
+        "groups",
+        "fields",
+    }
 )
 _WINDOWS_PATHEXT = (".com", ".exe", ".bat", ".cmd")
 
@@ -503,8 +512,6 @@ def _empty_health_path(value) -> bool:
         return True
     if isinstance(value, str):
         return value.strip() == ""
-    if isinstance(value, dict):
-        return len(value) == 0
     return False
 
 
@@ -725,10 +732,12 @@ def validate_manifest(
     if is_storage:
         storage_meta = _extract_storage_meta(manifest, problems)
     else:
-        for key in ("storage_type", "storage_protocol_version", "transport", "config_schema"):
+        for key in ("storage_type", "storage_protocol_version", "transport"):
             if key in manifest:
                 problems.append(f"非 Storage 插件不得声明 {key}")
         if mode_ok and raw_mode == "external":
+            if "config_schema" in manifest:
+                problems.append("external 插件不得声明 config_schema")
             runtime_raw = manifest.get("runtime")
             if isinstance(runtime_raw, dict) and "env_type" in runtime_raw:
                 problems.append("external 插件不得声明 runtime.env_type")

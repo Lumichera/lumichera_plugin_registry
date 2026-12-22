@@ -30,7 +30,7 @@ Lumichera 服务端会使用内置信任根校验本仓库发布的目录和撤�
 
 ### 发布包清单与约束
 
-- **清单格式**：新版本 `release-assets.json` 使用 V1 对象格式，顶层包含 `schema_version: 1` 和 `artifacts` 数组。每条记录需填写 `file`、`os`、`arch`、`min_service_version` 和 `max_service_version`（严格 SemVer 字符串，留空或省略表示不限版本）。为兼容旧版本，读取时优先采用新字段，缺失时回退到旧的 `min_nas_version`/`max_nas_version`；目前 `fetch_candidate_assets.py` 仅自动将旧版顶层数组格式转换为 V1 对象。
+- **清单格式**：新版本 `release-assets.json` 必须使用 V1 对象格式，顶层包含 `schema_version: 1` 和 `artifacts` 数组。每条记录需填写 `file`、`os`、`arch`、`min_service_version` 和 `max_service_version`（严格 SemVer 字符串，留空或省略表示不限版本）。`fetch_candidate_assets.py` 已移除旧数组与 `min/max_nas_version` 翻译兼容层，候选发布须提供标准 V1 清单。
 - **类型与平台**：`managed` 模式仅限 `Storage` 插件，且必须指定具体的 `os` 和 `arch`；`FaceDetect`、`ImageTextToVector`、`GeoDetect` 仅限 `external` 模式，可使用 `any/any`（`os=any` 必须搭配 `arch=any`）。
 - **版本区间**：同一版本、同一平台下，兼容的宿主版本区间不能重叠（含边界版本）。
 - **`Storage` 专属要求**：版本配置中须声明 `storage_type`、`storage_protocol_version: "1"` 以及对象格式的 `transport`（`grpc`/`1`/`mtls`）；每个插件包的 `min_service_version` 须 `>= 1.5.0`，且与包内 Manifest 一致。
@@ -39,7 +39,7 @@ Lumichera 服务端会使用内置信任根校验本仓库发布的目录和撤�
 
 - **确认附件校验通过**：合并候选 PR 前，日志必须明确显示 GitHub 附件身份校验（核对 `asset_id` 和 `download_url` 与真实 Release 附件一致）已实际执行并通过；若出现降级或跳过校验的警告，不得批准合并。
 - **历史版本豁免**：已获批的历史版本不追溯修改。`example-plugin` 1.0.0（`FaceDetect` + `managed`）按 `scripts/registry_rules.py` 中的文件指纹豁免保留，`lumichera_plugin_imgtext_to_vector` 1.0.0 保持不变。
-- **控制仓库版本提醒**：当前工作流锁定的控制仓库提交（`validate.yml` 为 `f184c71`，面板/签名/续签为 `6e284a97`）尚未支持 `Storage` 及新字段。相关升级可并行推进，但在首个 `Storage` 插件上线前必须全部完成并通过回归测试（详见[插件开发与调试指南](docs/lumichera-plugin-development-debugging-guide.md)与[Registry 发布与日常运维手册](docs/operations.md)）。
+- **控制仓库固定版本**：工作流（`validate.yml`、`panel-ci.yml`、`sign-publish.yml`、`renew.yml`）已统一锁定至 `lumichera_plugins_control` 提交 `34221bda`，完整支持 `Storage`、`protocol_version: "1"` 与 V1 制品字段及面板构建（详见[插件开发与调试指南](docs/lumichera-plugin-development-debugging-guide.md)与[Registry 发布与日常运维手册](docs/operations.md)）。
 
 ### 自动发现
 

@@ -30,7 +30,7 @@ Browse registered plugins, versions, and revocation records: [Public Plugin Pane
 
 ### Release Manifest and Constraints
 
-- **Manifest format**: New releases use the V1 object format for `release-assets.json`, with top-level `schema_version: 1` and an `artifacts` array. Each entry specifies `file`, `os`, `arch`, `min_service_version`, and `max_service_version` (strict SemVer strings; empty or omitted means unbounded). For backwards compatibility, reads prefer the new fields and fall back to legacy `min_nas_version`/`max_nas_version`; `fetch_candidate_assets.py` currently only converts the legacy top-level array format into a V1 object.
+- **Manifest format**: New releases must use the V1 object format for `release-assets.json`, with top-level `schema_version: 1` and an `artifacts` array. Each entry specifies `file`, `os`, `arch`, `min_service_version`, and `max_service_version` (strict SemVer strings; empty or omitted means unbounded). `fetch_candidate_assets.py` no longer translates legacy top-level arrays or `min/max_nas_version` fields; candidate releases must provide standard V1 manifests.
 - **Types and platforms**: `managed` mode is only allowed for `Storage` plugins and requires concrete `os` and `arch` values; `FaceDetect`, `ImageTextToVector`, and `GeoDetect` are `external` only and may use `any/any` (`os=any` must be paired with `arch=any`).
 - **Host version ranges**: Supported host version ranges for the same version and platform must not overlap (inclusive of endpoints).
 - **`Storage`-specific requirements**: Version entries must also declare `storage_type`, `storage_protocol_version: "1"`, and object-form `transport` (`grpc`/`1`/`mtls`); each package's `min_service_version` must be `>= 1.5.0` and match the embedded manifest.
@@ -39,7 +39,7 @@ Browse registered plugins, versions, and revocation records: [Public Plugin Pane
 
 - **Verify asset checks passed**: Before approving and merging a candidate PR, confirm the logs explicitly show GitHub asset identity verification (`asset_id` and `download_url` against the actual Release assets) ran and passed; do not approve if fallback or skipped-check warnings appear.
 - **Legacy exemptions**: Previously approved versions are not retroactively changed. `example-plugin` 1.0.0 (`FaceDetect` + `managed`) is kept via file-fingerprint exemption in `scripts/registry_rules.py`, and `lumichera_plugin_imgtext_to_vector` 1.0.0 remains unchanged.
-- **Pinned control repo notice**: The control repository commits currently pinned in workflows (`f184c71` in `validate.yml`; `6e284a97` for panel/sign/renew) do not yet support `Storage` or the new fields. Upgrades can proceed in parallel, but all must be completed and pass regression checks before the first `Storage` plugin ships (see the [Development and Debugging Guide (Chinese)](docs/lumichera-plugin-development-debugging-guide.md) and [Registry Operations Guide (Chinese)](docs/operations.md)).
+- **Pinned control repo version**: All workflows (`validate.yml`, `panel-ci.yml`, `sign-publish.yml`, `renew.yml`) are now unified on `lumichera_plugins_control` commit `34221bda`, supporting `Storage`, `protocol_version: "1"`, V1 artifact fields, and full panel builds (see the [Development and Debugging Guide (Chinese)](docs/lumichera-plugin-development-debugging-guide.md) and [Registry Operations Guide (Chinese)](docs/operations.md)).
 
 ### Automated Discovery
 

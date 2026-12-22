@@ -19,7 +19,6 @@ https://github.com/<repo>/releases/download/<tag>/release-assets.json
 失败（防止登记里的 ../../../ 之类文件名逃出下载目录、覆盖工作区
 中随后步骤要执行的脚本）。
 """
-import json
 import os
 import sys
 import urllib.error
@@ -129,37 +128,6 @@ def fetch_registration(path, out_dir, failures, only_version=None):
         os.makedirs(vdir, exist_ok=True)
         with open(ra_dest, "wb") as f:
             f.write(raw)
-        # 旧格式兼容：顶层数组是旧版清单，改写为 V1 对象
-        # {schema_version: 1, artifacts: [...]} 再保存，供下游
-        # lumichera_plugins_control 的 verify-release 使用（它只认 V1
-        # 对象）；本仓库自己的 verify_release.py 两种格式都认，改写无害。
-        # 注意字段名翻译：旧格式用 min/max_service_version，旧版控制侧
-        # 解析器只认 min/max_nas_version——不翻译的话非空宿主区间会
-        # 被当成无界，兼容性检查失真。
-        # 仅旧顶层数组会被翻译；已是 V1 对象的 release-assets.json 保持
-        # 原样。validate.yml 当前固定的控制仓库提交 f184c71 仍只认旧字段名
-        # 且允许缺少 protocol_version，新字段与新校验由本仓库脚本强制补位，
-        # 待控制侧升级后再移除这里的旧字段翻译兼容层。
-        try:
-            parsed = json.loads(raw.decode("utf-8"))
-        except (ValueError, UnicodeDecodeError):
-            parsed = None
-        if isinstance(parsed, list):
-            print(f"WARN {plugin_id} {version}：release-assets.json 为旧版"
-                  f"数组格式，已就地规范化为 V1 对象供验包使用")
-            artifacts = []
-            for rec in parsed:
-                if isinstance(rec, dict):
-                    rec = dict(rec)
-                    for old, new in (("min_service_version", "min_nas_version"),
-                                     ("max_service_version", "max_nas_version")):
-                        if old in rec:
-                            rec.setdefault(new, rec.pop(old))
-                            rec.pop(old, None)
-                artifacts.append(rec)
-            with open(ra_dest, "w", encoding="utf-8") as f:
-                json.dump({"schema_version": 1, "artifacts": artifacts}, f,
-                          ensure_ascii=False, indent=2)
         print(f"OK {plugin_id} {version} release-assets.json：{len(raw)} 字节")
         fetched += 1
     return fetched

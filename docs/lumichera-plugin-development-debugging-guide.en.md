@@ -1035,7 +1035,12 @@ python -m app.cli verify-release --plugin-id acme_imgtext_vector --release-asset
 
    `inspect` validates a single ZIP layout and `manifest.json`; `verify-release` also checks Git tag, version, prerelease flag, `release-assets.json`, and multi-package consistency within the same Release. Both commands require `"protocol_version": "1"` explicitly.
 
-> **Storage publishing prerequisite (currently blocked)**: host support for running managed `Storage` plugins does not mean the official catalog is ready to publish them. When tested on 2026-12-20 against local `lumichera_plugins_control` commit `29c323b`, running `inspect` on a `Storage` ZIP exited with code `1` and explicitly rejected `Storage` (currently only `FaceDetect`, `ImageTextToVector`, and `GeoDetect` are accepted). Unblock condition: upgrade the control tool and publishing workflows to commits supporting `Storage` and the new fields, and complete regression acceptance. Until then, do not mark Storage package validation as passed; once unblocked, run acceptance using the IDs and filenames matching §3.2–§3.3 and §6.1–§6.2 (`--plugin-id acme_storage`, `acme_storage-1.0.0-windows-amd64.zip`).
+> **Storage publishing prerequisite (control tool & workflows unblocked, 2026-12-22)**: `lumichera_plugins_control` commit `34221bda67cca3add57b5dafe0b6e2ca7d696b0d` and all four Registry workflows (`validate.yml`, `panel-ci.yml`, `sign-publish.yml`, `renew.yml`) are now unified and support `Storage`, `protocol_version: "1"`, V1 artifact fields, and full panel builds (superseding the historical 2026-12-20 blocker against `29c323b`). Run static checks on `Storage` packages using the IDs and filenames matching §3.2–§3.3 and §6.1–§6.2:
+> ```powershell
+> python -m app.cli inspect .\dist\acme_storage-1.0.0-windows-amd64.zip --os windows
+> python -m app.cli verify-release --plugin-id acme_storage --release-assets .\dist\release-assets.json --tag v1.0.0 --no-prerelease
+> ```
+> Note: passing static checks verifies archive and catalog contracts only; target-host mTLS/gRPC and runtime acceptance under §8 are still required.
 
 2. **In the `lumichera_plugin_registry` repo root**, run local registration and revision checks: see [Registry README Local Validation](https://github.com/Lumichera/lumichera_plugin_registry/blob/main/README.md#本地校验) (`scripts/check_registration.py`, `scripts/check_revision.py`, and unit tests; fetch `origin/main` first).
 
@@ -1150,7 +1155,7 @@ For complete Registry admission, TUF signing, upgrade/rollback, and error code d
 ### Release Acceptance
 
 - [ ] Record target host version, OS/arch platform, plugin version, and asset SHA-256 for this acceptance run
-- [ ] `manifest.json` sits at ZIP root; static checks (`inspect` / `verify-release` in `lumichera_plugins_control` and local checks in `lumichera_plugin_registry`) all pass; **current blocker**: official catalog publishing of `Storage` is blocked until control tooling and workflows supporting `Storage` finish regression (host support for running `Storage` does not imply catalog publishing readiness)
+- [ ] `manifest.json` sits at ZIP root; static checks (`inspect` / `verify-release` at pinned `lumichera_plugins_control` commit `34221bda` and local checks in `lumichera_plugin_registry`) all pass, together with target-host runtime acceptance for the plugin's mode
 - [ ] `Storage` plugin passes positive and negative mTLS acceptance: valid client cert connects and passes gRPC `Health.Check`; missing or invalid/untrusted certs are rejected on both connection and health check
 - [ ] `External` plugin unregistration verified by source: `manual` deletes record completely; `local`/`store` preserves record/version/source/enabled state, clears URL, sets `stopped`
 - [ ] After upgrade and rollback on target host version/platform, existing business data (`LUMICHERA_PLUGIN_DATA_DIR` or remote storage) remains readable

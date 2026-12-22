@@ -16,11 +16,11 @@ name: Validate candidate PR
 #   的 verify-release（固定提交号检出），复核 release-assets.json、
 #   平台组合、Unix 可执行位与宿主区间，并用 gh api 的附件身份清单
 #   强制核对登记的 asset_id 与真实 Release 附件。
-# 注意：当前控制侧 pin 仍为 f184c714dce066ed17e25cf228d56a647249cd3a，
-# 其代码允许缺少 protocol_version 且只读取旧区间字段
-# min/max_nas_version；panel-ci/sign-publish/renew 的控制侧 pin
-# 6e284a97 的 PUBLISHABLE_EXPAND_TYPES 不含 Storage。首个 Storage
-# 插件上线前必须另行升级这些控制侧固定提交（见 docs/operations.md）。
+# 控制侧固定提交已统一升级至 34221bda67cca3add57b5dafe0b6e2ca7d696b0d，
+# 覆盖 protocol_version="1"、Storage 托管契约（storage_type /
+# storage_protocol_version / transport / config_schema）与 V1 制品区间字段
+# min_service_version / max_service_version，并与 panel-ci/sign-publish/renew
+# 对齐。
 
 on:
   pull_request:
@@ -42,9 +42,10 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: Lumichera/lumichera_plugins_control
-          ref: f184c714dce066ed17e25cf228d56a647249cd3a
+          ref: 34221bda67cca3add57b5dafe0b6e2ca7d696b0d
           path: plugins-control
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Install PyYAML
         run: pip install pyyaml

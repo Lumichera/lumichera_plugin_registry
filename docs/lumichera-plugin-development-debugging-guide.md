@@ -1033,7 +1033,12 @@ python -m app.cli verify-release --plugin-id acme_imgtext_vector --release-asset
 
    `inspect` 检查单个 ZIP 结构和 `manifest.json`；`verify-release` 额外检查 Git 标签、版本、预发布标记、`release-assets.json` 及同一 Release 多包一致性。两条命令均要求包内显式写入 `"protocol_version": "1"`。
 
-> **Storage 发布前提（当前阻塞）**：宿主支持运行 `Storage` 托管插件不代表官方目录已具备发布条件。2026-12-20 实测本地 `lumichera_plugins_control` 提交 `29c323b` 时，对 `Storage` ZIP 运行 `inspect` 退出码为 `1`，工具明确拒绝 `Storage` 类型（当前仅接受 `FaceDetect`、`ImageTextToVector`、`GeoDetect`）。解除条件：控制工具与对应发布工作流升级到支持 `Storage` 及新版字段的提交并完成回归验收。在此之前不要将 Storage 验包命令标为已通过；待解除后，使用 §3.2–3.3 与 §6.1–6.2 一致的 ID 和文件名（`--plugin-id acme_storage`、`acme_storage-1.0.0-windows-amd64.zip`）执行验收。
+> **Storage 发布前提（控制侧与工作流已解除阻塞，2026-12-22）**：`lumichera_plugins_control` 提交 `34221bda67cca3add57b5dafe0b6e2ca7d696b0d` 与本仓库全部 4 条工作流（`validate.yml`、`panel-ci.yml`、`sign-publish.yml`、`renew.yml`）已统一升级并支持 `Storage`、`protocol_version: "1"`、V1 制品字段及面板构建（替代 2026-12-20 对旧提交 `29c323b` 的历史阻塞记录）。Storage 包可使用与 §3.2–3.3、§6.1–6.2 一致的 ID 和文件名执行静态检查：
+> ```powershell
+> python -m app.cli inspect .\dist\acme_storage-1.0.0-windows-amd64.zip --os windows
+> python -m app.cli verify-release --plugin-id acme_storage --release-assets .\dist\release-assets.json --tag v1.0.0 --no-prerelease
+> ```
+> 注意：静态检查通过仅代表打包与目录契约合规，仍须按 §8 完成目标宿主环境的 mTLS/gRPC 与运行验收。
 
 2. **在 `lumichera_plugin_registry` 仓库根目录**运行登记与修订本地检查：见 [Registry README 的本地校验](https://github.com/Lumichera/lumichera_plugin_registry/blob/main/README.md#本地校验)（`scripts/check_registration.py`、`scripts/check_revision.py` 及单测，需先更新 `origin/main` 基线）。
 
@@ -1148,7 +1153,7 @@ Registry 准入、TUF 签名、升级回滚和错误码的完整细节见[附录
 ### 发布验收
 
 - [ ] 记录本次验收的目标宿主版本号、操作系统和架构平台，以及所验收的插件版本与附件 SHA-256
-- [ ] `manifest.json` 位于 ZIP 根目录，静态检查（`lumichera_plugins_control` 下的 `inspect` / `verify-release` 与 `lumichera_plugin_registry` 本地检查）全部通过；**当前阻塞项**：在支持 `Storage` 的控制工具及对应工作流完成回归前，`Storage` 官方目录发布处于阻塞状态（宿主能运行 `Storage` 不代表官方目录已可发布）
+- [ ] `manifest.json` 位于 ZIP 根目录，静态检查（`lumichera_plugins_control` 固定提交 `34221bda` 下的 `inspect` / `verify-release` 与 `lumichera_plugin_registry` 本地检查）全部通过，并按目标模式完成宿主侧运行验收
 - [ ] `Storage` 插件完成 mTLS 正反向验收：有效客户端证书可连接并通过 gRPC `Health.Check`；缺少证书或使用无效/不受信证书时连接与健康检查必须被拒绝
 - [ ] `External` 插件按来源分别验收注销：`manual` 注销后整条记录被删除，`local`/`store` 注销后保留安装记录、版本、来源和启用状态，清空访问地址且运行态变为 `stopped`
 - [ ] 在目标宿主版本和平台上验证插件升级与回退后，原有业务数据（`LUMICHERA_PLUGIN_DATA_DIR` 或远端存储数据）仍可正常读取

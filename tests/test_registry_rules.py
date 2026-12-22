@@ -398,6 +398,7 @@ class ManifestValidationTests(unittest.TestCase):
             {"path": "/model/status"},
             {"path": "/"},
             {"path": 123},
+            {"path": {}},
             {"path": "", "interval_sec": True},
             {"path": "", "timeout_sec": 301},
             {"path": "", "interval_sec": 3601},
@@ -410,7 +411,7 @@ class ManifestValidationTests(unittest.TestCase):
                         plugin_id="s3-plugin",
                         version="1.0.0",
                     )
-        for health in (None, {}, {"path": "   "}, {"path": None}, {"path": {}}):
+        for health in (None, {}, {"path": ""}, {"path": "   "}, {"path": None}):
             m = _storage_manifest()
             if health is None:
                 m.pop("health", None)
@@ -422,6 +423,10 @@ class ManifestValidationTests(unittest.TestCase):
         base = {
             "schema_version": 1,
             "driver_type": "s3",
+            "auth_mode": "static",
+            "location_contract_version": 1,
+            "location_guards": [],
+            "root": {"supported": True, "required": False},
             "fields": [{"name": "bucket"}],
             "groups": [{"name": "basic"}],
         }
@@ -438,6 +443,8 @@ class ManifestValidationTests(unittest.TestCase):
             b" " * (32 * 1024 + 1),
             b"{} trailing",
             b'{"schema_version": 1, "driver_type": "s3", "extra": 1}',
+            b'{"schema_version": 1, "driver_type": "s3", "title": "legacy"}',
+            b'{"schema_version": 1, "driver_type": "s3", "description": "legacy"}',
             json.dumps({**base, "schema_version": True}).encode(),
             json.dumps({**base, "driver_type": "minio"}).encode(),
             json.dumps({**base, "fields": {}}).encode(),
