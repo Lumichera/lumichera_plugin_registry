@@ -8,8 +8,8 @@
 ### 按角色快速导航
 
 - **只想开发一个 Go 存储插件**：看 [第 1–3 章](#sec-1)；需要查完整协议契约、配置 Schema、错误模型与 OAuth 写回时再翻 [附录 A](#sec-appendix-a)。
-- **只想接入一个外部 AI / 地理 HTTP 服务**：看 [第 1、2、4、5、7 章](#sec-1) 即可，附录 A–B 可跳过。
-- **只想部署现成的图文向量登记包**：看 [第 4.2 节](#sec-4-2) + [附录 B](#sec-appendix-b)。
+- **只想接入一个外部 AI / 地理 HTTP 服务**：看 [第 1、2、4、5、7 章](#sec-1) 即可，附录 A 可跳过。
+- **只想部署现成的图文向量登记包**：看 [第 4.2 节](#sec-4-2) 及仓库内登记包文档 [README.md](../src/app/expand/lumichera_plugin_imgtext_to_vector/README.md) 与 [DEPLOYMENT.md](../src/app/expand/lumichera_plugin_imgtext_to_vector/DEPLOYMENT.md)。
 - **准备打包并发布插件到官方目录**：看 [第 2 章](#sec-2)、[第 6 章](#sec-6) 和 [第 8 章（发布验收）](#sec-8-sub5)；运维审批、撤销与签名发布见[官方目录日常运维手册](https://github.com/Lumichera/lumichera_plugin_registry/blob/main/docs/operations.md)。
 
 ### 高频术语大白话
@@ -23,7 +23,7 @@
 | **启动帧（Bootstrap Frame）** | 宿主拉起托管存储插件后，通过标准输入（stdin）悄悄塞给它的加密配置（含临时证书和会话密钥），避免密钥暴露在命令行里 |
 | **熔断（`circuit_open`）** | 托管插件在 5 分钟内连续崩溃 5 次时，宿主暂停自动重启以防拖垮系统，修好后由管理员手动重启即可恢复 |
 
-> **文档维护约定**：正文保留最短接入流程与可复制的调试示例；附录 A 集中维护托管存储插件的协议契约、配置 Schema、参数、退出码、错误语义与升级约束；附录 B 说明外部图文向量登记包与独立部署。正文引用存储插件细节时以附录 A 为准；文档与源码冲突时以当前源码为准。
+> **文档维护约定**：正文保留最短接入流程与可复制的调试示例；附录 A 集中维护托管存储插件的协议契约、配置 Schema、参数、退出码、错误语义与升级约束。正文引用存储插件细节时以附录 A 为准；文档与源码冲突时以当前源码为准。
 
 ---
 
@@ -90,9 +90,6 @@
   - [15. 禁止事项速查](#sec-app-a-15)
   - [附表 A-1：现有托管存储插件与入口对照](#sec-app-a-appendix-a)
   - [附表 A-2：跨语言实现策略与检查表](#sec-app-a-appendix-b)
-- [附录 B：外部图文向量登记包说明](#sec-appendix-b)
-  - [B.1 登记包说明（README）](#sec-appendix-b-1)
-  - [B.2 独立部署指南](#sec-appendix-b-2)
 
 <a id="sec-1"></a>
 ## 1. 插件形式总览
@@ -530,7 +527,7 @@ POST /storage/drivers/dav_demo/test
 | 来源 | 插件 ID | 用途 |
 | --- | --- | --- |
 | [plugins/ai/imgtext-to-vector/manifest.json](../plugins/ai/imgtext-to-vector/manifest.json) | `image-text-vector` | 仓库内 AI 参考服务，也是 [Python 默认参数](../plugins/ai/imgtext-to-vector/ai.py) 的默认 ID |
-| [独立登记包 manifest](../src/app/expand/lumichera_plugin_imgtext_to_vector/manifest.json) | `lumichera_plugin_imgtext_to_vector` | 最小 `external` 登记包；导入后应更新同一条记录 |
+| [独立登记包 manifest](../src/app/expand/lumichera_plugin_imgtext_to_vector/manifest.json) | `lumichera_plugin_imgtext_to_vector` | 最小 `external` 登记包（详见包内 [README.md](../src/app/expand/lumichera_plugin_imgtext_to_vector/README.md) 与 [DEPLOYMENT.md](../src/app/expand/lumichera_plugin_imgtext_to_vector/DEPLOYMENT.md)）；导入后应更新同一条记录 |
 
 使用独立登记包联调时，启动参考服务必须显式设置 `LUMICHERA_PLUGIN_ID=lumichera_plugin_imgtext_to_vector`（或 `--plugin-id lumichera_plugin_imgtext_to_vector`），并保持 `type=ImageTextToVector`、`protocol_version="1"` 一致。否则宿主会按默认 ID 另外新建一条 `manual` 记录，原来的登记包记录还是没有可用地址。独立登记包的插件清单示例如下：
 
@@ -1181,7 +1178,7 @@ Registry 准入、TUF 签名、升级回滚和错误码的完整细节见[附录
 
 - [存储插件开发与接入规范（附录 A）](#sec-appendix-a)
 - [存储插件配置 Schema 规范](#sec-app-a-2-3)
-- [外部图文向量登记包说明（附录 B）](#sec-appendix-b)
+- 外部图文向量登记包说明：[README.md](../src/app/expand/lumichera_plugin_imgtext_to_vector/README.md)、[DEPLOYMENT.md](../src/app/expand/lumichera_plugin_imgtext_to_vector/DEPLOYMENT.md)
 - [存储 OAuth 授权前端接入说明](./storage-oauth-frontend-guide.md)
 - [存储配置 Schema 核心包与内置源](../src/core/storageschema)
 - [托管传输与启动帧](../src/core/plugintransport)
@@ -2469,172 +2466,3 @@ plugin_id = 'lumichera_storage_<type>'
 - [ ] OAuth 驱动使用 `storage.NewPluginOAuthWriteback` 并实现 `PluginOAuthUpdater`；不在临时实例写回；写回未确认不发布令牌
 - [ ] 通过 §13.1 Go 端到端（`plugintest`）与 §13.2 真实进程启动帧/停机测试
 - [ ] 未引入任何 REST/HTTP 监听器或旧 `/storage/v1` 路由
-
----
-
-<a id="sec-appendix-b"></a>
-## 附录 B：外部图文向量登记包说明
-
-<a id="sec-appendix-b-1"></a>
-### B.1 登记包说明（README）
-
-<a id="sec-app-b1-title"></a>
-#### 图文转向量（`lumichera_plugin_imgtext_to_vector`）External 登记包
-
-本包为 Lumichera / `lumichera_service` 的最小 `external` 登记包，仅声明扩展身份与部署说明，不包含 Python/Go 源码、运行环境、模型权重或任何运行凭据。
-
-<a id="sec-app-b1-h1"></a>
-##### 插件身份（唯一数据源：`manifest.json`）
-
-| 字段 | 值 |
-| --- | --- |
-| `id` | `lumichera_plugin_imgtext_to_vector` |
-| `kind` | `expand` |
-| `type` | `ImageTextToVector` |
-| `mode` | `external` |
-| `protocol_version` | `"1"` |
-| `health.path` | `/model/status` |
-
-<a id="sec-app-b1-h2"></a>
-##### 架构说明
-
-- **登记包职责**：向宿主提供扩展元数据、图标及部署文档。正式登记包通过 `--include-license` 附带 [Apache-2.0 许可证](../src/app/expand/lumichera_plugin_imgtext_to_vector/LICENSE)。
-- **独立推理服务**：Python Chinese-CLIP 推理服务与 Go 管理面板由部署方从独立源码仓库安装、启动和维护，详见 [B.2 独立部署指南](#sec-appendix-b-2)。
-- **强制鉴权与可恢复语义**：外部服务强制要求 `Authorization: Bearer <token>`；模型加载失败时 HTTP 保持监听并返回 `status: "failed"`，修复后可通过 `POST /model/load` 恢复为 `ready`。
-
-<a id="sec-app-b1-h3"></a>
-##### 兼容范围声明
-
-> 当前构建为 **候选制品（Candidate）**。在完成目标 Lumichera 宿主版本的真实安装、注册、掉线恢复、Token/URL 轮换、离线真实模型加载与回滚验收前，不声明未经实测的平台或宿主版本兼容范围。
-
----
-
-<a id="sec-appendix-b-2"></a>
-### B.2 独立部署指南
-
-<a id="sec-app-b2-title"></a>
-#### 图文转向量 External 服务独立部署指南
-
-本指南说明如何独立部署、校验并注册 `lumichera_plugin_imgtext_to_vector`（`type=ImageTextToVector`、`mode=external`、`protocol_version="1"`）外部推理服务。
-
-> **来源与执行目录**：本附录转录自仓库内独立登记包 [src/app/expand/lumichera_plugin_imgtext_to_vector/README.md](../src/app/expand/lumichera_plugin_imgtext_to_vector/README.md) 与 [DEPLOYMENT.md](../src/app/expand/lumichera_plugin_imgtext_to_vector/DEPLOYMENT.md)。`setup_env.py`、`bootstrap.py` 与 Go 管理面板属于独立推理服务/管理面板项目，当前仓库不包含其源码与具体版本号，下列命令应在对应独立项目根目录执行，仓库与适用版本以部署方取得的项目源码为准。当前仓库内的 Python 参考服务 [plugins/ai/imgtext-to-vector/ai.py](../plugins/ai/imgtext-to-vector/ai.py) 使用 `--model-path` / `LUMICHERA_CLIP_MODEL` 等参数和不同启动方式，与本附录的 `models.json` + `bootstrap.py` 方式不可混用。
->
-> **兼容性提示**：登记包当前为候选制品（Candidate）；仍需在目标宿主版本完成真实安装、注册、掉线恢复、Token/URL 轮换、离线真实模型加载与回滚验收后再声明兼容范围。
-
----
-
-<a id="sec-app-b2-h1"></a>
-##### 1. 部署边界
-
-- Lumichera 宿主仅安装最小 `external` 登记 ZIP（仅含 `manifest.json`、`icon.png`、`README.md`、`DEPLOYMENT.md`，确认许可后可含 `LICENSE`）。
-- Python 推理服务、虚拟环境（venv）、本地模型权重与 Go 管理面板由部署方独立维护，严禁打入登记 ZIP。
-- 严禁将真实 Token、lumichera_service 地址、`panel-config.json` 或模型路径写入任何日志或制品。
-
----
-
-<a id="sec-app-b2-h2"></a>
-##### 2. 受控本地模型目录与 `models.json`
-
-推理服务仅接受预配置的模型别名，不接受任意文件系统路径，也不在加载时通过远程模型名下载回退。
-
-在部署目录准备受控模型根目录（例如 `./models/`）与映射文件 `models.json`：
-
-```json
-{
-  "models_root": "./models",
-  "models": [
-    {
-      "name": "chinese-clip-vit-base-patch16",
-      "local_dir": "chinese-clip-vit-base-patch16",
-      "weight_file": "model.safetensors",
-      "model_weight_sha256": "<64 位小写十六进制 SHA-256>",
-      "model_version": "1.0.0"
-    }
-  ]
-}
-```
-
-<a id="sec-app-b2-h3"></a>
-###### 在管理面板选择和切换模型
-
-在管理面板填写并保存「模型映射配置」。模型下拉框会列出该文件中的别名。选择后点击「保存部署配置」，可将该模型设为下次启动时的自动加载目标。
-
-推理服务运行后，选择模型并点击「加载所选模型」。已有模型时，按钮会显示「重启并加载所选模型」。切换期间推理会短暂中断，可在状态卡片查看新模型的加载结果。此操作只应用于本次运行。每个模型可使用映射文件中声明的摘要和版本，也可以在面板中填写该模型的覆盖值。
-
-<a id="sec-app-b2-h4"></a>
-###### 模型目录布局要求
-
-1. `local_dir` 与 `weight_file` 必须为相对路径，禁止路径穿越（`..`）、绝对路径与符号链接逃逸。
-2. 每个 `local_dir` 内必须仅包含**唯一且可辨识**的实际权重文件（如单一 `model.safetensors` 或单一 `pytorch_model.bin`）；拒绝双权重文件、格式冲突和分片索引（`*.index.json`）。
-3. 当请求或 `models.json` 任一侧提供 `model_weight_sha256` 时，服务在加载前强制校验实际权重摘要，仅以 `local_files_only=True` 从同一受控目录与权重格式加载，并在加载完成后再次复核摘要以控制 TOCTOU。
-4. 若请求传入 `sha256` 但无法证明其与唯一本地权重绑定，服务 fail-closed 返回 `model_sha256_unverifiable`。
-5. 若请求与 `models.json` 均未提供 `model_weight_sha256`，服务允许以显式未校验模式加载：输出警告日志、将 `/model/status` 中的 `sha256_verified` 置为 `false`、`model_weight_sha256` 置为空字符串，绝不伪造摘要（仍执行唯一布局与加载期 TOCTOU 防篡改复核）。
-
----
-
-<a id="sec-app-b2-h5"></a>
-##### 3. 三类 SHA-256 严格区分
-
-| 摘要字段 | 校验对象 | 用途 |
-| --- | --- | --- |
-| `dependency_lock_sha256` | `requirements.lock.txt` | Python venv 环境指纹 |
-| `model_weight_sha256` | 受控本地目录中的实际模型权重文件 | 模型完整性校验与加载绑定 |
-| `artifact_sha256` | 登记包 ZIP / Release 附件 | Registry 与发布制品身份校验 |
-
-禁止将任意一类摘要替代另外两类使用。
-
----
-
-<a id="sec-app-b2-h6"></a>
-##### 4. 独立安装与启动 Python 服务
-
-<a id="sec-app-b2-h7"></a>
-###### 4.1 准备 Python 运行环境（Python 3.10–3.13）
-
-```bash
-python setup_env.py --device auto
-python setup_env.py --check
-```
-
-<a id="sec-app-b2-h8"></a>
-###### 4.2 启动外部推理服务
-
-`--token` 为必填项（空 Token 启动立即失败；仅 `--check-env` 例外）：
-
-```bash
-python bootstrap.py \
-  --host 0.0.0.0 \
-  --port 18080 \
-  --token "<64位随机十六进制Token>" \
-  --models-config /path/to/models.json \
-  --auto-load \
-  --model-name chinese-clip-vit-base-patch16
-```
-
-- 监听端口已被占用时，启动会退出，并在服务日志中显示冲突的地址和端口。Windows 上每个监听地址和端口只允许一个实例占用。
-- 模型加载失败时 HTTP 进程**保持监听**，`/model/status` 返回 `status="failed"`、稳定 `error_code` 和脱敏 `error`。
-- 修复模型目录或 `models.json` 后，可直接调用 `POST /model/load` 恢复为 `ready`，无需重启进程。
-
----
-
-<a id="sec-app-b2-h9"></a>
-##### 5. 使用 Go 管理面板管理注册生命周期
-
-```bash
-go run . --listen 127.0.0.1:18090 --config panel-config.json --pkg-dir src
-```
-
-- 推理服务运行时，「启动服务」显示为「服务运行中」并禁用，可使用「重启」或「先注销并停止」。模型是否就绪可在状态卡片查看。
-- 面板严格以 `src/manifest.json` 作为插件身份唯一数据源；若 Manifest 无效，面板显示错误并阻断注册。
-- 面板启动时对 `panel-config.json` 执行严格 JSON 解码，遇到未知或已移除的旧配置字段（如 `nas_targets`、`nas_url`、`plugin_id`、`plugin_name`、`description`、`author`、`homepage`、`registered`、`legacy_registered`、`legacy_confirmation_required`）会直接拒绝加载并指出字段名。
-- 若从含非空旧目标列表的历史配置升级，请先清理旧远端注册，或确认保留原始绑定信息并将可用快照手动转换为现行结构（`lumichera_service_targets`、`lumichera_service_url`、`desired_state`、`current_state`、`auto_restore`）；仅有旧布尔标记且无冻结快照的记录无法根据当前 URL、Token 或 Manifest 自动重建历史远端绑定。
-- Token、对外上报地址或 Manifest 变更时，严格执行“先用冻结旧快照调用宿主注销路由 `POST /appstore/expand/register/delete`（表单 `info`；不要直接使用参考客户端当前的 `DELETE /appstore/expand/register`）注销 -> 成功后用新快照 `POST` 注册”。
-- 停止服务或退出面板前，统一取消重试并在共享总超时内按旧快照注销所有已注册 `lumichera_service` 目标。
-- 本地推理服务优雅关闭超时后，面板会尝试强制结束进程。Windows 面板通过 Job Object 一并清理启动器及其子进程。若超时仍无法确认退出，面板会释放停服限制并报告错误，重启请求也会停止在这一阶段。
-
----
-
-<a id="sec-app-b2-h10"></a>
-##### 6. 升级、迁移与回滚
-
-从旧 `managed` 模式向同 ID `external` 模式迁移属于破坏性变更，必须严格满足前置门槛（宿主与 Registry 批准、未使用的新 SemVer、备份与回滚演练）。
