@@ -7,9 +7,8 @@
 
 ### 按角色快速导航
 
-- **只想开发一个 Go 存储插件**：看 [第 1–3 章](#sec-1)；需要查完整协议契约、配置 Schema、错误模型与 OAuth 写回时再翻 [附录 A](#sec-appendix-a)。
-- **只想接入一个外部 AI / 地理 HTTP 服务**：看 [第 1、2、4、5、7 章](#sec-1) 即可，附录 A 可跳过。
-- **只想部署现成的图文向量登记包**：看 [第 4.2 节](#sec-4-2) 及仓库内登记包文档 [README.md](../src/app/expand/lumichera_plugin_imgtext_to_vector/README.md) 与 [DEPLOYMENT.md](../src/app/expand/lumichera_plugin_imgtext_to_vector/DEPLOYMENT.md)。
+- **只想开发一个存储插件（不限语言，下文代码以 Go 为例）**：看 [第 1–3 章](#sec-1)；需要查完整协议契约、跨语言实现要求、配置 Schema 与 OAuth 写回时再翻 [附录 A](#sec-appendix-a)。
+- **只想开发或接入一个外部 AI / 地理 HTTP 服务**：看 [第 1、2、4、5、7 章](#sec-1) 即可，附录 A 可跳过。
 - **准备打包并发布插件到官方目录**：看 [第 2 章](#sec-2)、[第 6 章](#sec-6) 和 [第 8 章（发布验收）](#sec-8-sub5)；运维审批、撤销与签名发布见[官方目录日常运维手册](https://github.com/Lumichera/lumichera_plugin_registry/blob/main/docs/operations.md)。
 
 ### 高频术语大白话
@@ -101,7 +100,7 @@
 | --- | --- | --- | --- | --- | --- |
 | 托管存储插件 | `Storage` | `managed` | 本地包目录扫描或 Registry 安装 | 宿主拉起可执行子进程；stdin 启动帧下发 mTLS 凭据；本地 gRPC/HTTP2 + mTLS | [独立存储插件](#sec-app-a-appendix-a) |
 | 外部人脸插件 | `FaceDetect` | `external` | 反向注册，或先导入 `external` 包再注册端点 | 独立 HTTP 服务；Bearer Token；`/model/status` + `/detect_faces` | [face manifest](../plugins/ai/face/manifest.json)、[face/ai.py](../plugins/ai/face/ai.py) |
-| 外部图文向量插件 | `ImageTextToVector` | `external` | 同外部人脸插件 | 独立 HTTP 服务；Bearer Token；`/model/status` + `/text_to_vector` + `/image_to_vector` | [imgtext manifest](../plugins/ai/imgtext-to-vector/manifest.json)、[imgtext/ai.py](../plugins/ai/imgtext-to-vector/ai.py)、[外部登记包示例](../src/app/expand/lumichera_plugin_imgtext_to_vector/manifest.json) |
+| 外部图文向量插件 | `ImageTextToVector` | `external` | 同外部人脸插件 | 独立 HTTP 服务；Bearer Token；`/model/status` + `/text_to_vector` + `/image_to_vector` | [imgtext manifest](../plugins/ai/imgtext-to-vector/manifest.json)、[imgtext/ai.py](../plugins/ai/imgtext-to-vector/ai.py) |
 | 外部地理转换插件 | `GeoDetect` | `external` | 同外部插件 | 独立 HTTP 服务；按 `/model/status` 探活 | 当前仓库无独立示例实现 |
 | 内置存储驱动 | — | — | 宿主静态代码 | 进程内调用，不是插件 | [local.go](../src/core/storage/local.go) 等 |
 | `Backup` | `Backup` | — | 已收回宿主内置 | 不再作为公开插件类型 | — |
@@ -156,7 +155,7 @@ flowchart TD
 | 插件类型 | 插件清单中的 `type`：`Storage` / `FaceDetect` / `ImageTextToVector` / `GeoDetect` |
 | 运行模式 | 插件清单中的 `mode`：`managed`（宿主托管子进程）/ `external`（独立 HTTP 服务） |
 | 驱动类型 | 仅 `Storage` 插件使用的 `storage_type`，v1 必须且只能声明一个合法类型（不能用内置的 `local`） |
-| 实例名 | 在存储配置接口里给具体存储实例起的名字，例如 `dav_demo` |
+| 实例名 | 在存储配置接口里给具体存储实例起的名字，例如 `acme_demo` |
 | 来源 `source` | `manual`（直接反向注册）、`local`（本地目录扫描导入）、`store`（从 Registry 商店安装） |
 
 <a id="sec-2-2"></a>
@@ -427,8 +426,10 @@ sequenceDiagram
 <a id="sec-3-5"></a>
 ### 3.5 本地开发与联调
 
-1. 在[独立 WebDAV 插件仓库](#sec-app-a-appendix-a)根目录运行 `.\build.ps1` 构建并自检（自动执行驱动测试、编译插件、验证真实子进程握手与 `--check`，并将含 `manifest.json`、`config.schema.json` 与 `storage-plugin-webdav.exe` 的 ZIP 及 SHA-256 写入 `dist/`），或按[构建与自检说明](#sec-app-a-12-1)手工构建，或直接取得与宿主平台匹配的 WebDAV ZIP 制品。
-2. 确认宿主的 `<app_dir>`（`[plugin].app_dir`，默认是实际运行工作目录下的 `./app`）。将包内 `manifest.json`、`config.schema.json` 和可执行文件解包到 `<app_dir>/expand/lumichera_storage_webdav/`。目录名与清单中的 `id` 一致。
+以下继续以示例插件 `acme_storage`（`storage_type: "acme"`）为例说明本地联调步骤：
+
+1. 按[构建与自检说明](#sec-app-a-12-1)在插件仓库构建目标平台可执行文件并运行 `--check` 自检，或取得与宿主平台匹配的插件 ZIP 制品。
+2. 确认宿主的 `<app_dir>`（`[plugin].app_dir`，默认是实际运行工作目录下的 `./app`）。将包内 `manifest.json`、`config.schema.json` 和可执行文件解包到 `<app_dir>/expand/acme_storage/`，目录名必须与清单中的 `id` 一致。
 3. 重启宿主，让宿主扫描并导入该目录。
 
    > **本地源码构建宿主的两个注意点**：
@@ -453,7 +454,7 @@ sequenceDiagram
 PATCH /appstore/expand/active
 Content-Type: application/x-www-form-urlencoded
 
-id=lumichera_storage_webdav&active=true
+id=acme_storage&active=true
 ```
 
 启用后托管插件会自动尝试启动；也可以调用 `POST /appstore/expand/start` 单独启动。
@@ -461,34 +462,32 @@ id=lumichera_storage_webdav&active=true
 5. **查看运行态与日志**：确认插件状态变为 `ready`，如有启动失败可通过日志接口查看最近输出：
 
 ```http
-GET /appstore/expand/status?id=lumichera_storage_webdav
-GET /appstore/expand/logs/lumichera_storage_webdav
+GET /appstore/expand/status?id=acme_storage
+GET /appstore/expand/logs/acme_storage
 ```
 
 6. **本地测试并保存存储实例**：先通过管理界面或 HTTP 接口调用 `testconfig` 试跑候选配置（不落盘）：
 
 ```http
-POST /storage/drivers/dav_demo/testconfig
+POST /storage/drivers/acme_demo/testconfig
 Content-Type: application/x-www-form-urlencoded
 
-Type=webdav&PluginID=lumichera_storage_webdav&Root=photos&Settings.base_url=https%3A%2F%2Fexample.com
+Type=acme&PluginID=acme_storage&Root=photos&Settings.endpoint=https%3A%2F%2Fexample.com
 ```
 
 `testconfig` 只验证候选配置，不会保存实例。确认后仍需提交完整表单保存，再读取配置并调用已保存实例的测试接口：
 
 ```http
-PUT /storage/drivers/dav_demo
+PUT /storage/drivers/acme_demo
 Content-Type: application/x-www-form-urlencoded
 
-Type=webdav&PluginID=lumichera_storage_webdav&Root=photos&Settings.base_url=https%3A%2F%2Fexample.com
+Type=acme&PluginID=acme_storage&Root=photos&Settings.endpoint=https%3A%2F%2Fexample.com
 
-GET /storage/drivers/dav_demo
-POST /storage/drivers/dav_demo/test
+GET /storage/drivers/acme_demo
+POST /storage/drivers/acme_demo/test
 ```
 
-**不能像普通服务一样手动启动托管插件**：仅传 `--port` 会因缺少 `--bootstrap-stdin` 立即以退出码 `2` 退出；同时提供 `--port` 与 `--bootstrap-stdin` 后才会读取 stdin 首帧，若管道提前关闭、首帧非法或等待超过 30 秒，则以退出码 `1` 退出。开发期间使用测试工具：
-
-在独立 WebDAV 插件仓库根目录执行 `go test -mod=vendor -run '^TestManagedWebDAV$' -count=1 .`，覆盖真实子进程启动、gRPC 握手和驱动调用。宿主侧的启动链路可参考 [plugin_grpc_process_test.go](../src/core/storage/plugin_grpc_process_test.go)。
+**不能像普通服务一样手动启动托管插件**：仅传 `--port` 会因缺少 `--bootstrap-stdin` 立即以退出码 `2` 退出；同时提供 `--port` 与 `--bootstrap-stdin` 后才会读取 stdin 首帧，若管道提前关闭、首帧非法或等待超过 30 秒，则以退出码 `1` 退出。开发期间请在插件仓库编写覆盖真实子进程启动、gRPC 握手与驱动调用的端到端测试；宿主侧的启动链路可参考 [plugin_grpc_process_test.go](../src/core/storage/plugin_grpc_process_test.go)。
 
 <a id="sec-3-6"></a>
 ### 3.6 迭代、打包与数据目录
@@ -522,26 +521,19 @@ POST /storage/drivers/dav_demo/test
 <a id="sec-4-2"></a>
 ### 4.2 External 插件清单示例
 
-仓库内存在两份不同的图文向量插件清单，联调时不要混用：
-
-| 来源 | 插件 ID | 用途 |
-| --- | --- | --- |
-| [plugins/ai/imgtext-to-vector/manifest.json](../plugins/ai/imgtext-to-vector/manifest.json) | `image-text-vector` | 仓库内 AI 参考服务，也是 [Python 默认参数](../plugins/ai/imgtext-to-vector/ai.py) 的默认 ID |
-| [独立登记包 manifest](../src/app/expand/lumichera_plugin_imgtext_to_vector/manifest.json) | `lumichera_plugin_imgtext_to_vector` | 最小 `external` 登记包（详见包内 [README.md](../src/app/expand/lumichera_plugin_imgtext_to_vector/README.md) 与 [DEPLOYMENT.md](../src/app/expand/lumichera_plugin_imgtext_to_vector/DEPLOYMENT.md)）；导入后应更新同一条记录 |
-
-使用独立登记包联调时，启动参考服务必须显式设置 `LUMICHERA_PLUGIN_ID=lumichera_plugin_imgtext_to_vector`（或 `--plugin-id lumichera_plugin_imgtext_to_vector`），并保持 `type=ImageTextToVector`、`protocol_version="1"` 一致。否则宿主会按默认 ID 另外新建一条 `manual` 记录，原来的登记包记录还是没有可用地址。独立登记包的插件清单示例如下：
+若先通过本地目录扫描或 Registry 导入 `external` 登记包，再由外部服务反向注册端点，外部服务上报的 `id`、`type`、`protocol_version` 必须与包内 `manifest.json` 完全一致；否则宿主会按新 ID 另外创建一条 `manual` 记录，原登记包记录仍无可用地址。以下以虚构插件 `acme_imgtext_vector` 为例：
 
 ```json
 {
   "schema_version": 1,
-  "id": "lumichera_plugin_imgtext_to_vector",
+  "id": "acme_imgtext_vector",
   "kind": "expand",
   "type": "ImageTextToVector",
-  "name": "图文转向量",
+  "name": "Acme 图文向量",
   "version": "1.0.0",
-  "author": "Lumichera",
+  "author": "Acme",
   "homepage": "",
-  "description": "把中文文本或图片转成向量，供主程序做语义检索与图文匹配。",
+  "description": "External image-text vectorization service",
   "icon": "icon.png",
   "protocol_version": "1",
   "mode": "external",
@@ -574,7 +566,7 @@ POST /storage/drivers/dav_demo/test
 | `--token` / `LUMICHERA_AI_TOKEN` | Bearer Token；必填，除显式启用无鉴权的本地调试模式外 |
 | `--service-url` / `LUMICHERA_SERVICE_URL` | Lumichera Service 地址，如 `http://127.0.0.1:8962`；配置后会自动反向注册 |
 | `--advertise-url` / `LUMICHERA_ADVERTISE_URL` | 上报给宿主服务的本插件可达地址；跨主机时必须为对方可达地址 |
-| `--plugin-id` / `LUMICHERA_PLUGIN_ID` | 插件 ID；人脸默认 `face-detect-core`，向量参考服务默认 `image-text-vector`。对接独立登记包 `lumichera_plugin_imgtext_to_vector` 时须显式覆盖为 `lumichera_plugin_imgtext_to_vector` |
+| `--plugin-id` / `LUMICHERA_PLUGIN_ID` | 插件 ID；若已预先导入 `external` 登记包，须显式设置为与包内 `manifest.json` 相同的 `id` |
 | `--plugin-name` / `LUMICHERA_PLUGIN_NAME` | 显示名称 |
 | `--plugin-version` / `LUMICHERA_PLUGIN_VERSION` | 版本号，默认 `1.0.0` |
 | `--icon` / `LUMICHERA_PLUGIN_ICON` | 图标文件路径；不传时使用内置 SVG |
@@ -588,18 +580,10 @@ POST /storage/drivers/dav_demo/test
 python plugins/ai/face/ai.py --host 127.0.0.1 --port 8001 --token "<unique-bearer-secret>" --service-url http://127.0.0.1:8962 --advertise-url http://127.0.0.1:8001
 ```
 
-**2. 启动图文向量参考服务**（不传 `--model-path` 时启动后保持 `idle`，需再手工 `POST /model/load`）：
-
-- 使用参考服务默认插件 ID（`image-text-vector`）：
+**2. 启动图文向量参考服务**（不传 `--model-path` 时启动后保持 `idle`，需再手工 `POST /model/load`；若对接已导入的 `external` 登记包，追加 `--plugin-id <manifest.id>` 以更新同一条记录）：
 
 ```sh
-python plugins/ai/imgtext-to-vector/ai.py --host 127.0.0.1 --port 8002 --token "<unique-bearer-secret>" --service-url http://127.0.0.1:8962 --advertise-url http://127.0.0.1:8002 --model-path "<Chinese-CLIP 本地模型目录>"
-```
-
-- 对接独立登记包 `lumichera_plugin_imgtext_to_vector` 时，额外加上 `--plugin-id` 覆盖默认 ID（确保反向注册更新同一条记录）：
-
-```sh
-python plugins/ai/imgtext-to-vector/ai.py --host 127.0.0.1 --port 8002 --token "<unique-bearer-secret>" --service-url http://127.0.0.1:8962 --advertise-url http://127.0.0.1:8002 --model-path "<Chinese-CLIP 本地模型目录>" --plugin-id lumichera_plugin_imgtext_to_vector
+python plugins/ai/imgtext-to-vector/ai.py --host 127.0.0.1 --port 8002 --token "<unique-bearer-secret>" --service-url http://127.0.0.1:8962 --advertise-url http://127.0.0.1:8002 --model-path "<本地模型目录>"
 ```
 
 > **使用启动脚本或环境变量**：仓库还提供了一键包装脚本（Linux / macOS 用 `plugins/ai/<name>/start.sh`，Windows 用 `plugins/ai/<name>/start.ps1`），也支持通过 Docker / systemd 注入上表同名环境变量（`LUMICHERA_AI_TOKEN`、`LUMICHERA_SERVICE_URL`、`LUMICHERA_ADVERTISE_URL`、`LUMICHERA_CLIP_MODEL`、`LUMICHERA_PLUGIN_ID` 等）后直接启动，无需在命令行重复传参。
@@ -708,15 +692,15 @@ GET /config/rsa/publickey
 
 ```json
 {
-  "id": "face-detect-core",
-  "name": "人脸识别",
+  "id": "acme_face_detect",
+  "name": "Acme 人脸识别",
   "type": "FaceDetect",
   "url": "http://127.0.0.1:8001",
   "key": "unique-bearer-secret",
   "time": "1797380000",
   "icon": "data:image/svg+xml;base64,...",
   "version": "1.0.0",
-  "author": "Lumichera",
+  "author": "Acme",
   "description": "外部人脸检测服务",
   "homepage": "",
   "protocol_version": "1"
@@ -809,7 +793,7 @@ curl -H "Authorization: Bearer dev-token" http://127.0.0.1:8001/model/status
 
 返回必须包含四个字符串字段，且模型就绪时 `status` 为 `ready`。
 
-4. 核对宿主列表中的登记记录：调用 `GET /appstore/expand/list`，确认目标记录的 `Id`、`Source`、`Url`、`Activated`；若使用独立登记包 `lumichera_plugin_imgtext_to_vector`，确认 `Id` 一致且没有额外生成 `image-text-vector` 的 `manual` 记录。
+4. 核对宿主列表中的登记记录：调用 `GET /appstore/expand/list`，确认目标记录的 `Id`、`Source`、`Url`、`Activated`；若已预先导入 `external` 登记包，确认 `Id` 与包内 `manifest.json` 一致且没有额外生成 `manual` 记录。
 5. 启停状态：首次手工注册默认 `activated=false`，不会参与业务调度。使用具备操作权限的账号调用 `PATCH /appstore/expand/active`，表单提交 `id=<插件 ID>&active=true`；同 ID 重注册会保留原启用状态。
 6. 核对运行态：调用 `GET /appstore/expand/status?id=<插件 ID>`，确认该 ID 对应快照的 `Status` 为 `ready`、`Online` 为 `true`；外部端点从列表项的 `Url` 读取。
 7. 业务验证：从宿主侧对应业务接口实际发起一次请求（人脸检测或向量提取），确认实际调用目标插件且响应正常；仅访问插件自身 `/model/status` 不能证明宿主已启用并可调度该插件。
@@ -878,8 +862,8 @@ python plugins/ai/test_ai_plugins.py
 {
   "Data": [
     {
-      "Id": "face-detect-core",
-      "Name": "人脸识别",
+      "Id": "acme_face_detect",
+      "Name": "Acme 人脸识别",
       "Url": "http://127.0.0.1:8001",
       "Kind": "expand",
       "Type": "FaceDetect",
@@ -888,7 +872,7 @@ python plugins/ai/test_ai_plugins.py
       "Version": "1.0.0",
       "Activated": true,
       "Runtime": {
-        "Id": "face-detect-core",
+        "Id": "acme_face_detect",
         "Mode": "external",
         "Status": "ready",
         "Online": true,
@@ -904,8 +888,8 @@ python plugins/ai/test_ai_plugins.py
 ```json
 {
   "Data": {
-    "face-detect-core": {
-      "Id": "face-detect-core",
+    "acme_face_detect": {
+      "Id": "acme_face_detect",
       "Mode": "external",
       "Status": "ready",
       "Online": true,
@@ -1007,14 +991,14 @@ acme_storage-1.0.0-windows-amd64.zip
 }
 ```
 
-**External 示例**（与官方目录已批准的 `lumichera_plugin_imgtext_to_vector` `1.0.0` 登记附件名保持一致）：
+**External 示例**（与 §4.2 的 `id: "acme_imgtext_vector"` 保持一致）：
 
 ```json
 {
   "schema_version": 1,
   "artifacts": [
     {
-      "file": "candidate-lumichera_plugin_imgtext_to_vector-1.0.0-any-any.zip",
+      "file": "acme_imgtext_vector-1.0.0-any-any.zip",
       "os": "any",
       "arch": "any",
       "min_service_version": "",
@@ -1043,8 +1027,8 @@ acme_storage-1.0.0-windows-amd64.zip
 1. **在 `lumichera_plugins_control` 仓库根目录**运行单包与整版校验。以下示例使用当前控制工具已支持的 **External** 包（与 §6.2 示例附件名一致；预发布版本将 `--no-prerelease` 改为 `--prerelease`）：
 
 ```powershell
-python -m app.cli inspect .\dist\candidate-lumichera_plugin_imgtext_to_vector-1.0.0-any-any.zip --os any
-python -m app.cli verify-release --plugin-id lumichera_plugin_imgtext_to_vector --release-assets .\dist\release-assets.json --tag v1.0.0 --no-prerelease
+python -m app.cli inspect .\dist\acme_imgtext_vector-1.0.0-any-any.zip --os any
+python -m app.cli verify-release --plugin-id acme_imgtext_vector --release-assets .\dist\release-assets.json --tag v1.0.0 --no-prerelease
 ```
 
    `inspect` 检查单个 ZIP 结构和 `manifest.json`；`verify-release` 额外检查 Git 标签、版本、预发布标记、`release-assets.json` 及同一 Release 多包一致性。两条命令均要求包内显式写入 `"protocol_version": "1"`。
@@ -1147,7 +1131,7 @@ Registry 准入、TUF 签名、升级回滚和错误码的完整细节见[附录
 - [ ] Bearer Token 强制校验，注册 key 与服务 token 一致
 - [ ] 反向注册加密格式、时间戳、图标符合约定；使用 `POST /appstore/expand/register/delete` 注销；参考客户端旧 `DELETE` 限制已标明；**按来源分别验收注销结果**：`manual` 记录整条删除，`local`/`store` 记录保留安装记录、版本、来源及启用状态，清空访问地址且运行态变为 `stopped`
 - [ ] 首次手工注册默认未启用；在宿主 `GET /appstore/expand/list` 核对 `Id`、`Source`、`Url`、`Activated`，若未启用则 `PATCH /appstore/expand/active`，再核对 `GET /appstore/expand/status` 为 `ready` 且 `Online=true`
-- [ ] 独立登记包与参考服务使用正确的插件 ID；登记包 `lumichera_plugin_imgtext_to_vector` 未额外生成 `manual` 记录
+- [ ] 使用 `external` 登记包时，外部服务反向注册的 `id` 与包内 `manifest.json` 一致，未额外生成多余的 `manual` 记录
 - [ ] 业务接口响应结构、维度/流格式和超时满足宿主校验；已从宿主侧发起实际业务请求验证调度成功
 - [ ] 跨主机部署时监听地址、广告地址、Service 地址三者可达
 - [ ] 状态接口可在模型加载失败时暴露失败信息，并在修复后恢复到 `ready`
@@ -1178,7 +1162,6 @@ Registry 准入、TUF 签名、升级回滚和错误码的完整细节见[附录
 
 - [存储插件开发与接入规范（附录 A）](#sec-appendix-a)
 - [存储插件配置 Schema 规范](#sec-app-a-2-3)
-- 外部图文向量登记包说明：[README.md](../src/app/expand/lumichera_plugin_imgtext_to_vector/README.md)、[DEPLOYMENT.md](../src/app/expand/lumichera_plugin_imgtext_to_vector/DEPLOYMENT.md)
 - [存储 OAuth 授权前端接入说明](./storage-oauth-frontend-guide.md)
 - [存储配置 Schema 核心包与内置源](../src/core/storageschema)
 - [托管传输与启动帧](../src/core/plugintransport)

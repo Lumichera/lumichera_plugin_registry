@@ -9,9 +9,8 @@ This guide covers all plugin forms currently supported by Lumichera, taking you 
 
 ### Quick Navigation by Role
 
-- **Only want to develop a Go storage plugin**: Read [Chapters 1–3](#sec-1); consult [Appendix A](#sec-appendix-a) when you need the full protocol contract, config schema, error model, or OAuth writeback details.
-- **Only want to integrate an external AI / Geo HTTP service**: Read [Chapters 1, 2, 4, 5, and 7](#sec-1); Appendices A–B can be skipped.
-- **Only want to deploy the existing image-text vector registration package**: Read [Section 4.2](#sec-4-2) + [Appendix B](#sec-appendix-b).
+- **Only want to develop a storage plugin (any language; code examples below use Go)**: Read [Chapters 1–3](#sec-1); consult [Appendix A](#sec-appendix-a) when you need the full protocol contract, cross-language implementation requirements, config schema, or OAuth writeback details.
+- **Only want to develop or integrate an external AI / Geo HTTP service**: Read [Chapters 1, 2, 4, 5, and 7](#sec-1); Appendix A can be skipped.
 - **Preparing to package and publish a plugin to the official catalog**: Read [Chapter 2](#sec-2), [Chapter 6](#sec-6), and [Chapter 8 (Release Acceptance)](#sec-8-sub5); for ops approval, revocation, and signed publishing, see the [Official Catalog Daily Operations Manual](./operations.en.md).
 
 ### Plain-Language Glossary
@@ -25,7 +24,7 @@ This guide covers all plugin forms currently supported by Lumichera, taking you 
 | **Bootstrap Frame** | After launching a managed storage plugin, the host quietly sends encrypted config (temporary certificates and session token) over standard input (`stdin`) so secrets are not exposed on the command line |
 | **Circuit Breaker (`circuit_open`)** | When a managed plugin crashes 5 times within 5 minutes, the host pauses auto-restart to protect the system; an administrator manually restarts it after fixing the issue |
 
-> **Documentation Maintenance Convention**: The main text keeps the shortest integration path and copy-pasteable debugging examples; Appendix A centralizes the protocol contract, config schema, parameters, exit codes, error semantics, and upgrade constraints for managed storage plugins; Appendix B documents the external image-text vector registration package and standalone deployment. When the main text references storage plugin details, Appendix A is authoritative; when documentation conflicts with source code, the current source code is authoritative.
+> **Documentation Maintenance Convention**: The main text keeps the shortest integration path and copy-pasteable debugging examples; Appendix A centralizes the protocol contract, config schema, parameters, exit codes, error semantics, and upgrade constraints for managed storage plugins. When the main text references storage plugin details, Appendix A is authoritative; when documentation conflicts with source code, the current source code is authoritative.
 
 ---
 
@@ -92,9 +91,6 @@ This guide covers all plugin forms currently supported by Lumichera, taking you 
   - [15. Prohibited Items Quick Reference](#sec-app-a-15)
   - [Table A-1: Existing Managed Storage Plugins and Entrypoints](#sec-app-a-appendix-a)
   - [Table A-2: Cross-Language Implementation Policy and Checklist](#sec-app-a-appendix-b)
-- [Appendix B: External Image-Text Vector Registration Package](#sec-appendix-b)
-  - [B.1 Registration Package Description (README)](#sec-appendix-b-1)
-  - [B.2 Standalone Deployment Guide](#sec-appendix-b-2)
 
 <a id="sec-1"></a>
 ## 1. Plugin Forms Overview
@@ -106,7 +102,7 @@ This guide covers all plugin forms currently supported by Lumichera, taking you 
 | --- | --- | --- | --- | --- | --- |
 | Managed Storage Plugin | `Storage` | `managed` | Local package dir scan or Registry install | Host launches executable child process; stdin bootstrap frame delivers mTLS credentials; local gRPC/HTTP2 + mTLS | [Standalone storage plugins](#sec-app-a-appendix-a) |
 | External Face Plugin | `FaceDetect` | `external` | Reverse registration, or import `external` package then register endpoint | Standalone HTTP service; Bearer Token; `/model/status` + `/detect_faces` | [face manifest](https://github.com/Lumichera/lumichera_service/blob/main/plugins/ai/face/manifest.json), [face/ai.py](https://github.com/Lumichera/lumichera_service/blob/main/plugins/ai/face/ai.py) |
-| External Image-Text Vector Plugin | `ImageTextToVector` | `external` | Same as external face plugin | Standalone HTTP service; Bearer Token; `/model/status` + `/text_to_vector` + `/image_to_vector` | [imgtext manifest](https://github.com/Lumichera/lumichera_service/blob/main/plugins/ai/imgtext-to-vector/manifest.json), [imgtext/ai.py](https://github.com/Lumichera/lumichera_service/blob/main/plugins/ai/imgtext-to-vector/ai.py), [external registration package example](https://github.com/Lumichera/lumichera_service/blob/main/src/app/expand/lumichera_plugin_imgtext_to_vector/manifest.json) |
+| External Image-Text Vector Plugin | `ImageTextToVector` | `external` | Same as external face plugin | Standalone HTTP service; Bearer Token; `/model/status` + `/text_to_vector` + `/image_to_vector` | [imgtext manifest](https://github.com/Lumichera/lumichera_service/blob/main/plugins/ai/imgtext-to-vector/manifest.json), [imgtext/ai.py](https://github.com/Lumichera/lumichera_service/blob/main/plugins/ai/imgtext-to-vector/ai.py) |
 | External Geo Plugin | `GeoDetect` | `external` | Same as external plugins | Standalone HTTP service; health probed via `/model/status` | No standalone example implementation in current repo |
 | Built-in Storage Driver | — | — | Static host code | In-process call, not a plugin | [local.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/local.go), etc. |
 | `Backup` | `Backup` | — | Moved back into host built-ins | No longer a public plugin type | — |
@@ -161,7 +157,7 @@ flowchart TD
 | Plugin Type | `type` in the manifest: `Storage` / `FaceDetect` / `ImageTextToVector` / `GeoDetect` |
 | Run Mode | `mode` in the manifest: `managed` (host-managed child process) / `external` (standalone HTTP service) |
 | Driver Type | `storage_type`, used only by `Storage` plugins; v1 must declare exactly one valid type (cannot use built-in `local`) |
-| Instance Name | Name given to a concrete storage instance in the storage config API, e.g. `dav_demo` |
+| Instance Name | Name given to a concrete storage instance in the storage config API, e.g. `acme_demo` |
 | `source` | `manual` (direct reverse registration), `local` (local directory scan import), `store` (installed from Registry store) |
 
 <a id="sec-2-2"></a>
@@ -432,8 +428,10 @@ Key points:
 <a id="sec-3-5"></a>
 ### 3.5 Local Development and Integration
 
-1. At the root of the [standalone WebDAV plugin repository](#sec-app-a-appendix-a), run `.\build.ps1` to build and self-check (automatically runs driver tests, compiles the plugin, verifies a real child-process handshake and `--check`, and writes the ZIP containing `manifest.json`, `config.schema.json`, and `storage-plugin-webdav.exe` along with its SHA-256 into `dist/`), or build manually per [Build and Self-Check](#sec-app-a-12-1), or obtain a WebDAV ZIP artifact matching the host platform.
-2. Confirm the host `<app_dir>` (`[plugin].app_dir`, defaulting to `./app` under the actual working directory). Unpack `manifest.json`, `config.schema.json`, and the executable from the package into `<app_dir>/expand/lumichera_storage_webdav/`. The directory name must match `id` in the manifest.
+The steps below continue using the example plugin `acme_storage` (`storage_type: "acme"`) to walk through local integration:
+
+1. Build the target-platform executable and run the `--check` self-check in your plugin repository per [Build and Self-Check](#sec-app-a-12-1), or obtain a plugin ZIP artifact matching the host platform.
+2. Confirm the host `<app_dir>` (`[plugin].app_dir`, defaulting to `./app` under the actual working directory). Unpack `manifest.json`, `config.schema.json`, and the executable from the package into `<app_dir>/expand/acme_storage/`; the directory name must match `id` in the manifest.
 3. Restart the host so it scans and imports that directory.
 
    > **Two notes when building the host from source locally**:
@@ -458,7 +456,7 @@ Key points:
 PATCH /appstore/expand/active
 Content-Type: application/x-www-form-urlencoded
 
-id=lumichera_storage_webdav&active=true
+id=acme_storage&active=true
 ```
 
 Once enabled, the managed plugin automatically attempts to start; you can also call `POST /appstore/expand/start` directly.
@@ -466,34 +464,32 @@ Once enabled, the managed plugin automatically attempts to start; you can also c
 5. **Check runtime status and logs**: confirm status becomes `ready`, and inspect recent output via logs if startup fails:
 
 ```http
-GET /appstore/expand/status?id=lumichera_storage_webdav
-GET /appstore/expand/logs/lumichera_storage_webdav
+GET /appstore/expand/status?id=acme_storage
+GET /appstore/expand/logs/acme_storage
 ```
 
 6. **Test and save a storage instance locally**: first call `testconfig` to dry-run candidate settings without persisting:
 
 ```http
-POST /storage/drivers/dav_demo/testconfig
+POST /storage/drivers/acme_demo/testconfig
 Content-Type: application/x-www-form-urlencoded
 
-Type=webdav&PluginID=lumichera_storage_webdav&Root=photos&Settings.base_url=https%3A%2F%2Fexample.com
+Type=acme&PluginID=acme_storage&Root=photos&Settings.endpoint=https%3A%2F%2Fexample.com
 ```
 
 `testconfig` only validates candidate settings and does not save the instance. Submit the full form to save, then read it back and test the saved instance:
 
 ```http
-PUT /storage/drivers/dav_demo
+PUT /storage/drivers/acme_demo
 Content-Type: application/x-www-form-urlencoded
 
-Type=webdav&PluginID=lumichera_storage_webdav&Root=photos&Settings.base_url=https%3A%2F%2Fexample.com
+Type=acme&PluginID=acme_storage&Root=photos&Settings.endpoint=https%3A%2F%2Fexample.com
 
-GET /storage/drivers/dav_demo
-POST /storage/drivers/dav_demo/test
+GET /storage/drivers/acme_demo
+POST /storage/drivers/acme_demo/test
 ```
 
-**Managed plugins cannot be started manually like normal services**: passing only `--port` exits immediately with code `2` (missing `--bootstrap-stdin`); passing both `--port` and `--bootstrap-stdin` reads the first stdin frame and exits with code `1` if the pipe closes early, the frame is invalid, or 30 seconds elapse. Use the test harnesses during development:
-
-Run `go test -mod=vendor -run '^TestManagedWebDAV$' -count=1 .` at the root of the standalone WebDAV plugin repository to cover real child-process startup, gRPC handshake, and driver calls. For the host-side startup flow, refer to [plugin_grpc_process_test.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/plugin_grpc_process_test.go).
+**Managed plugins cannot be started manually like normal services**: passing only `--port` exits immediately with code `2` (missing `--bootstrap-stdin`); passing both `--port` and `--bootstrap-stdin` reads the first stdin frame and exits with code `1` if the pipe closes early, the frame is invalid, or 30 seconds elapse. During development, write end-to-end tests in your plugin repository covering real child-process startup, gRPC handshake, and driver calls; for the host-side startup flow, refer to [plugin_grpc_process_test.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/plugin_grpc_process_test.go).
 
 <a id="sec-3-6"></a>
 ### 3.6 Iteration, Packaging, and Data Directory
@@ -527,26 +523,19 @@ External plugins are HTTP services you launch independently—the host does not 
 <a id="sec-4-2"></a>
 ### 4.2 External Manifest Example
 
-The repo contains two different image-text vector plugin manifests—do not mix them up during integration:
-
-| Source | Plugin ID | Purpose |
-| --- | --- | --- |
-| [plugins/ai/imgtext-to-vector/manifest.json](https://github.com/Lumichera/lumichera_service/blob/main/plugins/ai/imgtext-to-vector/manifest.json) | `image-text-vector` | In-repo AI reference service, also the default ID of the [Python script](https://github.com/Lumichera/lumichera_service/blob/main/plugins/ai/imgtext-to-vector/ai.py) |
-| [Standalone registration package manifest](https://github.com/Lumichera/lumichera_service/blob/main/src/app/expand/lumichera_plugin_imgtext_to_vector/manifest.json) | `lumichera_plugin_imgtext_to_vector` | Minimal `external` registration package; should update the same record after import |
-
-When testing with the standalone registration package, you must explicitly set `LUMICHERA_PLUGIN_ID=lumichera_plugin_imgtext_to_vector` (or `--plugin-id lumichera_plugin_imgtext_to_vector`) and keep `type=ImageTextToVector` and `protocol_version="1"` consistent. Otherwise, the host creates a second `manual` record under the default ID while the package record remains without a usable URL. Example standalone registration manifest:
+If you first import an `external` registration package via local directory scan or Registry and then have the external service reverse-register its endpoint, the `id`, `type`, and `protocol_version` reported by the external service must match `manifest.json` inside the package verbatim; otherwise, the host creates a separate `manual` record under the new ID while the original package record remains without a usable URL. Using a fictional plugin `acme_imgtext_vector` as an example:
 
 ```json
 {
   "schema_version": 1,
-  "id": "lumichera_plugin_imgtext_to_vector",
+  "id": "acme_imgtext_vector",
   "kind": "expand",
   "type": "ImageTextToVector",
-  "name": "图文转向量",
+  "name": "Acme Image-Text Vector",
   "version": "1.0.0",
-  "author": "Lumichera",
+  "author": "Acme",
   "homepage": "",
-  "description": "Converts Chinese text or images into vectors for semantic search and image-text matching.",
+  "description": "External image-text vectorization service",
   "icon": "icon.png",
   "protocol_version": "1",
   "mode": "external",
@@ -579,7 +568,7 @@ Using the two Python reference services in this repo as examples, startup script
 | `--token` / `LUMICHERA_AI_TOKEN` | Bearer Token; required unless local insecure no-auth debugging is explicitly enabled |
 | `--service-url` / `LUMICHERA_SERVICE_URL` | Lumichera Service URL, e.g. `http://127.0.0.1:8962`; enables automatic reverse registration when set |
 | `--advertise-url` / `LUMICHERA_ADVERTISE_URL` | Reachable URL reported to the host for this plugin; must be reachable from the host in cross-host setups |
-| `--plugin-id` / `LUMICHERA_PLUGIN_ID` | Plugin ID; defaults are `face-detect-core` for face and `image-text-vector` for vector. Override explicitly to `lumichera_plugin_imgtext_to_vector` when pairing with the standalone registration package |
+| `--plugin-id` / `LUMICHERA_PLUGIN_ID` | Plugin ID; if an `external` registration package was imported beforehand, explicitly set this to the same `id` as in the package's `manifest.json` |
 | `--plugin-name` / `LUMICHERA_PLUGIN_NAME` | Display name |
 | `--plugin-version` / `LUMICHERA_PLUGIN_VERSION` | Version string, default `1.0.0` |
 | `--icon` / `LUMICHERA_PLUGIN_ICON` | Icon file path; uses built-in SVG when omitted |
@@ -593,18 +582,10 @@ Any launch method works as long as the auth token, host URL, plugin reachable UR
 python plugins/ai/face/ai.py --host 127.0.0.1 --port 8001 --token "<unique-bearer-secret>" --service-url http://127.0.0.1:8962 --advertise-url http://127.0.0.1:8001
 ```
 
-**2. Start the image-text vector reference service** (without `--model-path`, it stays `idle` until you call `POST /model/load`):
-
-- Using the reference service's default plugin ID (`image-text-vector`):
+**2. Start the image-text vector reference service** (without `--model-path`, it stays `idle` until you call `POST /model/load`; when pairing with an imported `external` registration package, append `--plugin-id <manifest.id>` so reverse registration updates the same record):
 
 ```sh
-python plugins/ai/imgtext-to-vector/ai.py --host 127.0.0.1 --port 8002 --token "<unique-bearer-secret>" --service-url http://127.0.0.1:8962 --advertise-url http://127.0.0.1:8002 --model-path "<local Chinese-CLIP model dir>"
-```
-
-- Pairing with the standalone registration package `lumichera_plugin_imgtext_to_vector` (add `--plugin-id` so reverse registration updates the same record):
-
-```sh
-python plugins/ai/imgtext-to-vector/ai.py --host 127.0.0.1 --port 8002 --token "<unique-bearer-secret>" --service-url http://127.0.0.1:8962 --advertise-url http://127.0.0.1:8002 --model-path "<local Chinese-CLIP model dir>" --plugin-id lumichera_plugin_imgtext_to_vector
+python plugins/ai/imgtext-to-vector/ai.py --host 127.0.0.1 --port 8002 --token "<unique-bearer-secret>" --service-url http://127.0.0.1:8962 --advertise-url http://127.0.0.1:8002 --model-path "<local model dir>"
 ```
 
 > **Using wrapper scripts or environment variables**: the repo also provides wrapper scripts (`plugins/ai/<name>/start.sh` for Linux / macOS, `plugins/ai/<name>/start.ps1` for Windows), and supports injecting the matching env vars (`LUMICHERA_AI_TOKEN`, `LUMICHERA_SERVICE_URL`, `LUMICHERA_ADVERTISE_URL`, `LUMICHERA_CLIP_MODEL`, `LUMICHERA_PLUGIN_ID`, etc.) via Docker / systemd.
@@ -713,15 +694,15 @@ Registration / unregistration notes:
 
 ```json
 {
-  "id": "face-detect-core",
-  "name": "Face Detect",
+  "id": "acme_face_detect",
+  "name": "Acme Face Detect",
   "type": "FaceDetect",
   "url": "http://127.0.0.1:8001",
   "key": "unique-bearer-secret",
   "time": "1797380000",
   "icon": "data:image/svg+xml;base64,...",
   "version": "1.0.0",
-  "author": "Lumichera",
+  "author": "Acme",
   "description": "External face detection service",
   "homepage": "",
   "protocol_version": "1"
@@ -814,7 +795,7 @@ curl -H "Authorization: Bearer dev-token" http://127.0.0.1:8001/model/status
 
 The response must include all four string fields, with `status: "ready"` when the model is ready.
 
-4. Verify the registration record in the host: call `GET /appstore/expand/list` and check `Id`, `Source`, `Url`, and `Activated`. When using `lumichera_plugin_imgtext_to_vector`, verify `Id` matches and no extra `manual` record for `image-text-vector` was created.
+4. Verify the registration record in the host: call `GET /appstore/expand/list` and check `Id`, `Source`, `Url`, and `Activated`; if an `external` registration package was imported beforehand, verify that `Id` matches the package's `manifest.json` and no extra `manual` record was created.
 5. Enable/disable state: first-time manual registration defaults to `activated=false` and is excluded from scheduling. Call `PATCH /appstore/expand/active` with an authorized account sending `id=<plugin ID>&active=true`; re-registering the same ID preserves the existing enabled state.
 6. Verify runtime state: call `GET /appstore/expand/status?id=<plugin ID>` and confirm `Status` is `ready` and `Online` is `true`; read the external endpoint from `Url` in the list response.
 7. Business verification: send a real business request through the host (face detection or vector extraction) to confirm the host routes to the target plugin properly; hitting the plugin's own `/model/status` does not prove the host has enabled and scheduled it.
@@ -883,8 +864,8 @@ Examples:
 {
   "Data": [
     {
-      "Id": "face-detect-core",
-      "Name": "Face Detect",
+      "Id": "acme_face_detect",
+      "Name": "Acme Face Detect",
       "Url": "http://127.0.0.1:8001",
       "Kind": "expand",
       "Type": "FaceDetect",
@@ -893,7 +874,7 @@ Examples:
       "Version": "1.0.0",
       "Activated": true,
       "Runtime": {
-        "Id": "face-detect-core",
+        "Id": "acme_face_detect",
         "Mode": "external",
         "Status": "ready",
         "Online": true,
@@ -909,8 +890,8 @@ Examples:
 ```json
 {
   "Data": {
-    "face-detect-core": {
-      "Id": "face-detect-core",
+    "acme_face_detect": {
+      "Id": "acme_face_detect",
       "Mode": "external",
       "Status": "ready",
       "Online": true,
@@ -1012,14 +993,14 @@ Each GitHub Release must upload a UTF-8 `release-assets.json` (version 1 object 
 }
 ```
 
-**External example** (consistent with the officially approved `lumichera_plugin_imgtext_to_vector` `1.0.0` registration asset filename):
+**External example** (matching `id: "acme_imgtext_vector"` in §4.2):
 
 ```json
 {
   "schema_version": 1,
   "artifacts": [
     {
-      "file": "candidate-lumichera_plugin_imgtext_to_vector-1.0.0-any-any.zip",
+      "file": "acme_imgtext_vector-1.0.0-any-any.zip",
       "os": "any",
       "arch": "any",
       "min_service_version": "",
@@ -1048,8 +1029,8 @@ Run static checks from the **corresponding repository root** (examples assume ZI
 1. **In the `lumichera_plugins_control` repo root**, run single-package and full-release validation. The example below uses the currently supported **External** package (matching §6.2 asset naming; change `--no-prerelease` to `--prerelease` for prereleases):
 
 ```powershell
-python -m app.cli inspect .\dist\candidate-lumichera_plugin_imgtext_to_vector-1.0.0-any-any.zip --os any
-python -m app.cli verify-release --plugin-id lumichera_plugin_imgtext_to_vector --release-assets .\dist\release-assets.json --tag v1.0.0 --no-prerelease
+python -m app.cli inspect .\dist\acme_imgtext_vector-1.0.0-any-any.zip --os any
+python -m app.cli verify-release --plugin-id acme_imgtext_vector --release-assets .\dist\release-assets.json --tag v1.0.0 --no-prerelease
 ```
 
    `inspect` validates a single ZIP layout and `manifest.json`; `verify-release` also checks Git tag, version, prerelease flag, `release-assets.json`, and multi-package consistency within the same Release. Both commands require `"protocol_version": "1"` explicitly.
@@ -1152,7 +1133,7 @@ For complete Registry admission, TUF signing, upgrade/rollback, and error code d
 - [ ] Bearer token strictly enforced; registration key matches service token
 - [ ] Reverse registration encryption, timestamp, and icon follow spec; unregistration uses `POST /appstore/expand/register/delete`; reference client's legacy `DELETE` limitation noted; **verify unregistration by source**: `manual` deletes the entire record, `local`/`store` keeps install record, version, source, and enabled state while clearing URL and setting runtime state to `stopped`
 - [ ] First manual registration defaults to disabled; verify `Id`, `Source`, `Url`, `Activated` in `GET /appstore/expand/list`, enable via `PATCH /appstore/expand/active`, and verify `ready` + `Online=true` in `GET /appstore/expand/status`
-- [ ] Standalone registration package and reference service use matching plugin IDs; `lumichera_plugin_imgtext_to_vector` creates no extra `manual` record
+- [ ] When using an `external` registration package, the `id` reverse-registered by the external service matches `manifest.json` in the package and no extra `manual` record is created
 - [ ] Business API shapes, dimensions/stream format, and timeouts pass host validation; actual host-side business call verified
 - [ ] Listen address, advertise address, and Service URL are all reachable in cross-host setups
 - [ ] Status endpoint exposes model-load failures and recovers to `ready` after fix
@@ -1183,7 +1164,6 @@ For complete Registry admission, TUF signing, upgrade/rollback, and error code d
 
 - [Storage Plugin Development and Integration Specification (Appendix A)](#sec-appendix-a)
 - [Storage Plugin Config Schema Specification](#sec-app-a-2-3)
-- [External Image-Text Vector Registration Package (Appendix B)](#sec-appendix-b)
 - [Storage OAuth Authorization Frontend Guide](https://github.com/Lumichera/lumichera_service/blob/main/docs/storage-oauth-frontend-guide.md)
 - [Storage Config Schema Core Package and Built-in Sources](https://github.com/Lumichera/lumichera_service/tree/main/src/core/storageschema)
 - [Managed Transport and Bootstrap Frames](https://github.com/Lumichera/lumichera_service/tree/main/src/core/plugintransport)
@@ -2471,172 +2451,3 @@ All plugins below are maintained in standalone repositories. Each plugin's entry
 - [ ] OAuth drivers use `storage.NewPluginOAuthWriteback` and implement `PluginOAuthUpdater`; never write back on ephemeral instances or publish before confirmation
 - [ ] Passes §13.1 Go E2E (`plugintest`) and §13.2 real-process bootstrap/shutdown tests
 - [ ] No REST/HTTP listeners or legacy `/storage/v1` routes
-
----
-
-<a id="sec-appendix-b"></a>
-## Appendix B: External Image-Text Vector Registration Package
-
-<a id="sec-appendix-b-1"></a>
-### B.1 Registration Package Description (README)
-
-<a id="sec-app-b1-title"></a>
-#### Image-Text to Vector (`lumichera_plugin_imgtext_to_vector`) External Registration Package
-
-Minimal `external` registration package for Lumichera / `lumichera_service`, declaring extension identity and deployment instructions only—no Python/Go source, runtime, model weights, or credentials included.
-
-<a id="sec-app-b1-h1"></a>
-##### Plugin Identity (Single Source of Truth: `manifest.json`)
-
-| Field | Value |
-| --- | --- |
-| `id` | `lumichera_plugin_imgtext_to_vector` |
-| `kind` | `expand` |
-| `type` | `ImageTextToVector` |
-| `mode` | `external` |
-| `protocol_version` | `"1"` |
-| `health.path` | `/model/status` |
-
-<a id="sec-app-b1-h2"></a>
-##### Architecture
-
-- **Registration package**: supplies extension metadata, icon, and deployment docs; formal builds include the [Apache-2.0 License](https://github.com/Lumichera/lumichera_service/tree/main/src/app/expand/lumichera_plugin_imgtext_to_vector/LICENSE) via `--include-license`.
-- **Standalone inference service**: Python Chinese-CLIP service and Go management panel are installed, started, and maintained by the deployer from a separate repo; see [B.2 Standalone Deployment Guide](#sec-appendix-b-2).
-- **Mandatory auth & recoverable failures**: requires `Authorization: Bearer <token>`; keeps listening with `status: "failed"` on model load failure and recovers to `ready` via `POST /model/load`.
-
-<a id="sec-app-b1-h3"></a>
-##### Compatibility Statement
-
-> Current build is a **Candidate**. Do not declare untested platform or host-version compatibility before completing real installation, registration, reconnect, Token/URL rotation, offline real-model load, and rollback acceptance on the target Lumichera host version.
-
----
-
-<a id="sec-appendix-b-2"></a>
-### B.2 Standalone Deployment Guide
-
-<a id="sec-app-b2-title"></a>
-#### Standalone Deployment Guide for Image-Text to Vector External Service
-
-Explains how to deploy, verify, and register `lumichera_plugin_imgtext_to_vector` (`type=ImageTextToVector`, `mode=external`, `protocol_version="1"`).
-
-> **Source and working directory**: Transcribed from [src/app/expand/lumichera_plugin_imgtext_to_vector/README.md](https://github.com/Lumichera/lumichera_service/blob/main/src/app/expand/lumichera_plugin_imgtext_to_vector/README.md) and [DEPLOYMENT.md](https://github.com/Lumichera/lumichera_service/blob/main/src/app/expand/lumichera_plugin_imgtext_to_vector/DEPLOYMENT.md). `setup_env.py`, `bootstrap.py`, and the Go management panel belong to a separate project whose source is not in this repo—run those commands from that project's root. Do not mix with the in-repo reference service [plugins/ai/imgtext-to-vector/ai.py](https://github.com/Lumichera/lumichera_service/blob/main/plugins/ai/imgtext-to-vector/ai.py), which uses `--model-path` / `LUMICHERA_CLIP_MODEL` rather than `models.json` + `bootstrap.py`.
->
-> **Compatibility note**: Candidate artifact pending full host acceptance before declaring compatibility ranges.
-
----
-
-<a id="sec-app-b2-h1"></a>
-##### 1. Deployment Boundaries
-
-- Lumichera host installs only the minimal `external` registration ZIP (`manifest.json`, `icon.png`, `README.md`, `DEPLOYMENT.md`, and optionally `LICENSE`).
-- Python inference service, venv, local model weights, and Go management panel are maintained separately—never pack them into the registration ZIP.
-- Never write real tokens, `lumichera_service` URLs, `panel-config.json`, or model paths into logs or artifacts.
-
----
-
-<a id="sec-app-b2-h2"></a>
-##### 2. Controlled Local Model Directory and `models.json`
-
-The inference service accepts only preconfigured model aliases—never arbitrary filesystem paths or remote downloads at load time.
-
-Prepare a controlled model root (e.g., `./models/`) and `models.json`:
-
-```json
-{
-  "models_root": "./models",
-  "models": [
-    {
-      "name": "chinese-clip-vit-base-patch16",
-      "local_dir": "chinese-clip-vit-base-patch16",
-      "weight_file": "model.safetensors",
-      "model_weight_sha256": "<64-char lowercase hex SHA-256>",
-      "model_version": "1.0.0"
-    }
-  ]
-}
-```
-
-<a id="sec-app-b2-h3"></a>
-###### Selecting and Switching Models in the Management Panel
-
-Save the model mapping config in the panel, select an alias from the dropdown, and click "Save Deployment Config" to set it as the auto-load target on next startup.
-
-While running, select a model and click "Load Selected Model" (or "Restart and Load Selected Model" if one is already loaded). Switching briefly interrupts inference and applies only to the current run; digest/version overrides may be supplied in the panel.
-
-<a id="sec-app-b2-h4"></a>
-###### Model Directory Layout Requirements
-
-1. `local_dir` and `weight_file` must be relative paths; no `..`, absolute paths, or symlink escapes.
-2. Each `local_dir` must contain **exactly one identifiable** weight file (e.g., single `model.safetensors` or `pytorch_model.bin`); dual weights, format conflicts, and sharded indexes (`*.index.json`) are rejected.
-3. When either the request or `models.json` provides `model_weight_sha256`, the service verifies the digest before loading, loads strictly with `local_files_only=True`, and re-verifies after load to mitigate TOCTOU.
-4. If the request passes `sha256` that cannot be bound to the unique local weight, fail-closed with `model_sha256_unverifiable`.
-5. If neither side provides `model_weight_sha256`, loading proceeds in explicit unverified mode: logs a warning, sets `sha256_verified: false` and `model_weight_sha256: ""` in `/model/status`, and never fabricates a digest (still checking unique layout and load-time TOCTOU).
-
----
-
-<a id="sec-app-b2-h5"></a>
-##### 3. Keep the Three SHA-256 Types Strictly Separate
-
-| Digest Field | Object Verified | Purpose |
-| --- | --- | --- |
-| `dependency_lock_sha256` | `requirements.lock.txt` | Python venv fingerprint |
-| `model_weight_sha256` | Actual model weight file in controlled local dir | Model integrity & load binding |
-| `artifact_sha256` | Registration ZIP / Release asset | Registry & release artifact identity |
-
-Never substitute one digest type for another.
-
----
-
-<a id="sec-app-b2-h6"></a>
-##### 4. Install and Start the Python Service Independently
-
-<a id="sec-app-b2-h7"></a>
-###### 4.1 Prepare Python Environment (Python 3.10–3.13)
-
-```bash
-python setup_env.py --device auto
-python setup_env.py --check
-```
-
-<a id="sec-app-b2-h8"></a>
-###### 4.2 Start the External Inference Service
-
-`--token` is required (empty token fails immediately; only `--check-env` is exempt):
-
-```bash
-python bootstrap.py \
-  --host 0.0.0.0 \
-  --port 18080 \
-  --token "<64-char random hex token>" \
-  --models-config /path/to/models.json \
-  --auto-load \
-  --model-name chinese-clip-vit-base-patch16
-```
-
-- Exits logging the conflicting address/port if already in use (Windows allows only one listener per address:port).
-- Keeps HTTP listening on model-load failure, returning `status="failed"`, stable `error_code`, and sanitized `error` on `/model/status`.
-- After fixing the model dir or `models.json`, call `POST /model/load` to recover to `ready` without restarting.
-
----
-
-<a id="sec-app-b2-h9"></a>
-##### 5. Manage Registration Lifecycle with the Go Panel
-
-```bash
-go run . --listen 127.0.0.1:18090 --config panel-config.json --pkg-dir src
-```
-
-- While running, "Start Service" shows "Service Running" (disabled); use "Restart" or "Unregister & Stop". Check model readiness on the status card.
-- `src/manifest.json` is the single source of truth for plugin identity; invalid manifests block registration.
-- `panel-config.json` uses strict JSON decoding rejecting unknown/removed legacy fields (`nas_targets`, `nas_url`, `plugin_id`, `plugin_name`, `description`, `author`, `homepage`, `registered`, `legacy_registered`, `legacy_confirmation_required`).
-- When upgrading from legacy non-empty target lists, clear old remote registrations or convert snapshots manually to `lumichera_service_targets`, `lumichera_service_url`, `desired_state`, `current_state`, `auto_restore`.
-- When token, advertise URL, or manifest changes, strictly follow: unregister via `POST /appstore/expand/register/delete` using the frozen old snapshot (never legacy `DELETE /appstore/expand/register`) → after success, `POST` register with the new snapshot.
-- Before stopping or exiting, the panel cancels retries and unregisters all registered targets using old snapshots within a shared timeout.
-- After graceful shutdown timeout, the panel force-kills the process tree (Job Object on Windows).
-
----
-
-<a id="sec-app-b2-h10"></a>
-##### 6. Upgrade, Migration, and Rollback
-
-Migrating from old `managed` mode to same-ID `external` mode is a breaking change requiring strict preconditions (host and Registry approval, unused new SemVer, backup and rollback drill).

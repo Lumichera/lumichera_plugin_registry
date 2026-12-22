@@ -232,19 +232,20 @@ python scripts\check_revision.py --base-ref origin/main
 python -m unittest discover -s tests -p "test_registry_rules.py" -v
 ```
 
-2026-12-07 实测通过结果（使用固定上游 `b2dd8fb680e5cc472a421af6370673395bc83a78`、本地 `go-tuf` CLI、`python-tuf 7.0.1` 与本机 HTTP 服务）：
-- `python -m unittest discover -s tests -v`：`Ran 11 tests in 144.096s — OK`（覆盖首次播种、`1 -> 2` 发布、同字节续签、同版本不同字节 `root`/`targets`/`snapshot` 拦截、独立修订回退、同修订改字节、历史无摘要状态、严格 `--expected-state` 结构与模式矛盾拦截、完整面板模式缺 `--control-dir` 拦截、`Updater` 内部根链接与不同封装合法远端同版本根核对、显式 `--prev-state` 缺文件/空对象/预期模式错配（`--expected-prev-mode`）及不完整 `root_chain`（缺 `1..N` 或与 `metadata.root` 不符）拦截、签名图标目标与旧摘要 `targets/icons/` 别名上传前与发布后缺失/篡改拦截、已有站点升级缺 `--prev-metadata-dir` 缓存及面对已启动站点将候选/篡改缓存误作旧缓存拦截、URL/跨批/HTML/JS/CSS/清单/图标/旧摘要负例、有无清单的双入口 404、Pages 返回旧批次、合法根轮换 `1 -> 2`、同版本远端根内容不符拦截、过期 `timestamp` 与过期 `snapshot` 恢复路径、真实合规 PNG 图标与占位图回退、控制侧 `sync-preview` 与工作流契约；Linux/Ubuntu POSIX 符号链接实机行为待 PR 合入前在 `ubuntu-latest` 的 `panel-ci.yml` 复跑确认）。
+2026-12-07 历史实测记录（使用固定上游 `b2dd8fb680e5cc472a421af6370673395bc83a78`、本地 `go-tuf` CLI、`python-tuf 7.0.1` 与本机 HTTP 服务）：
+- `python -m unittest discover -s tests -v`：`Ran 11 tests in 144.096s — OK`（覆盖首次播种、`1 -> 2` 发布、同字节续签、同版本不同字节 `root`/`targets`/`snapshot` 拦截、独立修订回退、同修订改字节、历史无摘要状态、严格 `--expected-state` 结构与模式矛盾拦截、完整面板模式缺 `--control-dir` 拦截、`Updater` 内部根链接与不同封装合法远端同版本根核对、显式 `--prev-state` 缺文件/空对象/预期模式错配（`--expected-prev-mode`）及不完整 `root_chain`（缺 `1..N` 或与 `metadata.root` 不符）拦截、签名图标目标与旧摘要 `targets/icons/` 别名上传前与发布后缺失/篡改拦截、已有站点升级缺 `--prev-metadata-dir` 缓存及面对已启动站点将候选/篡改缓存误作旧缓存拦截、URL/跨批/HTML/JS/CSS/清单/图标/旧摘要负例、有无清单的双入口 404、Pages 返回旧批次、合法根轮换 `1 -> 2`、同版本远端根内容不符拦截、过期 `timestamp` 与过期 `snapshot` 恢复路径、真实合规 PNG 图标与占位图回退、控制侧 `sync-preview` 与工作流契约）。
 - `python scripts/check_registration.py registry/plugins/example-plugin.yaml registry/plugins/lumichera_plugin_imgtext_to_vector.yaml`：通过。
 - `python scripts/check_revision.py --base-ref origin/main`：通过（`catalog_revision 2 -> 2, revocations_revision 2 -> 2`）。
+- 当前 CI 证据：2026-12-19 的 [panel-ci run #10](https://github.com/Lumichera/lumichera_plugin_registry/actions/runs/50499391619) 在 `ubuntu-latest` 上通过，执行 `python3 -m unittest discover -s tests -v`，包含 POSIX 符号链接回归。
 
 ## 试点验收（按顺序确认）
 
-第 1–3 项已实测通过。第 4 项的线上验签与定时续签在运行，合法根轮换已通过离线回归，生产根轮换待演练。2026-12-08 复核第 5 项时，公开 Pages 已提供完整静态面板，线上 TUF 验签通过。第 6 项及测试撤销的服务端演练待验证。
+第 1–3 项已实测通过。第 4 项的线上验签和定时续签已有最新工作流运行记录（详见下方）；合法根轮换已通过离线回归，生产根轮换待演练。2026-12-08 对第 5 项的复核是历史记录：当时公开 Pages 已提供完整静态面板，线上 TUF 验签通过。第 6 项及测试撤销的服务端演练待验证。
 
 1. Release 真实可下载，候选 PR 检查自动运行。发现流程使用 GitHub App 令牌创建 PR。以默认 `GITHUB_TOKEN` 创建的 PR 须经审批才会运行必需检查。【已验：Discover 经 App 令牌创建 PR，必需检查自动运行】
 2. 未审批版本不出现在目录；草稿、标签不一致、平台冲突、宿主区间相接重叠、Unix 可执行位缺失、错包都不能通过发布。【已验：目录只收已批准版本，登记与验包负例均被拦截】
 3. 重复发现同一制品保持幂等；同版本换包被拒绝并告警。【已验：Discover 重复运行无变化，换包被登记校验与附件身份核对拒绝】
-4. 签名产物可从 Pages 验证；无新 Release 时可定时续签；部署中断可恢复；持旧信任根的 服务端 可跨多个根版本逐级轮换。【部分已验：线上验签与每日续签在跑；`1 -> 2` 根轮换已离线回归验证，生产根轮换未演练】
+4. 签名产物可从 Pages 验证；无新 Release 时可定时续签；部署中断可恢复；持旧信任根的 服务端 可跨多个根版本逐级轮换。【部分已验：2026-12-21 的[续签 run #20](https://github.com/Lumichera/lumichera_plugin_registry/actions/runs/50722797365)与 2026-12-22 的[签名发布 run #7](https://github.com/Lumichera/lumichera_plugin_registry/actions/runs/50929938891)均通过部署后线上验签；`1 -> 2` 根轮换已离线回归验证，生产根轮换待演练，部署中断恢复未由这些运行验证】
 5. 图标摘要错误时面板显示占位图；面板与签名目录一致且无需登录。【已验：公开入口可访问，完整面板、旧摘要 `panel.json` 与两款插件的图标均通过线上验签；占位回退已通过离线回归】
 6. 真实 服务端 可独立安装（插件中心停机时仍可浏览、安装、更新）。【未验】
 
@@ -253,8 +254,9 @@ python -m unittest discover -s tests -p "test_registry_rules.py" -v
 ### 完整面板上线验收记录
 
 - [x] 2026-12-08 复核时，公开 Pages 的根路径、`/index.html`、`/panel-config.json` 和 `/panel.json` 均返回 HTTP 200。使用 `tuf/1.root.json`、`--panel-mode required` 和面板 CI 固定版本的控制仓库验签，12 个面板文件与 2 个兼容图标别名全部通过。公开数据中的目录与撤销修订均为 `2`，撤销清单包含 `rev-drill-001`。
-- [ ] 核对首次部署工作流的 `--expected-state` 批次验签记录，并完成浏览器页面状态栏、撤销清单视图、插件图标及本地控制侧 `sync-preview` 核对。
-- [ ] 在满足续签阈值的自动续签运行中，记录 TUF 版本推进、未重签角色的原始字节保留情况及完整面板线上验签结果。
+- [x] 2026-12-22 的[签名发布 run #7](https://github.com/Lumichera/lumichera_plugin_registry/actions/runs/50929938891)通过 `--expected-state` 批次线上验签。
+- [ ] 完成浏览器页面状态栏、撤销清单视图、插件图标及本地控制侧 `sync-preview` 核对。
+- [x] 2026-12-21 的[续签 run #20](https://github.com/Lumichera/lumichera_plugin_registry/actions/runs/50722797365)达到续签阈值，并通过重签、未重签角色与面板保留检查、部署和线上验签。
 
 ## 上线前检查清单
 
