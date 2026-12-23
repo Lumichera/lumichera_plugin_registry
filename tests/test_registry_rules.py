@@ -603,6 +603,24 @@ class RegistrationTests(unittest.TestCase):
                     self.assertFalse(check_registration.check_file(
                         _write_yaml(td, "bad.yaml", data)))
 
+    def test_plugin_metadata_optional_fields(self):
+        with tempfile.TemporaryDirectory() as td:
+            reg = _external_registration()
+            reg.update(description="Demo plugin", author="Lumichera", homepage="https://github.com/Lumichera/example")
+            self.assertTrue(check_registration.check_file(_write_yaml(td, "ok.yaml", reg)))
+            for field, value in (
+                ("description", ""),
+                ("description", " padded "),
+                ("description", "x" * 513),
+                ("author", "y" * 129),
+                ("homepage", "ftp://example.com"),
+                ("author", 123),
+            ):
+                with self.subTest(field=field, value=value):
+                    bad = _external_registration()
+                    bad[field] = value
+                    self.assertFalse(check_registration.check_file(_write_yaml(td, "bad.yaml", bad)))
+
     def test_non_overlapping_intervals(self):
         reg = _external_registration()
         v = reg["versions"][0]
@@ -808,11 +826,15 @@ class ScriptIntegrationUnitTests(unittest.TestCase):
             (reg_dir / "s3-plugin.yaml").unlink()
             ext = _external_registration()
             ext["versions"][0]["approved"] = True
+            ext.update(description="Demo plugin", author="Lumichera", homepage="https://github.com/Lumichera/example")
             (reg_dir / "ext.yaml").write_text(
                 yaml.safe_dump(ext, allow_unicode=True, sort_keys=False), encoding="utf-8"
             )
             loaded = build_catalog.load_registrations(str(reg_dir))
             self.assertNotIn("storage_type", loaded[0]["versions"][0])
+            self.assertEqual(loaded[0]["description"], "Demo plugin")
+            self.assertEqual(loaded[0]["author"], "Lumichera")
+            self.assertEqual(loaded[0]["homepage"], "https://github.com/Lumichera/example")
 
     def test_tuf_publish_catalog_storage_compare(self):
         reg_v = _storage_registration()["versions"][0]
