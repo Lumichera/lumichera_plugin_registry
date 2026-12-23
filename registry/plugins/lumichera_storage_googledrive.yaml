@@ -54,7 +54,7 @@ versions:
     commit_sha: "bb9714a06965d0d933b7970bb7823eeea1136746"
     release_id: 494240312
     prerelease: false
-    approved: false
+    approved: true
     storage_type: "googledrive"
     storage_protocol_version: "1"
     transport:
