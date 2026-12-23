@@ -3,6 +3,9 @@ repo: Lumichera/lumichera_storage_googledrive
 schema_version: 1
 type: Storage
 name: Google Drive Storage Driver
+description: "Managed Google Drive storage driver plugin with resumable fragment upload."
+author: Lumichera
+homepage: "https://github.com/Lumichera/lumichera_storage_googledrive"
 versions:
   - version: "1.0.0"
     tag: v1.0.0
