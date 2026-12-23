@@ -1,0 +1,7 @@
+plugin_id: lumichera_storage_googledrive
+repo: Lumichera/lumichera_storage_googledrive
+schema_version: 1
+type: Storage
+name: Google Drive Storage Driver
+versions: []
+revocations: []
