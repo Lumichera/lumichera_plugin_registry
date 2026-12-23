@@ -3,5 +3,46 @@ repo: Lumichera/lumichera_storage_googledrive
 schema_version: 1
 type: Storage
 name: Google Drive Storage Driver
-versions: []
+versions:
+  - version: "1.0.0"
+    tag: v1.0.0
+    mode: managed
+    commit_sha: "990fb14026449e9ff3168cdfba34dd0406bd42fb"
+    release_id: 494028295
+    prerelease: false
+    approved: false
+    storage_type: "googledrive"
+    storage_protocol_version: "1"
+    transport:
+      protocol: grpc
+      version: "1"
+      security: mtls
+    assets:
+      - file: lumichera_storage_googledrive-1.0.0-windows-amd64.zip
+        asset_id: 925837104
+        download_url: "https://github.com/Lumichera/lumichera_storage_googledrive/releases/download/v1.0.0/lumichera_storage_googledrive-1.0.0-windows-amd64.zip"
+        sha256: "a5933d23bf04bb60ace0dbeef860c44952bedd9d232934b64fa9a3f6b782edc5"
+        size: 5381667
+        os: windows
+        arch: amd64
+        min_service_version: "1.5.0"
+        max_service_version: 
+      - file: lumichera_storage_googledrive-1.0.0-linux-amd64.zip
+        asset_id: 925837115
+        download_url: "https://github.com/Lumichera/lumichera_storage_googledrive/releases/download/v1.0.0/lumichera_storage_googledrive-1.0.0-linux-amd64.zip"
+        sha256: "fe8363fb33c2299c73bcf268a89f535d163706202160f1ac298bb5a0cfcbd3e9"
+        size: 5224475
+        os: linux
+        arch: amd64
+        min_service_version: "1.5.0"
+        max_service_version: 
+      - file: lumichera_storage_googledrive-1.0.0-linux-arm64.zip
+        asset_id: 925837106
+        download_url: "https://github.com/Lumichera/lumichera_storage_googledrive/releases/download/v1.0.0/lumichera_storage_googledrive-1.0.0-linux-arm64.zip"
+        sha256: "6c222bdc829e6c6e6348d7b11ef72478513012ffa3d266047b595dff93d3d382"
+        size: 4750110
+        os: linux
+        arch: arm64
+        min_service_version: "1.5.0"
+        max_service_version: 
 revocations: []
