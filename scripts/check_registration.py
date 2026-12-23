@@ -172,6 +172,17 @@ def check_file(path):
         ok = fail(f"{path}: name 必须是不含首尾空白的非空字符串") and ok
     elif len(reg_name.encode("utf-8")) > rules.MAX_NAME_BYTES:
         ok = fail(f"{path}: name 超过 {rules.MAX_NAME_BYTES} UTF-8 字节") and ok
+    for meta_field, max_bytes in (("description", 512), ("author", 128), ("homepage", 512)):
+        if meta_field not in data:
+            continue
+        meta_val = data.get(meta_field)
+        if not isinstance(meta_val, str) or not meta_val.strip() or meta_val != meta_val.strip():
+            ok = fail(f"{path}: {meta_field} 必须是不含首尾空白的非空字符串") and ok
+        elif len(meta_val.encode("utf-8")) > max_bytes:
+            ok = fail(f"{path}: {meta_field} 超过 {max_bytes} UTF-8 字节") and ok
+    if isinstance(data.get("homepage"), str) and data.get("homepage").strip():
+        if not data["homepage"].startswith(("https://", "http://")):
+            ok = fail(f"{path}: homepage 必须是 http(s) 链接") and ok
     versions = data.get("versions") or []
     if not isinstance(versions, list):
         ok = fail(f"{path}: versions 必须是列表") and ok
