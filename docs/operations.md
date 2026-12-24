@@ -217,10 +217,101 @@ python -m unittest discover -s tests -p "test_registry_rules.py" -v
 - 服务端联调与单测复核（2026-12-22，`lumichera_service`）：`core/app`、`controllers/appstore/expand`、`service/app/expand` 全部 Registry/撤销/1→2→3 根轮换/本地离线安装回归通过；本机服务端缓存 `metadata/root.json` 与 `tuf/1.root.json` SHA-256 一致（`736c2698...`），`browse/snapshot.json` 与 `policy.json` 验证通过，撤销演练与 `rev-drill-001` 显式解除（PR #25）及 `POST /appstore/registry/refresh` 联调闭环完成。
 - 控制侧 Storage 升级回归（2026-12-22）：全部 4 条工作流统一升级至 `lumichera_plugins_control` 提交 `34221bda67cca3add57b5dafe0b6e2ca7d696b0d`，同步对齐 `scripts/registry_rules.py` 并移除 `scripts/fetch_candidate_assets.py` 旧格式兼容层；全量离线回归 36/36 通过（12 项既有面板/TUF 回归 + 新增 `test_13_storage_plugin_verify_release_publish_panel_and_sync_preview` + 23 项规则单测），`check_registration.py`、`check_revision.py` 与工作流 YAML 校验全部通过。
 
+## 离线根介质演练与断网真机独立安装验证
+
+以下两项在运维窗口执行，执行完成并回填证据前，待办清单第 5 项保持未勾选。证据记录只包含公开摘要与日志位置，不得记录私钥、口令或介质内密钥文件内容。
+
+### 执行顺序与窗口前准备
+
+按「A 离线根介质演练 → B 断网真机安装 → 回填证据」顺序执行。
+
+窗口前（T-1 天）准备：
+
+- 确定窗口时间、操作人、复核人、离线机、真实宿主机、目标插件与目标服务版本。
+- 准备 3 份根介质与 3 个口令；确认离线机不联网，并提前拷入 `tuf` CLI `v0.7.0`（`go install github.com/theupdateframework/go-tuf/cmd/tuf@v0.7.0`）、仓库 `tuf/1.root.json` 与 `python-tuf` 验签脚本。
+- 确认真实宿主机可正常启动 `lumichera_service`，已上架目标插件并记录 `plugin_id`、版本、ZIP 文件名、大小、SHA-256；准备断网方式（禁用网卡或防火墙）与服务重启方式。
+
+### 1. 生产离线根介质演练（不发布候选根）
+
+- 操作清单、命令、验签脚本与记录表见 [tuf/KEY-CEREMONY.md](../tuf/KEY-CEREMONY.md#6-生产根轮换演练运维窗口不发布候选根)。
+- 离线机执行要点（不联网，不执行 `tuf commit`，不发布）：
+
+  ```bash
+  sha256sum 1.root.json
+  # 期望 736c2698753a5acf417ca3ff1a0d6582c671e4b48f693853b3bc8782c51519a2
+  mkdir root-rotation-drill && cd root-rotation-drill
+  mkdir -p repository keys staged
+  cp ../1.root.json repository/root.json
+  # 插入其中 2 份介质，将两把根密钥导入 keys/（介质原文件不动；同名时改名或合并）
+  tuf gen-key --expires=365 root
+  tuf sign root.json
+  cp staged/root.json candidate-2.root.json
+  sha256sum repository/root.json candidate-2.root.json
+  ```
+
+- 验签：使用 [tuf/KEY-CEREMONY.md](../tuf/KEY-CEREMONY.md#6-生产根轮换演练运维窗口不发布候选根) 中的 `python-tuf` 脚本验证 `1→2`，确认输出 `root 1->2 OK`；记录表格后删除整个 `root-rotation-drill/` 目录。
+- 验收标准：使用 2 份真实离线根介质完成 `1.root.json → 候选 2.root.json` 的 2/3 阈值签名；`python-tuf` 验签 `1→2` 通过；候选根版本号为 2、阈值 2、有效期约 1 年；线上 Pages 与仓库 `tuf/` 均无变化；演练后候选根与临时密钥副本已销毁。
+- **正式轮换前阻塞项**：当前工作流仍硬编码 `tuf/1.root.json`，且尚无将新 `N.root.json` 发布到 Pages 的链路；须在 2027-09-03 提前 90 天窗口开始前补齐并回归。
+
+### 2. 插件中心断网真机独立安装验证
+
+前置条件：真实宿主机已部署目标版本 `lumichera_service`；准备一个已上架插件，记录 `plugin_id`、版本、ZIP 文件名、大小与 SHA-256。
+
+操作步骤：
+
+1. 联网准备：触发 `POST /appstore/registry/refresh` 并轮询 `GET /appstore/registry/status`，确认本地缓存 `catalog.json`、`revocations.json` 与 TUF 元数据刷新成功；记录目录/撤销修订号与 `timestamp` 到期时间。
+2. 下载目标插件 ZIP 到宿主机本地目录，核对大小与 SHA-256 与目录登记一致。
+3. 断网：关闭宿主机网络（Linux 可用 `nmcli networking off` 或 `ip link set <iface> down`；Windows 可用 `Disable-NetAdapter -Name "<网卡名>" -Confirm:$false`），确认无法访问 GitHub 与 Pages，但本地服务接口仍可用。
+4. 断网独立安装：在插件中心通过本地/独立安装入口指定本地 ZIP 完成安装；确认安装校验使用本地缓存目录与包内 `manifest.json`，不发起外网请求。
+5. 功能验收：确认插件状态就绪，`GET /model/status` 返回 `ready`（如插件提供 `POST /model/load`，按需验证）；检查日志无外网下载失败或降级告警。
+6. 重启持久化：重启服务后再次确认插件仍已安装且状态就绪，本地缓存目录与撤销清单未丢失。
+
+常用核对命令：
+
+```bash
+curl -X POST http://127.0.0.1:<port>/appstore/registry/refresh
+curl http://127.0.0.1:<port>/appstore/registry/status
+sha256sum <plugin>-<version>-<os>-<arch>.zip
+curl -m 5 https://github.com          # 断网后应失败
+curl http://127.0.0.1:<port>/model/status
+```
+
+证据记录表：
+
+| 项目 | 记录值 |
+| --- | --- |
+| 执行日期 / 操作人 | |
+| 宿主机标识 / OS / 架构 | |
+| 服务版本 | |
+| 插件 ID / 版本 | |
+| ZIP 文件名 / 大小 / SHA-256 | |
+| 目录修订号 / 撤销修订号 / `timestamp` 到期 | |
+| 断网方式与断网确认结果 | |
+| 安装结果与 `/model/status` | |
+| 重启后状态 | |
+| 日志/截图归档位置 | |
+
+### 异常中止条件
+
+出现以下任一情况立即中止并恢复网络，保持第 5 项未勾选：
+
+- 根介质缺失、口令不可用、`1.root.json` 摘要不符；
+- 候选根验签失败或版本/阈值/有效期不符；
+- 插件 ZIP 摘要与目录不符；
+- 断网后无法安装、`/model/status` 未就绪或重启后丢失；
+- 发现任何外网请求或私钥/口令写入日志。
+
+### 窗口结束收口
+
+1. 将两份记录表结果整理到验收记录（仅公开摘要与日志位置）。
+2. 更新本文件与 [operations.en.md](./operations.en.md)：勾选第 5 项，并在「最新验证基线」补充演练日期、操作人、结果与证据位置。
+3. 提交 PR 并复核。
+4. 正式轮换前另开任务补齐 `N.root.json` 发布链路并解除工作流对 `tuf/1.root.json` 的硬编码。
+
 ## 待办演练与发布阻塞项
 
 - [x] 测试撤销演练：审批 → 签名 → 服务端阻断 → 重启持久化及 `rev-drill-001` 显式解除闭环（PR #25 合入并验收完成，2026-12-22）
 - [x] 后端触发 `POST /appstore/registry/refresh` 并轮询 `GET /appstore/registry/status` 后的状态确认（验收完成，2026-12-22）
 - [x] `example-plugin` 合规化收口（方案 A，2026-12-22 定案）：保留 `1.0.0` 按精确指纹豁免仅作历史归档，因 `lumichera_service` 的 `registry_catalog.go` 要求同一 `plugin_id` 下全部版本 `mode` 一致，不再沿用 `example-plugin` 发布 `1.0.1`；新示例插件改用新 `plugin_id`
 - [x] 首个 `Storage` 插件上线前完成控制侧固定提交升级与回归（2026-12-22 完成）：`panel-ci.yml`/`sign-publish.yml`/`renew.yml`/`validate.yml` 已统一锁定至 `34221bda67cca3add57b5dafe0b6e2ca7d696b0d`（支持 `Storage`/`protocol_version`/V1 字段及面板），对齐 `registry_rules.py`、移除 `fetch_candidate_assets.py` 旧格式兼容层，并完成含 `Storage` 端到端及新旧 `lumichera-verification-public/1` 摘要兼容在内的全量回归（36/36）
-- [ ] 生产根轮换演练与停机独立安装实测（`go-tuf/v2` 1→2→3 根轮换与本地离线安装单测已通过；剩余真实生产离线根介质演练及插件中心断网真机独立安装验证）
+- [ ] 生产根轮换演练与停机独立安装实测（`go-tuf/v2` 1→2→3 根轮换与本地离线安装单测已通过；剩余真实生产离线根介质演练及插件中心断网真机独立安装验证，按运维窗口执行：离线根演练见 [tuf/KEY-CEREMONY.md](../tuf/KEY-CEREMONY.md#6-生产根轮换演练运维窗口不发布候选根)，断网真机安装见[本文档](#离线根介质演练与断网真机独立安装验证)；正式轮换前须先补齐 `N.root.json` 发布链路并解除工作流对 `tuf/1.root.json` 的硬编码）

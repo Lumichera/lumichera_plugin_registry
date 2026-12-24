@@ -217,10 +217,101 @@ Latest verification baseline:
 - Server integration & unit test review (2026-12-22, `lumichera_service`): all Registry, revocation, 1→2→3 root rotation, and local offline install regressions in `core/app`, `controllers/appstore/expand`, and `service/app/expand` passed; local server cache `metadata/root.json` matches `tuf/1.root.json` SHA-256 (`736c2698...`), `browse/snapshot.json` and `policy.json` verified, and the revocation drill with explicit `rev-drill-001` release (PR #25) plus `POST /appstore/registry/refresh` confirmation are complete.
 - Control-side `Storage` upgrade regression (2026-12-22): all 4 workflows unified on `lumichera_plugins_control` commit `34221bda67cca3add57b5dafe0b6e2ca7d696b0d`, `scripts/registry_rules.py` aligned, and the legacy translation layer in `scripts/fetch_candidate_assets.py` removed; full offline regression passed 36/36 (12 existing panel/TUF tests + new `test_13_storage_plugin_verify_release_publish_panel_and_sync_preview` + 23 rule unit tests), along with `check_registration.py`, `check_revision.py`, and workflow YAML checks.
 
+## Offline Root Media Drill and Disconnected-Host Installation Verification
+
+Run both drills during an operations window. Keep item 5 of the pending list unchecked until they are executed and the evidence is recorded. Evidence must contain only public digests and log locations; never record private keys, passphrases, or key file contents.
+
+### Execution Order and Pre-Window Preparation
+
+Run in the order "A offline root media drill → B disconnected-host installation → record evidence".
+
+Preparation (T-1 day):
+
+- Confirm the window time, operator, reviewer, offline machine, real host, target plugin, and target service version.
+- Prepare the 3 root media and 3 passphrases; keep the offline machine disconnected and pre-copy the `tuf` CLI `v0.7.0` (`go install github.com/theupdateframework/go-tuf/cmd/tuf@v0.7.0`), repository `tuf/1.root.json`, and the `python-tuf` verification script.
+- Confirm the real host starts `lumichera_service` normally, one target plugin is published with `plugin_id`, version, ZIP filename, size, and SHA-256 recorded, and prepare the disconnection method (disable NIC or firewall) and service restart method.
+
+### 1. Production Offline Root Media Drill (Do Not Publish the Candidate Root)
+
+- See [tuf/KEY-CEREMONY.md](../tuf/KEY-CEREMONY.md#6-生产根轮换演练运维窗口不发布候选根) for the checklist, commands, verification script, and record table.
+- Key steps on the offline machine (no network, no `tuf commit`, no publication):
+
+  ```bash
+  sha256sum 1.root.json
+  # Expected: 736c2698753a5acf417ca3ff1a0d6582c671e4b48f693853b3bc8782c51519a2
+  mkdir root-rotation-drill && cd root-rotation-drill
+  mkdir -p repository keys staged
+  cp ../1.root.json repository/root.json
+  # Insert 2 media, import both root keys into keys/ (leave media untouched; rename or merge if names collide)
+  tuf gen-key --expires=365 root
+  tuf sign root.json
+  cp staged/root.json candidate-2.root.json
+  sha256sum repository/root.json candidate-2.root.json
+  ```
+
+- Verify the `1→2` chain with the `python-tuf` script in [tuf/KEY-CEREMONY.md](../tuf/KEY-CEREMONY.md#6-生产根轮换演练运维窗口不发布候选根) and confirm it prints `root 1->2 OK`; fill the record table, then delete the entire `root-rotation-drill/` directory.
+- Acceptance: use 2 of the 3 real offline root media to produce a `1.root.json → candidate 2.root.json` signature meeting the 2/3 threshold; `python-tuf` verifies the `1→2` chain; the candidate root has version 2, threshold 2, and an expiry about one year out; neither Pages nor `tuf/` in the repository changes; the candidate root and temporary key copies are destroyed after the drill.
+- **Blocker before formal rotation**: workflows still hardcode `tuf/1.root.json`, and there is no path yet to publish a new `N.root.json` to Pages; resolve and regress this before the 90-day window starting 2027-09-03.
+
+### 2. Plugin Center Disconnected-Host Independent Installation Verification
+
+Prerequisites: a real host running the target `lumichera_service` version; one published plugin with its `plugin_id`, version, ZIP filename, size, and SHA-256 recorded.
+
+Steps:
+
+1. Online preparation: trigger `POST /appstore/registry/refresh` and poll `GET /appstore/registry/status` until the local cache of `catalog.json`, `revocations.json`, and TUF metadata is refreshed; record the catalog/revocations revisions and `timestamp` expiry.
+2. Download the target plugin ZIP to a local directory on the host and verify its size and SHA-256 against the catalog entry.
+3. Disconnect: disable host networking (on Linux use `nmcli networking off` or `ip link set <iface> down`; on Windows use `Disable-NetAdapter -Name "<adapter>" -Confirm:$false`) and confirm GitHub and Pages are unreachable while the local service API remains available.
+4. Disconnected independent install: install from the local ZIP through the plugin center's local/independent installation entry; confirm verification uses the local cached catalog and the package `manifest.json` without external requests.
+5. Functional acceptance: confirm the plugin is ready and `GET /model/status` returns `ready` (verify `POST /model/load` as needed when the plugin provides it); check logs for no external download failures or degraded warnings.
+6. Restart persistence: after restarting the service, confirm the plugin is still installed and ready and the local cache and revocation list remain intact.
+
+Common verification commands:
+
+```bash
+curl -X POST http://127.0.0.1:<port>/appstore/registry/refresh
+curl http://127.0.0.1:<port>/appstore/registry/status
+sha256sum <plugin>-<version>-<os>-<arch>.zip
+curl -m 5 https://github.com          # must fail after disconnecting
+curl http://127.0.0.1:<port>/model/status
+```
+
+Evidence record:
+
+| Item | Value |
+| --- | --- |
+| Date / operator | |
+| Host ID / OS / architecture | |
+| Service version | |
+| Plugin ID / version | |
+| ZIP filename / size / SHA-256 | |
+| Catalog revision / revocations revision / `timestamp` expiry | |
+| Disconnection method and confirmation | |
+| Installation result and `/model/status` | |
+| Post-restart state | |
+| Log/screenshot archive location | |
+
+### Abort Conditions
+
+Stop immediately and restore networking if any of the following occurs; keep item 5 unchecked:
+
+- A root medium is missing, a passphrase is unavailable, or the `1.root.json` digest mismatches.
+- Candidate root verification fails or its version/threshold/expiry is wrong.
+- The plugin ZIP digest mismatches the catalog entry.
+- Installation fails while disconnected, `/model/status` is not `ready`, or state is lost after restart.
+- Any external request occurs, or private keys/passphrases appear in logs.
+
+### Window Close-Out
+
+1. Consolidate both record tables into the acceptance record (public digests and log locations only).
+2. Update this document and [operations.md](./operations.md): check item 5 and add the drill date, operator, result, and evidence location to "Latest verification baseline".
+3. Open a PR and have it reviewed.
+4. Before formal rotation, open a separate task to add the `N.root.json` publication path and remove the workflow hardcoding of `tuf/1.root.json`.
+
 ## Pending Drills and Release Blockers
 
 - [x] Test revocation drill: approval → signing → server blocking → persistence across restart and explicit `rev-drill-001` release closure (PR #25 merged and verified, 2026-12-22)
 - [x] Status confirmation after triggering `POST /appstore/registry/refresh` and polling `GET /appstore/registry/status` (verified, 2026-12-22)
 - [x] `example-plugin` compliance closure (Option A, decided 2026-12-22): retain `1.0.0` under exact-fingerprint exemption solely as a historical archive; because `lumichera_service`'s `registry_catalog.go` enforces a uniform `mode` across all versions under the same `plugin_id`, no `1.0.1` will be published under `example-plugin`—new example plugins must use a new `plugin_id`
 - [x] Control-side pinned commit upgrades and regressions before publishing the first `Storage` plugin (completed 2026-12-22): `panel-ci.yml`/`sign-publish.yml`/`renew.yml`/`validate.yml` unified on `34221bda67cca3add57b5dafe0b6e2ca7d696b0d` (supporting `Storage`/`protocol_version`/V1 fields and panel builds), `registry_rules.py` aligned, legacy translation layer in `fetch_candidate_assets.py` removed, and full regression passed 36/36 (including end-to-end `Storage` publish/panel/`sync-preview` and v2/v3 `lumichera-verification-public/1` compatibility)
-- [ ] Production root rotation drill and live offline installation verification (`go-tuf/v2` 1→2→3 root rotation and local offline install unit tests passed; remaining items are offline production root media drill and live disconnected-host installation check while the plugin center is unreachable)
+- [ ] Production root rotation drill and live offline installation verification (`go-tuf/v2` 1→2→3 root rotation and local offline install unit tests passed; remaining items are the real offline production root media drill and the plugin center disconnected-host independent installation check, to be executed during an operations window: see [tuf/KEY-CEREMONY.md](../tuf/KEY-CEREMONY.md#6-生产根轮换演练运维窗口不发布候选根) for the root drill and [this document](#offline-root-media-drill-and-disconnected-host-installation-verification) for the disconnected-host check; resolve the `N.root.json` publication path and remove the workflow hardcoding of `tuf/1.root.json` before formal rotation)
