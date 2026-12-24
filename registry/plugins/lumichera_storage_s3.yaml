@@ -1,0 +1,10 @@
+plugin_id: lumichera_storage_s3
+repo: Lumichera/lumichera_storage_s3
+schema_version: 1
+type: Storage
+name: S3 Storage Driver
+description: "Managed S3-compatible storage driver plugin."
+author: Lumichera
+homepage: "https://github.com/Lumichera/lumichera_storage_s3"
+versions: []
+revocations: []
