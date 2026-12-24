@@ -6,5 +6,46 @@ name: S3 Storage Driver
 description: "Managed S3-compatible storage driver plugin."
 author: Lumichera
 homepage: "https://github.com/Lumichera/lumichera_storage_s3"
-versions: []
+versions:
+  - version: "1.0.0"
+    tag: v1.0.0
+    mode: managed
+    commit_sha: "d6dc4ea3853dfe0da9275d852b34fbb756c1fb88"
+    release_id: 496168353
+    prerelease: false
+    approved: false
+    storage_type: "s3"
+    storage_protocol_version: "1"
+    transport:
+      protocol: grpc
+      version: "1"
+      security: mtls
+    assets:
+      - file: lumichera_storage_s3-1.0.0-windows-amd64.zip
+        asset_id: 934750951
+        download_url: "https://github.com/Lumichera/lumichera_storage_s3/releases/download/v1.0.0/lumichera_storage_s3-1.0.0-windows-amd64.zip"
+        sha256: "f275b77e0df49b2adc23b6baaafbb75bac9aee3bf0acd7885d7fdc88724c0ad9"
+        size: 7646108
+        os: windows
+        arch: amd64
+        min_service_version: "1.5.0"
+        max_service_version: 
+      - file: lumichera_storage_s3-1.0.0-linux-amd64.zip
+        asset_id: 934750944
+        download_url: "https://github.com/Lumichera/lumichera_storage_s3/releases/download/v1.0.0/lumichera_storage_s3-1.0.0-linux-amd64.zip"
+        sha256: "2de11b1fc5d17219f1c1a221abae415c1852f3ef66c8fd85ad7931fb980dc145"
+        size: 7440762
+        os: linux
+        arch: amd64
+        min_service_version: "1.5.0"
+        max_service_version: 
+      - file: lumichera_storage_s3-1.0.0-linux-arm64.zip
+        asset_id: 934750946
+        download_url: "https://github.com/Lumichera/lumichera_storage_s3/releases/download/v1.0.0/lumichera_storage_s3-1.0.0-linux-arm64.zip"
+        sha256: "7426f363814e6a5d8f09d2ae7a19de38d567400325d96fe8b04c2218fd5cf7e8"
+        size: 6685945
+        os: linux
+        arch: arm64
+        min_service_version: "1.5.0"
+        max_service_version: 
 revocations: []
