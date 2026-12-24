@@ -612,7 +612,7 @@ class RegistrationTests(unittest.TestCase):
             reg = _external_registration()
             reg.update(description="Demo plugin", author="Lumichera", homepage="https://github.com/Lumichera/example")
             self.assertTrue(check_registration.check_file(_write_yaml(td, "ok.yaml", reg)))
-            # 新登记缺 description/author 一律拒绝；homepage 可缺省
+            # 缺 description/author 一律拒绝；homepage 可缺省
             for field in ("description", "author"):
                 with self.subTest(missing=field):
                     bad = _external_registration()
@@ -621,13 +621,6 @@ class RegistrationTests(unittest.TestCase):
             no_homepage = _external_registration()
             self.assertNotIn("homepage", no_homepage)
             self.assertTrue(check_registration.check_file(_write_yaml(td, "ok.yaml", no_homepage)))
-            # 存量豁免插件缺展示元数据仍可通过（回填后移除豁免）
-            for legacy_id in sorted(check_registration.LEGACY_METADATA_EXEMPT_PLUGIN_IDS):
-                with self.subTest(legacy=legacy_id):
-                    legacy = _external_registration(plugin_id=legacy_id)
-                    legacy.pop("description")
-                    legacy.pop("author")
-                    self.assertTrue(check_registration.check_file(_write_yaml(td, "legacy.yaml", legacy)))
             for field, value in (
                 ("description", ""),
                 ("description", " padded "),
