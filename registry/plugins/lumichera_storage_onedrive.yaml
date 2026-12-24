@@ -3,6 +3,9 @@ repo: Lumichera/lumichera_storage_onedriver
 schema_version: 1
 type: Storage
 name: OneDrive Storage Driver
+description: "OneDrive storage with resumable uploads and thumbnail rendering."
+author: Lumichera
+homepage: "https://github.com/Lumichera/lumichera_storage_onedriver"
 versions:
   - version: "1.1.1"
     tag: v1.1.1
