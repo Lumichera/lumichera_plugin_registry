@@ -274,14 +274,19 @@ def load_registrations(registry_dir=REGISTRY_DIR):
                 "sha256": a.get("sha256"),
             } for a in v.get("assets") or []]
             versions.append(version_entry)
-        plugins.append({
+        entry = {
             "plugin_id": data.get("plugin_id"),
             "repo": data.get("repo"),
             "schema_version": data.get("schema_version"),
             "type": data.get("type"),
             "name": data.get("name"),
             "versions": versions,
-        })
+        }
+        for meta_key in ("description", "author", "homepage"):
+            meta_val = data.get(meta_key)
+            if isinstance(meta_val, str) and meta_val.strip():
+                entry[meta_key] = meta_val.strip()
+        plugins.append(entry)
     return plugins
 
 
