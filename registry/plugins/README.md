@@ -2,7 +2,7 @@
 
 每个插件一个文件：`registry/plugins/<plugin-id>.yaml`。字段依据最新插件开发指南（2026-12-18）、总修订计划 §2 / §2.1 与运维方案：登记插件 ID 与仓库的绑定，记录已批准的提交 SHA、Release ID、Asset ID 和实际 SHA-256。
 
-顶层可选展示元数据：`description`（≤ 512 UTF-8 字节）、`author`（≤ 128 UTF-8 字节）、`homepage`（http/https 链接，≤ 512 UTF-8 字节）。目录构建会把它们写入签名 `catalog.json`，供宿主商店与静态面板显示；修改这些字段会改变目录内容，同样需要递增 `catalog_revision` 并重新签名发布。
+顶层展示元数据：`description`（≤ 512 UTF-8 字节）与 `author`（≤ 128 UTF-8 字节）新登记必填、须与包内 manifest 一致；`homepage`（http/https 链接，≤ 512 UTF-8 字节）可选。展示元数据字段引入前已登记的存量插件（`example-plugin`、`lumichera_plugin_imgtext_to_vector`）暂豁免必填，补齐后移除豁免。目录构建会把它们写入签名 `catalog.json`，供宿主商店与静态面板显示；修改这些字段会改变目录内容，同样需要递增 `catalog_revision` 并重新签名发布。
 
 合法组合（新版本）：`Storage` + `managed`；`FaceDetect` / `ImageTextToVector` / `GeoDetect` + `external`。`Backup` 已收回内置；非 Storage 声明 `managed` 会被拒绝（`ErrManagedNonStorage`）。公开类型与模式见[插件开发与调试指南](../../docs/lumichera-plugin-development-debugging-guide.md)。
 

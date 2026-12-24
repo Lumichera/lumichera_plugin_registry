@@ -3405,6 +3405,8 @@ class PanelAndTufIntegrationTests(unittest.TestCase):
                 "schema_version": 1,
                 "type": "Storage",
                 "name": "Acme Storage",
+                "description": "Acme storage plugin.",
+                "author": "Lumichera",
                 "versions": [
                     {
                         "version": "1.0.0",
