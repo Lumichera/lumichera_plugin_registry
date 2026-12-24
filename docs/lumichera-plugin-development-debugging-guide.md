@@ -103,7 +103,6 @@
 | 外部图文向量插件 | `ImageTextToVector` | `external` | 同外部人脸插件 | 独立 HTTP 服务；Bearer Token；`/model/status` + `/text_to_vector` + `/image_to_vector` | [imgtext manifest](../plugins/ai/imgtext-to-vector/manifest.json)、[imgtext/ai.py](../plugins/ai/imgtext-to-vector/ai.py) |
 | 外部地理转换插件 | `GeoDetect` | `external` | 同外部插件 | 独立 HTTP 服务；按 `/model/status` 探活 | 当前仓库无独立示例实现 |
 | 内置存储驱动 | — | — | 宿主静态代码 | 进程内调用，不是插件 | [local.go](../src/core/storage/local.go) 等 |
-| `Backup` | `Backup` | — | 已收回宿主内置 | 不再作为公开插件类型 | — |
 
 说明：
 

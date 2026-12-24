@@ -105,7 +105,6 @@ This guide covers all plugin forms currently supported by Lumichera, taking you 
 | External Image-Text Vector Plugin | `ImageTextToVector` | `external` | Same as external face plugin | Standalone HTTP service; Bearer Token; `/model/status` + `/text_to_vector` + `/image_to_vector` | [imgtext manifest](https://github.com/Lumichera/lumichera_service/blob/main/plugins/ai/imgtext-to-vector/manifest.json), [imgtext/ai.py](https://github.com/Lumichera/lumichera_service/blob/main/plugins/ai/imgtext-to-vector/ai.py) |
 | External Geo Plugin | `GeoDetect` | `external` | Same as external plugins | Standalone HTTP service; health probed via `/model/status` | No standalone example implementation in current repo |
 | Built-in Storage Driver | — | — | Static host code | In-process call, not a plugin | [local.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/local.go), etc. |
-| `Backup` | `Backup` | — | Moved back into host built-ins | No longer a public plugin type | — |
 
 Notes:
 
