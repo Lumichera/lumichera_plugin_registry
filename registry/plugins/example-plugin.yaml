@@ -10,6 +10,9 @@ repo: Lumichera/example-plugin
 schema_version: 1
 type: FaceDetect             # 服务端支持的公开扩展类型（与包内 Manifest 一致）
 name: 示例插件         # 展示名，非空（与包内 Manifest 一致）
+description: "Registry 管线试点示例插件：仅实现健康检查端点，不提供实际 AI 能力。type 为现行受支持类型中的占位值，切勿装到生产 服务端 上当真人脸服务使用。"
+author: Lumichera
+homepage: "https://github.com/Lumichera/example-plugin"
 
 versions:
   - version: "1.0.0"

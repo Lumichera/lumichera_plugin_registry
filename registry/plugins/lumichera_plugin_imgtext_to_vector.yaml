@@ -3,6 +3,8 @@ repo: Lumichera/lumichera_plugin_imgtext_to_vector
 schema_version: 1
 type: ImageTextToVector
 name: 图文转向量
+description: "把中文文本或图片转成向量，供主程序做语义检索与图文匹配。"
+author: Lumichera
 versions:
   - version: "1.0.0"
     tag: v1.0.0

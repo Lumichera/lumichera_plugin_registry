@@ -7,6 +7,8 @@
 
 规则（依据最新插件开发指南 2026-12-18、总修订计划 §2.1、运维方案）：
 - 必填字段齐全；schema_version == 1；type 属于公开类型白名单。
+- 展示元数据 description / author 必填（与包内 manifest 一致）；
+  homepage 可选（manifest 中可空）。
 - 新版本仅允许 Storage + managed 或 FaceDetect/ImageTextToVector/GeoDetect +
   external；Backup 与未知类型拒绝（历史 example-plugin 1.0.0 按精确指纹豁免）。
 - version 是严格 SemVer，禁止 `+build` 元数据；tag 必须恰为 `v<version>`
@@ -174,6 +176,11 @@ def check_file(path):
         ok = fail(f"{path}: name 超过 {rules.MAX_NAME_BYTES} UTF-8 字节") and ok
     for meta_field, max_bytes in (("description", 512), ("author", 128), ("homepage", 512)):
         if meta_field not in data:
+            if meta_field in ("description", "author"):
+                ok = fail(
+                    f"{path}: 缺少展示元数据 {meta_field}"
+                    "（必填，与包内 manifest 一致）"
+                ) and ok
             continue
         meta_val = data.get(meta_field)
         if not isinstance(meta_val, str) or not meta_val.strip() or meta_val != meta_val.strip():

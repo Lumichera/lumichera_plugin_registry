@@ -127,6 +127,8 @@ def _external_registration(plugin_id="demo-ext", version="1.0.0"):
         "schema_version": 1,
         "type": "ImageTextToVector",
         "name": "Demo External",
+        "description": "Demo external plugin.",
+        "author": "Lumichera",
         "versions": [
             {
                 "version": version,
@@ -166,6 +168,8 @@ def _storage_registration(plugin_id="s3-plugin", version="1.0.0"):
         "schema_version": 1,
         "type": "Storage",
         "name": "S3 Storage",
+        "description": "Demo storage plugin.",
+        "author": "Lumichera",
         "versions": [
             {
                 "version": version,
@@ -603,11 +607,20 @@ class RegistrationTests(unittest.TestCase):
                     self.assertFalse(check_registration.check_file(
                         _write_yaml(td, "bad.yaml", data)))
 
-    def test_plugin_metadata_optional_fields(self):
+    def test_plugin_metadata_required_fields(self):
         with tempfile.TemporaryDirectory() as td:
             reg = _external_registration()
             reg.update(description="Demo plugin", author="Lumichera", homepage="https://github.com/Lumichera/example")
             self.assertTrue(check_registration.check_file(_write_yaml(td, "ok.yaml", reg)))
+            # 缺 description/author 一律拒绝；homepage 可缺省
+            for field in ("description", "author"):
+                with self.subTest(missing=field):
+                    bad = _external_registration()
+                    bad.pop(field)
+                    self.assertFalse(check_registration.check_file(_write_yaml(td, "bad.yaml", bad)))
+            no_homepage = _external_registration()
+            self.assertNotIn("homepage", no_homepage)
+            self.assertTrue(check_registration.check_file(_write_yaml(td, "ok.yaml", no_homepage)))
             for field, value in (
                 ("description", ""),
                 ("description", " padded "),
