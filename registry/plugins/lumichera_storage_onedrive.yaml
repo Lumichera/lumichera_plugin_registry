@@ -74,7 +74,7 @@ versions:
     commit_sha: "c8f68481d380722cd45e32762cf91e0715549d2e"
     release_id: 494775468
     prerelease: false
-    approved: false
+    approved: true
     storage_type: "onedrive"
     storage_protocol_version: "1"
     transport:
