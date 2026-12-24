@@ -13,7 +13,7 @@ versions:
     commit_sha: "d6dc4ea3853dfe0da9275d852b34fbb756c1fb88"
     release_id: 496168353
     prerelease: false
-    approved: false
+    approved: true
     storage_type: "s3"
     storage_protocol_version: "1"
     transport:
