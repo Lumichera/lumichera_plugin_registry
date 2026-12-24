@@ -612,20 +612,30 @@ class RegistrationTests(unittest.TestCase):
             reg = _external_registration()
             reg.update(description="Demo plugin", author="Lumichera", homepage="https://github.com/Lumichera/example")
             self.assertTrue(check_registration.check_file(_write_yaml(td, "ok.yaml", reg)))
-            # 缺 description/author 一律拒绝；homepage 可缺省
+            # description/author 缺失时一律拒绝；homepage 可缺省或留空
             for field in ("description", "author"):
                 with self.subTest(missing=field):
                     bad = _external_registration()
                     bad.pop(field)
                     self.assertFalse(check_registration.check_file(_write_yaml(td, "bad.yaml", bad)))
+                with self.subTest(legacy_missing=field):
+                    legacy_path = REPO_ROOT / "registry/plugins/example-plugin.yaml"
+                    legacy = yaml.safe_load(legacy_path.read_text(encoding="utf-8"))
+                    legacy.pop(field)
+                    self.assertFalse(check_registration.check_file(
+                        _write_yaml(td, "legacy.yaml", legacy)))
             no_homepage = _external_registration()
             self.assertNotIn("homepage", no_homepage)
             self.assertTrue(check_registration.check_file(_write_yaml(td, "ok.yaml", no_homepage)))
+            empty_homepage = _external_registration()
+            empty_homepage["homepage"] = ""
+            self.assertTrue(check_registration.check_file(_write_yaml(td, "ok.yaml", empty_homepage)))
             for field, value in (
                 ("description", ""),
                 ("description", " padded "),
                 ("description", "x" * 513),
                 ("author", "y" * 129),
+                ("homepage", " "),
                 ("homepage", "ftp://example.com"),
                 ("author", 123),
             ):

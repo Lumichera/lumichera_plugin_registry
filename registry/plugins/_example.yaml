@@ -4,9 +4,9 @@ repo: Lumichera/example-geo-service
 schema_version: 1
 type: GeoDetect               # Storage（仅 managed）| FaceDetect / ImageTextToVector / GeoDetect（external）
 name: Example Plugin          # 展示名，非空（与包内 Manifest 一致，<= 32 UTF-8 字节）
-description: "Example plugin description."  # required display metadata (match manifest), <= 512 UTF-8 bytes
-author: Lumichera             # required display metadata (match manifest), <= 128 UTF-8 bytes
-homepage: "https://github.com/Lumichera/example-geo-service"  # optional http/https link, <= 512 UTF-8 bytes
+description: "Example plugin description."  # required, non-empty; missing/empty fails CI without exception
+author: Lumichera             # required, non-empty; missing/empty fails CI without exception
+homepage: "https://github.com/Lumichera/example-geo-service"  # optional; may be omitted or ""; non-empty value must be an HTTP(S) link <= 512 UTF-8 bytes
 
 versions:
   - version: "1.0.0"

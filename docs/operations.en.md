@@ -196,6 +196,8 @@ All IDs in `rules[].id` and `releases[]` must be non-empty strings without leadi
 
 ## Local Validation and Regression Tests
 
+Registration CI requires a non-empty `description` and `author` for every plugin file. Missing or empty values fail CI, with no historical exemptions; both values should match the embedded manifest. `homepage` may be omitted or empty; a non-empty value must be an HTTP(S) URL. See the [registration file format](../registry/plugins/README.md) for field limits.
+
 Run the full offline regression suite from the repository root (`PLUGINS_CONTROL_DIR` points to the control repo checked out at the commit pinned in [panel-ci.yml](../.github/workflows/panel-ci.yml); see [Local Validation](../README.en.md#local-validation) for prerequisites):
 
 ```bash

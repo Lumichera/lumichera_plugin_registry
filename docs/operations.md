@@ -196,6 +196,8 @@
 
 ## 本地校验与回归测试
 
+登记 CI 对所有插件文件强制要求非空 `description` 和 `author`，缺失或留空都会失败，不设历史豁免；两项内容应与包内 manifest 一致。`homepage` 可省略或留空；非空时须为 HTTP(S) 链接。字段格式见[登记文件格式](../registry/plugins/README.md)。
+
 从仓库根目录运行全量离线回归（`PLUGINS_CONTROL_DIR` 指向按 [panel-ci.yml](../.github/workflows/panel-ci.yml) 固定提交检出的控制仓库，环境依赖见[本地校验](../README.md#本地校验)）：
 
 ```bash

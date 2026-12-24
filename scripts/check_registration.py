@@ -7,10 +7,10 @@
 
 规则（依据最新插件开发指南 2026-12-18、总修订计划 §2.1、运维方案）：
 - 必填字段齐全；schema_version == 1；type 属于公开类型白名单。
-- 展示元数据 description / author 必填（与包内 manifest 一致）；
-  homepage 可选（manifest 中可空）。
+- 展示元数据 description / author 必须为非空值；此必填校验适用于所有登记，不受历史版本豁免影响，且两项内容应与包内 manifest 一致。
+  homepage 可省略或留空；填写时必须是 HTTP(S) 链接。
 - 新版本仅允许 Storage + managed 或 FaceDetect/ImageTextToVector/GeoDetect +
-  external；Backup 与未知类型拒绝（历史 example-plugin 1.0.0 按精确指纹豁免）。
+  external；Backup 与未知类型拒绝（历史 example-plugin 1.0.0 的旧类型/模式仅按精确指纹豁免）。
 - version 是严格 SemVer，禁止 `+build` 元数据；tag 必须恰为 `v<version>`
   （与包内 manifest.version 的一致性由验包步骤核对）。
 - 预发布后缀与登记的 prerelease 标记必须相符。
@@ -183,6 +183,8 @@ def check_file(path):
                 ) and ok
             continue
         meta_val = data.get(meta_field)
+        if meta_field == "homepage" and meta_val == "":
+            continue
         if not isinstance(meta_val, str) or not meta_val.strip() or meta_val != meta_val.strip():
             ok = fail(f"{path}: {meta_field} 必须是不含首尾空白的非空字符串") and ok
         elif len(meta_val.encode("utf-8")) > max_bytes:
