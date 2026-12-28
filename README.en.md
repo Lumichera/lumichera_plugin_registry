@@ -6,7 +6,7 @@ Official plugin registry for Lumichera, handling plugin version registration, ap
 
 Plugin repositories release ZIP packages via GitHub Releases:
 - **`Storage` (`managed` only)**: ZIP packages contain the programs and resources managed by Lumichera.
-- **`MediaProcessing` (`managed` only)**: Also run as managed processes, providing video probing, frame extraction, and transcoding. This repository's registration and validation rules already support the type, but it cannot go live until the host store and the control repository are adapted (see below).
+- **`MediaProcessing` (`managed` only)**: Also run as managed processes, providing video probing, frame extraction, and transcoding. This repository's registration and validation rules, the host store, and the pinned control repository commit all support this type (see below).
 - **`FaceDetect` / `ImageTextToVector` / `GeoDetect` (`external` only)**: ZIP packages only register the plugin identity and version (platform may be `any/any`); the deployer runs the actual service independently.
 
 The Lumichera server verifies the published catalog and revocation list against its bundled trust root, selects the latest compatible stable release based on revocation rules, host version, and platform, then downloads the ZIP package from the plugin repository and checks its file size and SHA-256 hash. Approved prereleases are installed only when explicitly selected.

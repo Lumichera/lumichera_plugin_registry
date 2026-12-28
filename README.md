@@ -6,7 +6,7 @@ Lumichera 官方插件注册表，负责插件版本的登记、审批与 TUF �
 
 各插件仓库通过 GitHub Release 发布 ZIP 插件包：
 - **`Storage`（仅 `managed` 模式）**：ZIP 包内包含由 Lumichera 托管运行的程序和资源。
-- **`MediaProcessing`（仅 `managed` 模式）**：同样由 Lumichera 托管运行，提供视频探测、抽帧与转码能力。本仓库的登记与校验规则已支持该类型，但在宿主商店与控制仓库适配完成前尚不可上线发布（见下文）。
+- **`MediaProcessing`（仅 `managed` 模式）**：同样由 Lumichera 托管运行，提供视频探测、抽帧与转码能力。本仓库的登记与校验规则、宿主商店及工作流固定的控制仓库提交均已支持该类型（见下文）。
 - **`FaceDetect` / `ImageTextToVector` / `GeoDetect`（仅 `external` 模式）**：ZIP 包仅用于登记插件身份和版本信息（平台可选 `any/any`），实际服务由使用方独立部署。
 
 Lumichera 服务端会使用内置信任根校验本仓库发布的目录和撤销清单，按撤销规则、宿主版本和平台自动选择最新的兼容正式版，再从对应插件仓库下载 ZIP 包并核对文件大小和 SHA-256。已获批的预发布版（prerelease）仅在手动指定版本时才会安装。
