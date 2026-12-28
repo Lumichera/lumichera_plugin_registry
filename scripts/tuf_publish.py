@@ -810,6 +810,25 @@ def cmd_build_panel_manifest(args):
     return 0
 
 
+def _seed_bootstrap_state(args, repo, root_raw, extra=None):
+    """把 bootstrap 根写入本地仓库并产出 bootstrap 基线状态。"""
+    root = parse_meta(root_raw)
+    ver = root["version"]
+    if not _is_strict_int(ver) or ver < 1:
+        raise SystemExit(f"bootstrap root 版本号无效：{ver!r}")
+    with open(os.path.join(repo, "repository", f"{ver}.root.json"), "wb") as f:
+        f.write(root_raw)
+    with open(os.path.join(repo, "repository", "root.json"), "wb") as f:
+        f.write(root_raw)
+    state = {"mode": "bootstrap", "root_version": ver}
+    if extra:
+        state.update(extra)
+    if args.state_out:
+        _write_json(args.state_out, state)
+    print(json.dumps(state))
+    return 0
+
+
 def cmd_fetch(args):
     base = args.base_url.rstrip("/")
     repo = args.repo_dir
@@ -821,22 +840,40 @@ def cmd_fetch(args):
         if not args.bootstrap_root:
             raise SystemExit("线上尚无发布且未提供 --bootstrap-root，无法播种")
         root_raw = _read_regular_file(args.bootstrap_root, "bootstrap root")
-        root = parse_meta(root_raw)
-        ver = root["version"]
-        with open(os.path.join(repo, "repository", f"{ver}.root.json"), "wb") as f:
-            f.write(root_raw)
-        with open(os.path.join(repo, "repository", "root.json"), "wb") as f:
-            f.write(root_raw)
-        state = {"mode": "bootstrap", "root_version": ver}
-        if args.state_out:
-            _write_json(args.state_out, state)
-        print(json.dumps(state))
-        return 0
+        return _seed_bootstrap_state(args, repo, root_raw)
     if status != 200:
         raise SystemExit(f"获取线上 timestamp.json 失败（HTTP {status}）")
     if args.bootstrap_root:
-        raise SystemExit(
-            "线上已有发布元数据，拒绝在 bootstrap 模式下继续（常规发布请勿传 --bootstrap-root）"
+        # 线上已有发布时，bootstrap 仅用于信任根整体重做（rebootstrap）：
+        # 仓库内的根必须与线上 1.root.json 不同，且新根版本必须为 1。
+        # 同根误勾 bootstrap 仍拒绝，避免常规发布误入播种路径。
+        root_raw = _read_regular_file(args.bootstrap_root, "bootstrap root")
+        root = parse_meta(root_raw)
+        if root.get("_type") != "root" or root.get("version") != 1:
+            raise SystemExit(
+                "线上已有发布，bootstrap 重播种要求仓库内根为 version=1 的新信任根"
+            )
+        st_root, online_root_raw = http_get(f"{base}/metadata/1.root.json")
+        if st_root != 200:
+            raise SystemExit(
+                f"线上已有 timestamp 但取不到 1.root.json（HTTP {st_root}），拒绝重播种"
+            )
+        online_sha256 = hashlib.sha256(online_root_raw).hexdigest()
+        if online_sha256 == hashlib.sha256(root_raw).hexdigest():
+            raise SystemExit(
+                "线上已有发布元数据且仓库内根与线上根相同，拒绝在 bootstrap 模式下继续"
+                "（常规发布请勿传 --bootstrap-root）"
+            )
+        print(
+            "::warning::信任根重播种（rebootstrap）：线上旧根 "
+            f"sha256={online_sha256} 将被仓库内新根取代，"
+            "旧链元数据版本连续性不再适用"
+        )
+        return _seed_bootstrap_state(
+            args,
+            repo,
+            root_raw,
+            extra={"rebootstrap": True, "replaced_root_sha256": online_sha256},
         )
 
     # 先拉回所有历史 N.root.json（静态站保留全部历史根）

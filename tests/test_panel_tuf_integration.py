@@ -18,6 +18,7 @@ import sys
 import tempfile
 import threading
 import unittest
+from unittest import mock
 import zipfile
 import zlib
 from datetime import datetime, timedelta, timezone
@@ -3706,6 +3707,98 @@ class PanelAndTufIntegrationTests(unittest.TestCase):
                 self.assertFalse(sync_doc["used_fallback"])
             finally:
                 server.close()
+
+
+class FetchRebootstrapTests(unittest.TestCase):
+    """fetch 的 bootstrap 播种与信任根重播种（rebootstrap）离线单元测试。"""
+
+    def _root_bytes(self, marker):
+        return json.dumps(
+            {"signed": {"_type": "root", "version": 1, "marker": marker},
+             "signatures": []}
+        ).encode("utf-8")
+
+    def _run_fetch(self, tmp, *, online, bootstrap_root_bytes):
+        root_path = Path(tmp) / "1.root.json"
+        root_path.write_bytes(bootstrap_root_bytes)
+        state_out = Path(tmp) / "state.json"
+        args = mock.Mock(
+            base_url="https://example.invalid/registry",
+            repo_dir=str(Path(tmp) / "tufrepo"),
+            bootstrap_root=str(root_path),
+            trusted_root=None,
+            allow_expired_recovery=False,
+            state_out=str(state_out),
+            client_cache_dir=None,
+        )
+
+        def fake_http_get(url):
+            return online.get(url.rsplit("/", 1)[-1], (404, b""))
+
+        with mock.patch.object(tuf_publish, "http_get", fake_http_get):
+            with contextlib.redirect_stdout(io.StringIO()):
+                rc = tuf_publish.cmd_fetch(args)
+        return rc, json.loads(state_out.read_text(encoding="utf-8")), Path(args.repo_dir)
+
+    def test_blank_site_bootstrap_seeds(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            rc, state, repo = self._run_fetch(
+                tmp, online={}, bootstrap_root_bytes=self._root_bytes("new")
+            )
+            self.assertEqual(rc, 0)
+            self.assertEqual(state, {"mode": "bootstrap", "root_version": 1})
+            self.assertTrue((repo / "repository" / "1.root.json").is_file())
+
+    def test_same_root_bootstrap_on_published_site_refused(self):
+        root = self._root_bytes("same")
+        online = {
+            "timestamp.json": (200, b"{}"),
+            "1.root.json": (200, root),
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaises(SystemExit):
+                self._run_fetch(tmp, online=online, bootstrap_root_bytes=root)
+
+    def test_different_root_rebootstrap_seeds_and_records_replaced(self):
+        old_root = self._root_bytes("old")
+        online = {
+            "timestamp.json": (200, b"{}"),
+            "1.root.json": (200, old_root),
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            rc, state, repo = self._run_fetch(
+                tmp, online=online, bootstrap_root_bytes=self._root_bytes("new")
+            )
+            self.assertEqual(rc, 0)
+            self.assertEqual(state["mode"], "bootstrap")
+            self.assertEqual(state["root_version"], 1)
+            self.assertTrue(state["rebootstrap"])
+            self.assertEqual(
+                state["replaced_root_sha256"],
+                hashlib.sha256(old_root).hexdigest(),
+            )
+            seeded = (repo / "repository" / "1.root.json").read_bytes()
+            self.assertEqual(seeded, self._root_bytes("new"))
+
+    def test_rebootstrap_requires_online_root(self):
+        online = {"timestamp.json": (200, b"{}")}
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaises(SystemExit):
+                self._run_fetch(
+                    tmp, online=online, bootstrap_root_bytes=self._root_bytes("new")
+                )
+
+    def test_rebootstrap_rejects_non_v1_root(self):
+        bad_root = json.dumps(
+            {"signed": {"_type": "root", "version": 2}, "signatures": []}
+        ).encode("utf-8")
+        online = {
+            "timestamp.json": (200, b"{}"),
+            "1.root.json": (200, self._root_bytes("old")),
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaises(SystemExit):
+                self._run_fetch(tmp, online=online, bootstrap_root_bytes=bad_root)
 
 
 if __name__ == "__main__":

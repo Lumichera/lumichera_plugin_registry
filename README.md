@@ -24,7 +24,7 @@ Lumichera 服务端会使用内置信任根校验本仓库发布的目录和撤�
 2. **发布 GitHub Release**：Tag 格式为 `v<MAJOR.MINOR.PATCH[-prerelease]>`，去掉 `v` 后必须与包内 `manifest.version` 一致。不允许使用 `+build` 后缀，预发布版本号须与 Release 的 Pre-release 标记一致。将各平台 ZIP 包与 `release-assets.json` 一同上传（草稿 Release 会被忽略）。
 3. **审核候选 PR**：自动发现会下载并初检 Release 文件，创建或更新候选 PR，记录提交 SHA、Release ID、Asset ID、文件大小和 SHA-256。CI 会检查登记格式、修订号和同版本换包，并对新增或变更的版本重新核查 ZIP 包、包内 Manifest、`release-assets.json` 及平台限制。只要文件内容或身份发生变化，就必须发布新版本。[候选 PR 校验](.github/workflows/validate.yml)
 4. **签名并发布**：候选 PR 合并后，从 `main` 手动运行 **Sign and publish**，填写 `reason` 并通过 `signing` 环境审批。工作流会复核 Release 文件，生成签名目录和完整面板并部署到 GitHub Pages；部署完成后用全新客户端在线验签（已有线上数据的站点还会用发布前缓存复验）。
-   - 空站点首次初始化：启用 `bootstrap=true`。
+   - 空站点首次初始化：启用 `bootstrap=true`。信任根整体重做时同样启用 `bootstrap=true`（仓库内根须与线上根不同），顺序见[运维流程](docs/operations.md)的 rebootstrap 一节。
    - 旧站点首次升级到完整面板：保持 `bootstrap=false` 且 `persist_approved_only=false`。
    - 若部署失败：直接从 `main` 重新发起一次运行，重新拉取线上基线。[签名发布工作流](.github/workflows/sign-publish.yml)
 5. **回写审批状态**：线上验签通过后，若有待更新状态的版本，工作流会自动创建回写 `approved` 状态的 PR，由维护者合并。若线上已发布、仅需补提回写 PR，可设置 `persist_approved_only=true`（与 `bootstrap` 互斥），工作流会直接以验签通过的线上目录为准。[运维流程](docs/operations.md)

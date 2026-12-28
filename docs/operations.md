@@ -24,6 +24,17 @@
 
 一个作业只能绑定一个环境，因此 snapshot/timestamp 密钥需在两个环境各存一份。迁移顺序：先在两个环境中写入 Secrets 并限定分支，再从 `main` 手动运行 `Renew online roles`、`Discover releases` 确认正常（未到续签阈值的 `Renew` 不会读取签名密钥，需在实际续签成功后再确认），最后删除仓库级 Secrets。
 
+### 信任根整体重做（rebootstrap）
+
+当旧信任链无法继续轮换、需要以全新仪式生成的密钥与信任根整体替换时，按以下顺序在同一个窗口内完成；切换验证通过之前不要删除任何仓库级 Secrets，旧链保持可运行：
+
+1. 按 [tuf/KEY-CEREMONY.md](../tuf/KEY-CEREMONY.md) 完成新仪式，口令存入密码管理器并逐个验证可取回。
+2. 把新密钥与口令写入 `online-keys` 与 `signing` 两个环境（覆盖同名旧值）。注意：`signing` 中的 targets 一对一旦覆盖，旧链即不能再签名发布，后续步骤必须连续完成。
+3. 通过 PR 把仓库内 `tuf/1.root.json` 替换为新根（version 必须为 1），同步更新 `tuf/README.md` 中的 SHA-256 与有效期，合并到 `main`。
+4. 从 `main` 手动运行 `Sign and publish`，设置 `bootstrap=true` 并在 `signing` 环境审批。线上已有发布时，发布脚本仅在仓库内根与线上 `1.root.json` 不同时才允许重播种（同根误勾会被拒绝），基线状态会记录被替换旧根的 SHA-256；新链的 TUF 元数据版本从 1 重新开始，目录内容 revision 不受影响。
+5. 更新服务端的信任锚为新 `1.root.json` 并清理客户端元数据缓存，触发刷新验证目录与插件安装路径。
+6. 手动运行 `Discover releases` 与 `Renew online roles` 确认新密钥工作（Renew 需等一次实际续签成功）；全部通过后，再删除仓库级旧 Secrets 与已停用的 GitHub App 旧私钥。
+
 ## 撤销
 
 - 有问题的版本通过 Registry PR 新增撤销规则（格式见 [registry/plugins/README.md](../registry/plugins/README.md#撤销规则格式)），由签名发布流程交付给服务端。
