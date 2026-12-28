@@ -9,11 +9,14 @@
 - registry/revision.yaml 中的 catalog_revision 与 revocations_revision 必须是正整数；
 - 相对 --base-ref，修订号不得回退；
 - 任一插件的目录视图（plugin_id / repo / schema_version / type / name /
-  去掉 approved 的 versions）发生变化时，catalog_revision 必须严格递增；
+  description / author / homepage / 去掉 approved 的 versions）发生变化时，
+  catalog_revision 必须严格递增；
 - 仅将 approved 从 false 改为 true（approved-flip PR）不改变目录视图，
   不要求递增 catalog_revision；
 - 任一插件的撤销视图（revocations / revocation_releases）发生变化时，
-  revocations_revision 必须严格递增。
+  revocations_revision 必须严格递增；
+- 基线中的撤销规则 ID 不得直接删除：移出 revocations 的 ID 必须列入
+  revocation_releases。
 """
 import argparse
 import glob
@@ -26,6 +29,11 @@ try:
 except ImportError:
     print("PyYAML 未安装：pip install pyyaml", file=sys.stderr)
     sys.exit(2)
+
+_SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+if _SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPT_DIR)
+import registry_rules
 
 
 def _git_run(args):
@@ -76,6 +84,7 @@ def _normalize_catalog_entry(data):
         "schema_version": data.get("schema_version"),
         "type": data.get("type"),
         "name": data.get("name"),
+        **registry_rules.catalog_metadata(data),
         "versions": versions,
     }
 
@@ -202,6 +211,13 @@ def main(argv):
         return 1
 
     failures = []
+    cur_rules, cur_releases = cur_rev_view
+    kept_ids = {str(r.get("id")) for r in cur_rules} | {str(r) for r in cur_releases}
+    for rid in sorted({str(r.get("id")) for r in base_rev_view[0]} - kept_ids):
+        failures.append(
+            f"撤销规则 {rid!r} 相对 {args.base_ref} 已被删除；解除撤销必须将其 ID "
+            "列入 revocation_releases"
+        )
     if cur_cat_rev < base_cat_rev:
         failures.append(
             f"catalog_revision 不允许回退（{base_cat_rev} -> {cur_cat_rev}）"

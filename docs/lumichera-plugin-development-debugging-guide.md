@@ -742,7 +742,7 @@ GET /config/rsa/publickey
 ```
 
 - 已存在同 ID 记录时，再次注册会更新元信息、访问地址或运行态；如果是通过本地目录导入（`local`）或商店安装（`store`）的插件，宿主会校验注册请求里的 `type` 和 `protocol_version` 与原插件清单一致，冲突时拒绝（返回 `ErrIdentityMismatch` 或 `ErrProtocolVersionMismatch`）。
-- **注销路由与方法**：当前宿主提供的注销接口为 `POST /appstore/expand/register/delete`（表单字段 `info`）。仓库内 [service_register.py](https://github.com/Maizer/lumichera_service/blob/main/plugins/ai/service_register.py) 的 `unregister()` 仍使用旧路由 `DELETE /appstore/expand/register`。参考客户端的 `unregister()` 使用同一路由；其他调用方同样须使用 `POST`，不要再调用旧 `DELETE /appstore/expand/register`。
+- **注销路由与方法**：当前宿主提供的注销接口为 `POST /appstore/expand/register/delete`（表单字段 `info`）。仓库内 [service_register.py](https://github.com/Maizer/lumichera_service/blob/main/plugins/ai/service_register.py) 的 `unregister()` 目前仍使用旧路由 `DELETE /appstore/expand/register`，请勿照搬；所有调用方须使用上述 `POST` 接口。
 - **注销行为**：直接反向注册（`manual`）的记录注销后会整条删除（含图标和运行态）；通过本地目录或商店安装（`local` / `store`）的记录注销时会保留插件包目录、登记记录、版本、来源和启用状态，只清空实际访问地址并把运行态置为 `stopped`，下次用新地址重新注册同一 ID 即可恢复业务。
 - 注销请求的载荷包含 `id`、`url`、`key`、`time` 等字段（会忽略 `protocol_version`）；`url` 和 `key` 必须与宿主当前登记的记录一致，否则返回 `401`。
 - `Storage` 类型不能通过 `/appstore/expand/register` 手工注册；托管 gRPC 插件也不走 HTTP 注册/注销接口。

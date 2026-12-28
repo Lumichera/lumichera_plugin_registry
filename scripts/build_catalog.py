@@ -291,10 +291,7 @@ def load_registrations(registry_dir=REGISTRY_DIR):
             "name": data.get("name"),
             "versions": versions,
         }
-        for meta_key in ("description", "author", "homepage"):
-            meta_val = data.get(meta_key)
-            if isinstance(meta_val, str) and meta_val.strip():
-                entry[meta_key] = meta_val.strip()
+        entry.update(rules.catalog_metadata(data))
         plugins.append(entry)
     return plugins
 

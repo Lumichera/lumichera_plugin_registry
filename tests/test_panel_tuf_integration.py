@@ -1506,7 +1506,7 @@ class PanelAndTufIntegrationTests(unittest.TestCase):
             checkout_idx = next(
                 i
                 for i, s in enumerate(steps)
-                if s.get("uses") == "actions/checkout@v4"
+                if str(s.get("uses", "")).startswith("actions/checkout@")
                 and (s.get("with") or {}).get("repository") == "Lumichera/lumichera_plugins_control"
             )
             key_idx = next(

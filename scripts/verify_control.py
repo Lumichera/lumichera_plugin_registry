@@ -4,7 +4,7 @@
 用法：
   python3 scripts/verify_control.py <登记文件.yaml>... \
       --assets-root <fetch 输出目录> --control-dir <控制仓库检出目录> \
-      [--base-ref <git 引用>]
+      [--base-ref <git 引用>] [--allow-missing-identities]
 
 对每个登记文件、每个版本，调用控制仓库的
 `python -m app.cli verify-release`，参数取自登记（插件 ID、Tag、
@@ -32,8 +32,9 @@
 verify-release 只把 API 的附件 ID 抄进报告、并不与登记比对，这层
 核对补在这里。身份清单取到时用 --require-asset-identities 强制
 每个声明附件都有身份条目（防同版本换包）。`gh` 不可用或 API 调用
-失败时降级为不带身份清单运行并打印警告——本地文件复核（大小、
-SHA-256、Manifest、平台、可执行位、宿主区间）仍完整执行。
+失败时该版本直接判失败；仅本地运行可用 --allow-missing-identities
+降级为不带身份清单运行并打印警告——本地文件复核（大小、SHA-256、
+Manifest、平台、可执行位、宿主区间）仍完整执行。
 
 未被豁免的版本缺 release-assets.json 时直接失败（不再跳过）：
 缺清单会绕过运行模式、可执行位与宿主兼容性等全部控制侧检查。
@@ -64,12 +65,12 @@ def fetch_identities(repo, release_id, dest):
              f"repos/{repo}/releases/{release_id}/assets"],
             capture_output=True, text=True, encoding="utf-8", timeout=120)
     except (OSError, subprocess.SubprocessError) as e:
-        print(f"::warning::gh api 调用失败（{e}），本次不做附件身份核对")
+        print(f"gh api 调用失败（{e}）", file=sys.stderr)
         return False
     if proc.returncode != 0:
-        print(f"::warning::gh api 取附件列表失败 "
-              f"（repos/{repo}/releases/{release_id}/assets），"
-              f"本次不做附件身份核对")
+        print(f"gh api 取附件列表失败 "
+              f"（repos/{repo}/releases/{release_id}/assets）："
+              f"{(proc.stderr or '').strip()}", file=sys.stderr)
         return False
     data = []
     decoder = json.JSONDecoder()
@@ -85,8 +86,7 @@ def fetch_identities(repo, release_id, dest):
             while idx < len(text) and text[idx].isspace():
                 idx += 1
     except ValueError:
-        print("::warning::gh api 返回的附件列表不是合法 JSON，"
-              "本次不做附件身份核对")
+        print("gh api 返回的附件列表不是合法 JSON", file=sys.stderr)
         return False
     with open(dest, "w", encoding="utf-8") as f:
         json.dump(data, f, ensure_ascii=False)
@@ -186,7 +186,7 @@ def check_identities(version, identities_path, plugin_id, ver, failures):
 
 
 def verify_version(data, version, assets_root, control_dir, failures,
-                   base_data, base_ref):
+                   base_data, base_ref, allow_missing_identities=False):
     if base_ref and version_unchanged(base_data, data, version,
                                       CONTROL_CONTEXT_KEYS):
         print(f"SKIP {data.get('plugin_id')} {version.get('version')}："
@@ -237,6 +237,13 @@ def verify_version(data, version, assets_root, control_dir, failures,
             return
         cmd += ["--asset-identities", identities,
                 "--require-asset-identities"]
+    elif allow_missing_identities:
+        print(f"::warning::{plugin_id} {ver}：取不到附件身份清单，"
+              f"本次不做附件身份核对")
+    else:
+        failures.append(f"{plugin_id} {ver}：取不到附件身份清单，无法核对 "
+                        f"asset_id（本地运行可加 --allow-missing-identities）")
+        return
     proc = subprocess.run(cmd, cwd=control_dir)
     if proc.returncode != 0:
         failures.append(f"{plugin_id} {ver}：控制侧验包失败 "
@@ -250,13 +257,14 @@ def main(argv):
     assets_root = None
     control_dir = None
     base_ref = None
+    allow_missing_identities = False
     i = 1
     while i < len(argv):
         if argv[i] == "--assets-root":
             if i + 1 >= len(argv):
                 print("用法：verify_control.py <登记文件.yaml>... "
                       "--assets-root <目录> --control-dir <目录> "
-                      "[--base-ref <git 引用>]", file=sys.stderr)
+                      "[--base-ref <git 引用>] [--allow-missing-identities]", file=sys.stderr)
                 return 2
             assets_root = argv[i + 1]
             i += 2
@@ -264,7 +272,7 @@ def main(argv):
             if i + 1 >= len(argv):
                 print("用法：verify_control.py <登记文件.yaml>... "
                       "--assets-root <目录> --control-dir <目录> "
-                      "[--base-ref <git 引用>]", file=sys.stderr)
+                      "[--base-ref <git 引用>] [--allow-missing-identities]", file=sys.stderr)
                 return 2
             control_dir = argv[i + 1]
             i += 2
@@ -272,17 +280,20 @@ def main(argv):
             if i + 1 >= len(argv):
                 print("用法：verify_control.py <登记文件.yaml>... "
                       "--assets-root <目录> --control-dir <目录> "
-                      "[--base-ref <git 引用>]", file=sys.stderr)
+                      "[--base-ref <git 引用>] [--allow-missing-identities]", file=sys.stderr)
                 return 2
             base_ref = argv[i + 1]
             i += 2
+        elif argv[i] == "--allow-missing-identities":
+            allow_missing_identities = True
+            i += 1
         else:
             args.append(argv[i])
             i += 1
     if not args or not assets_root or not control_dir:
         print("用法：verify_control.py <登记文件.yaml>... "
               "--assets-root <目录> --control-dir <目录> "
-              "[--base-ref <git 引用>]", file=sys.stderr)
+              "[--base-ref <git 引用>] [--allow-missing-identities]", file=sys.stderr)
         return 2
     # 子进程在 control_dir 里运行 verify-release，附件路径必须用绝对
     # 路径，否则相对路径会被解析到 control_dir 下导致文件不存在。
@@ -298,7 +309,7 @@ def main(argv):
         base_data = load_base_registration(path, base_ref)
         for v in data.get("versions") or []:
             verify_version(data, v, assets_root, control_dir, failures,
-                           base_data, base_ref)
+                           base_data, base_ref, allow_missing_identities)
     if failures:
         print(f"控制侧验包失败（{len(failures)} 项）：", file=sys.stderr)
         for msg in failures:

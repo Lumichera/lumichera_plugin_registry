@@ -7,12 +7,14 @@ import json
 import os
 import stat
 import struct
+import subprocess
 import sys
 import tempfile
 import unittest
 import zipfile
 import zlib
 from pathlib import Path
+from unittest import mock
 
 import yaml
 
@@ -26,6 +28,7 @@ import check_registration  # noqa: E402
 import discover  # noqa: E402
 import registry_rules as rules  # noqa: E402
 import tuf_publish  # noqa: E402
+import verify_control  # noqa: E402
 import verify_package  # noqa: E402
 import verify_release  # noqa: E402
 
@@ -1156,6 +1159,180 @@ class ScriptIntegrationUnitTests(unittest.TestCase):
         self.assertFalse(tuf_publish._version_matches_catalog(reg_v, cat_bad))
         cat_transport_bad = dict(cat_v, transport={"protocol": "grpc", "version": "1", "security": "none"})
         self.assertFalse(tuf_publish._version_matches_catalog(reg_v, cat_transport_bad))
+
+
+class RevisionCheckTests(unittest.TestCase):
+    """在临时 Git 仓库里运行 check_revision.py。"""
+
+    def _run_check(self, mutate, *, catalog=1, revocations=1):
+        with tempfile.TemporaryDirectory() as td:
+            repo = Path(td)
+            plugins = repo / "registry" / "plugins"
+            plugins.mkdir(parents=True)
+            reg = _external_registration()
+            reg["revocations"] = [
+                {"id": "rev-1", "scope": "plugin", "reason": "demo"}
+            ]
+
+            def write(cat, rev):
+                _write_yaml(plugins, "demo-ext.yaml", reg)
+                _write_yaml(plugins.parent, "revision.yaml", {
+                    "catalog_revision": cat, "revocations_revision": rev})
+
+            def git(*args):
+                subprocess.run(
+                    ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid",
+                     "-c", "commit.gpgsign=false", *args],
+                    cwd=repo, check=True, capture_output=True)
+
+            write(1, 1)
+            git("init", "-q")
+            git("add", "-A")
+            git("commit", "-q", "-m", "base")
+            mutate(reg)
+            write(catalog, revocations)
+            return subprocess.run(
+                [sys.executable, str(SCRIPTS_DIR / "check_revision.py"),
+                 "--base-ref", "HEAD"],
+                cwd=repo, capture_output=True).returncode
+
+    def test_display_metadata_requires_catalog_bump(self):
+        for key in ("description", "author", "homepage"):
+            with self.subTest(key=key):
+                def change(reg, key=key):
+                    reg[key] = "https://example.invalid/changed"
+
+                self.assertEqual(self._run_check(change), 1)
+                self.assertEqual(self._run_check(change, catalog=2), 0)
+
+    def test_removed_revocation_rule_must_be_released(self):
+        def drop(reg):
+            reg["revocations"] = []
+
+        def release(reg):
+            reg["revocations"] = []
+            reg["revocation_releases"] = ["rev-1"]
+
+        self.assertEqual(self._run_check(drop, revocations=2), 1)
+        self.assertEqual(self._run_check(release, revocations=2), 0)
+
+
+class RevocationRuleTests(unittest.TestCase):
+    def _check(self, *rules_list):
+        reg = _external_registration()
+        reg["revocations"] = list(rules_list)
+        with tempfile.TemporaryDirectory() as td:
+            with contextlib.redirect_stderr(io.StringIO()):
+                return check_registration.check_file(_write_yaml(td, "r.yaml", reg))
+
+    def test_rule_fields_match_control_constraints(self):
+        base = {"id": "rev-1", "scope": "version", "reason": "demo",
+                "version_range": ">=1.0.0, <1.0.3"}
+        self.assertTrue(self._check(base))
+        self.assertTrue(self._check(dict(base, version_range="1.0.0-rc.1")))
+        for bad in (
+            {"version_range": "not a range"},
+            {"version_range": ">=v1.0.0"},
+            {"version_range": ">=1.0.0,"},
+            {"reason": " "},
+            {"id": " rev-1"},
+            {"sha256": "a" * 64},
+            {"scope": "plugin"},
+        ):
+            with self.subTest(bad=bad):
+                self.assertFalse(self._check(dict(base, **bad)))
+
+    def test_rule_ids_are_unique_across_files(self):
+        rule = {"id": "rev-1", "scope": "plugin", "reason": "demo"}
+        with tempfile.TemporaryDirectory() as td:
+            first = _write_yaml(td, "a.yaml", {"revocations": [rule]})
+            for second_data in ({"revocations": [rule]},
+                                {"revocation_releases": ["rev-1"]}):
+                with self.subTest(second=second_data):
+                    second = _write_yaml(td, "b.yaml", second_data)
+                    with contextlib.redirect_stderr(io.StringIO()):
+                        self.assertFalse(
+                            check_registration.check_revocation_ids([first, second]))
+            self.assertTrue(check_registration.check_revocation_ids([first]))
+
+
+class AssetIdentityTests(unittest.TestCase):
+    def test_missing_identities_fail_unless_explicitly_allowed(self):
+        reg = _external_registration()
+        version = reg["versions"][0]
+        with tempfile.TemporaryDirectory() as td:
+            vdir = Path(td) / "demo-ext" / "1.0.0"
+            vdir.mkdir(parents=True)
+            (vdir / "release-assets.json").write_text("{}", encoding="utf-8")
+            for allow, expected_runs in ((False, 0), (True, 1)):
+                with self.subTest(allow=allow):
+                    failures = []
+                    with mock.patch.object(verify_control, "fetch_identities",
+                                           return_value=False), \
+                            mock.patch.object(verify_control.subprocess, "run") as run, \
+                            contextlib.redirect_stdout(io.StringIO()):
+                        run.return_value.returncode = 0
+                        verify_control.verify_version(
+                            reg, version, td, td, failures, None, None, allow)
+                    self.assertEqual(run.call_count, expected_runs)
+                    self.assertEqual(bool(failures), not allow)
+
+
+class DiscoverHardeningTests(unittest.TestCase):
+    def test_download_sends_no_token(self):
+        with mock.patch.object(discover.urllib.request, "urlopen") as urlopen:
+            discover.GitHub("secret").download("https://github.com/o/r/releases/x.zip")
+        self.assertIsNone(urlopen.call_args.args[0].get_header("Authorization"))
+
+    def test_repack_alert_not_duplicated(self):
+        calls = []
+
+        def fake_run(cmd, **_kwargs):
+            calls.append(cmd)
+            return subprocess.CompletedProcess(
+                cmd, 0, "[discover] possible repack: demo 1.0.0\n", "")
+
+        alerts = ["REPACK-ALERT demo 1.0.0: a", "REPACK-ALERT demo 1.1.0: b",
+                  "REPACK-ALERT demo 1.1.0: c"]
+        with mock.patch.object(discover, "run", fake_run), \
+                contextlib.redirect_stdout(io.StringIO()):
+            discover.open_repack_alerts(alerts, cwd=REPO_ROOT)
+        created = [c[c.index("--title") + 1] for c in calls if c[2] == "create"]
+        self.assertEqual(created, ["[discover] possible repack: demo 1.1.0"])
+
+    def test_ignored_version_is_not_processed(self):
+        # 仓库内的清单必须始终可解析
+        discover.load_ignored_versions(REPO_ROOT / discover.IGNORE_FILE)
+        gh = mock.Mock()
+        gh.releases.return_value = [{"tag_name": "v1.0.0"}, {"tag_name": "v1.1.0"}]
+        with tempfile.TemporaryDirectory() as td:
+            ignore = _write_yaml(td, "ignore.yaml", {
+                "ignore": [{"plugin_id": "demo", "version": "1.0.0"}]})
+            ignored = discover.load_ignored_versions(Path(ignore))
+            path = Path(_write_yaml(td, "demo.yaml",
+                                    {"plugin_id": "demo", "repo": "o/demo"}))
+            with mock.patch.object(discover, "_discover_release") as handled, \
+                    contextlib.redirect_stdout(io.StringIO()):
+                discover.discover_plugin(
+                    gh, path, dry_run=True, write=False, branch_prefix="discover",
+                    ignored=ignored)
+        self.assertEqual(
+            [c.kwargs["version"] for c in handled.call_args_list], ["1.1.0"])
+
+
+class WorkflowHardeningTests(unittest.TestCase):
+    def test_actions_are_sha_pinned_and_secret_jobs_use_environments(self):
+        for path in sorted((REPO_ROOT / ".github" / "workflows").glob("*.yml")):
+            jobs = yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"]
+            for name, job in jobs.items():
+                with self.subTest(workflow=path.name, job=name):
+                    for step in job["steps"]:
+                        if "uses" in step:
+                            self.assertRegex(step["uses"], r"@[0-9a-f]{40}$")
+                        self.assertNotRegex(
+                            step.get("run", ""), r"pip install (?!--require-hashes)")
+                    if "secrets." in json.dumps(job):
+                        self.assertIn("environment", job)
 
 
 if __name__ == "__main__":

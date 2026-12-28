@@ -9,7 +9,7 @@ name: Discover releases
 # GITHUB_TOKEN 开的 PR 不会自动触发必需的 pull_request 检查。
 # App 配置：GitHub App 只安装到本仓库，权限为 contents: write
 # （推送候选分支用）、pull-requests: write、issues: write
-# （换包告警开 issue 用）；App ID 与私钥存为仓库 secrets
+# （换包告警开 issue 用）；App ID 与私钥存为环境 online-keys 的 secrets
 # REGISTRY_APP_ID / REGISTRY_APP_PRIVATE_KEY。
 # 没有 App token 时只做只读发现（--dry-run），不创建候选 PR。
 #
@@ -30,19 +30,25 @@ permissions:
 jobs:
   discover:
     runs-on: ubuntu-latest
+    environment: online-keys # 仅限 main、无需审批：GitHub App 凭据
     steps:
       # persist-credentials must stay off: checkout would otherwise persist
       # the default GITHUB_TOKEN (contents: read in this workflow) in the
       # local git config, shadowing the GitHub App token configured via
       # `gh auth setup-git` below, and the candidate-branch push then fails
       # with 403 as github-actions[bot] (runs #21-#24, 2026-12-10/11).
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Install PyYAML
-        run: pip install pyyaml
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+
+      - name: Install Python dependencies
+        run: |
+          pip install --require-hashes --only-binary=:all: -r .github/requirements-ci.txt
 
       - name: Check registration files
         run: python3 scripts/check_registration.py registry/plugins/*.yaml
@@ -61,7 +67,7 @@ jobs:
       - name: Get GitHub App token
         id: app-token
         if: steps.app-check.outputs.configured == 'true'
-        uses: actions/create-github-app-token@v2
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
         with:
           app-id: ${{ secrets.REGISTRY_APP_ID }}
           private-key: ${{ secrets.REGISTRY_APP_PRIVATE_KEY }}

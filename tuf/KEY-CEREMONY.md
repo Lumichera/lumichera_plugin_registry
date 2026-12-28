@@ -66,7 +66,7 @@ snapshot 14 天、timestamp 3 天；`tuf get-threshold root` 应为 2。
 | --- | --- |
 | 根私钥 ×3 | `keys/` 里的文件按把拆开，存到 3 个不同的离线介质；3 个口令分别存密码管理器 |
 | targets 私钥 | 受保护的 `signing` 环境 secret（人工续签用） |
-| snapshot / timestamp 私钥 | 普通工作流 secrets（每日自动续签用） |
+| snapshot / timestamp 私钥 | `online-keys` 环境 secret（每日自动续签用），`signing` 环境另存一份（发布用） |
 
 - 离线机上的原始副本仪式结束后清掉。
 - **根私钥永不进 GitHub、永不上任何服务器。** 轮换时拿任意 2 把出来签新一代根即可（提前 90 天开始）。
