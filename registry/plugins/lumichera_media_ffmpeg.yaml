@@ -6,5 +6,36 @@ name: FFmpeg Media Processing Plugin
 description: "Managed FFmpeg video probe, preview frame extraction, and HLS transcoding plugin for Lumichera."
 author: Lumichera
 homepage: "https://github.com/Lumichera/lumichera_media_ffmpeg"
-versions: []
+versions:
+  - version: "1.0.0"
+    tag: v1.0.0
+    mode: managed
+    commit_sha: "8e48cf542a0c3cfbecaabf10af0f3819c0f125d1"
+    release_id: 500834808
+    prerelease: false
+    approved: false
+    media_protocol_version: "1"
+    transport:
+      protocol: grpc
+      version: "1"
+      security: mtls
+    assets:
+      - file: lumichera_media_ffmpeg-1.0.0-windows-amd64.zip
+        asset_id: 958314669
+        download_url: "https://github.com/Lumichera/lumichera_media_ffmpeg/releases/download/v1.0.0/lumichera_media_ffmpeg-1.0.0-windows-amd64.zip"
+        sha256: "3f997b0dac6be1a009fb187d68979fb7286aa583c10aae3c2d14c0f25a18d8a5"
+        size: 70177395
+        os: windows
+        arch: amd64
+        min_service_version: "1.5.0"
+        max_service_version: 
+      - file: lumichera_media_ffmpeg-1.0.0-linux-amd64.zip
+        asset_id: 958314667
+        download_url: "https://github.com/Lumichera/lumichera_media_ffmpeg/releases/download/v1.0.0/lumichera_media_ffmpeg-1.0.0-linux-amd64.zip"
+        sha256: "ca71c88cc3fdfd31798b0e3db03be7d93258b825799896e4822e8a548ee52411"
+        size: 21280041
+        os: linux
+        arch: amd64
+        min_service_version: "1.5.0"
+        max_service_version: 
 revocations: []
