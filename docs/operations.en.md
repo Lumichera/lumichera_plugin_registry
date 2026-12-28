@@ -24,6 +24,17 @@ These settings live on GitHub and cannot be expressed in repository files; a rep
 
 A job can bind only one environment, so the snapshot/timestamp keys are stored in both. Migration order: add the secrets to both environments and restrict the branch, run `Renew online roles` and `Discover releases` manually from `main` (a `Renew` run below the renewal threshold does not read the signing keys, so wait for a real renewal to succeed), then delete the repository-level secrets.
 
+### Trust-root replacement (rebootstrap)
+
+When the existing trust chain can no longer be rotated and must be replaced wholesale with keys and a root from a fresh ceremony, complete the following steps within a single window. Do not delete any repository-level secrets before the cutover is verified; the old chain stays runnable until then:
+
+1. Run a fresh ceremony per [tuf/KEY-CEREMONY.md](../tuf/KEY-CEREMONY.md); store every passphrase in the password manager and verify each one can be retrieved.
+2. Write the new keys and passphrases into both the `online-keys` and `signing` environments, overwriting the old values. Note: once the targets pair in `signing` is overwritten, the old chain can no longer sign releases, so the remaining steps must follow immediately.
+3. Replace `tuf/1.root.json` in the repository with the new root (version must be 1) via PR, update the SHA-256 and expiry recorded in `tuf/README.md`, and merge to `main`.
+4. Run `Sign and publish` manually from `main` with `bootstrap=true` and approve the `signing` environment. When a release is already live, the publish script only allows reseeding if the in-repo root differs from the live `1.root.json` (an accidental bootstrap with the same root is refused), and the baseline state records the replaced root's SHA-256. TUF metadata versions restart from 1 on the new chain; catalog content revisions are unaffected.
+5. Update the host's trust anchor to the new `1.root.json`, clear the client metadata cache, and verify catalog refresh and plugin installation.
+6. Run `Discover releases` and `Renew online roles` manually to confirm the new keys work (Renew needs one real renewal to succeed). Only after everything passes, delete the old repository-level secrets and any retired GitHub App private key.
+
 ## Revocation
 
 - Problematic versions are revoked by adding a revocation rule via a Registry PR (format in [registry/plugins/README.md](../registry/plugins/README.md#撤销规则格式)), which is delivered to the server through the signing and publishing pipeline.
