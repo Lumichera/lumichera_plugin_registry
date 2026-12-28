@@ -208,6 +208,67 @@ def _storage_registration(plugin_id="s3-plugin", version="1.0.0"):
     }
 
 
+def _media_manifest(**overrides):
+    manifest = {
+        "schema_version": 1,
+        "kind": "expand",
+        "id": "media-ffmpeg",
+        "name": "FFmpeg Media",
+        "type": "MediaProcessing",
+        "version": "1.0.0",
+        "mode": "managed",
+        "protocol_version": "1",
+        "media_protocol_version": "1",
+        "transport": {"protocol": "grpc", "version": "1", "security": "mtls"},
+        "runtime": {
+            "env_type": "binary",
+            "command": "media-plugin.exe",
+            "args": ["--port", "${PORT}", "--bootstrap-stdin"],
+            "check_args": ["--check"],
+            "required_files": ["media-plugin.exe", "avcodec-61.dll"],
+            "auto_start": True,
+        },
+        "health": {"interval_sec": 15, "timeout_sec": 5, "ready_timeout_sec": 30},
+        "compatibility": {"min_service_version": "1.5.0"},
+    }
+    manifest.update(overrides)
+    return manifest
+
+
+def _media_zip(manifest=None, files=None):
+    m = manifest if manifest is not None else _media_manifest()
+    all_files = {
+        "manifest.json": json.dumps(m, ensure_ascii=False),
+        "media-plugin.exe": b"binary",
+        "avcodec-61.dll": b"dll",
+    }
+    all_files.update(files or {})
+    return _make_zip(all_files)
+
+
+def _media_registration(plugin_id="media-ffmpeg", version="1.0.0"):
+    file = f"{plugin_id}-{version}-windows-amd64.zip"
+    reg = _storage_registration(plugin_id=plugin_id, version=version)
+    reg.update(type="MediaProcessing", name="FFmpeg Media", description="Demo media plugin.")
+    v = reg["versions"][0]
+    for key in ("storage_type", "storage_protocol_version"):
+        v.pop(key)
+    v["media_protocol_version"] = "1"
+    asset = v["assets"][0]
+    asset.update(
+        file=file,
+        os="windows",
+        arch="amd64",
+        min_service_version="1.5.0",
+        max_service_version=None,
+        download_url=(
+            f"https://github.com/Lumichera/{plugin_id}/releases/download/"
+            f"v{version}/{file}"
+        ),
+    )
+    return reg
+
+
 def _write_yaml(tmpdir, name, data):
     path = Path(tmpdir) / name
     path.write_text(
@@ -396,6 +457,76 @@ class ManifestValidationTests(unittest.TestCase):
             plugin_id="s3-plugin",
             version="1.0.0",
         )
+
+    def test_media_processing_package_rules(self):
+        manifest, info = rules.validate_package_zip(
+            _media_zip(),
+            plugin_id="media-ffmpeg",
+            version="1.0.0",
+            reg_type="MediaProcessing",
+            reg_name="FFmpeg Media",
+            reg_mode="managed",
+        )
+        self.assertEqual(info["media_protocol_version"], "1")
+        self.assertIsNone(info["storage_type"])
+        self.assertEqual(info["transport"], {"protocol": "grpc", "version": "1", "security": "mtls"})
+        # Storage 包不带 media 字段
+        _, st_info = rules.validate_package_zip(_storage_zip(), plugin_id="s3-plugin", version="1.0.0")
+        self.assertIsNone(st_info["media_protocol_version"])
+
+        def runtime(**kw):
+            rt = _media_manifest()["runtime"]
+            rt.update(kw)
+            return rt
+
+        bad_cases = {
+            "missing-media-version": {"media_protocol_version": None},
+            "media-version-2": {"media_protocol_version": "2"},
+            "media-version-int": {"media_protocol_version": 1},
+            "missing-transport": {"transport": None},
+            "bad-transport": {"transport": {"protocol": "http", "version": "1", "security": "mtls"}},
+            "storage-type": {"storage_type": "s3"},
+            "storage-protocol": {"storage_protocol_version": "1"},
+            "external-mode": {"mode": "external"},
+            "health-path": {"health": {"path": "/model/status"}},
+            "config-schema": {"config_schema": "config.schema.json"},
+            "no-bootstrap": {"runtime": runtime(args=["--port", "${PORT}"])},
+            "no-port": {"runtime": runtime(args=["--bootstrap-stdin"])},
+            "legacy-token-arg": {"runtime": runtime(args=["--port", "${PORT}", "--bootstrap-stdin", "--token", "x"])},
+            "auto-start-false": {"runtime": runtime(auto_start=False)},
+            "missing-required-file": {"runtime": runtime(required_files=["media-plugin.exe", "missing.dll"])},
+            "missing-command": {"runtime": runtime(command="missing.exe")},
+        }
+        for label, overrides in bad_cases.items():
+            manifest = _media_manifest()
+            for key, value in overrides.items():
+                if value is None:
+                    manifest.pop(key)
+                else:
+                    manifest[key] = value
+            with self.subTest(label=label):
+                with self.assertRaises(rules.RegistryRuleError):
+                    rules.validate_package_zip(
+                        _media_zip(manifest, files={"config.schema.json": b"{}"}),
+                        plugin_id="media-ffmpeg",
+                        version="1.0.0",
+                    )
+        # Storage 与 external 不得声明 media_protocol_version
+        with self.assertRaises(rules.RegistryRuleError):
+            rules.validate_package_zip(
+                _storage_zip(_storage_manifest(media_protocol_version="1")),
+                plugin_id="s3-plugin", version="1.0.0",
+            )
+        with self.assertRaises(rules.RegistryRuleError):
+            rules.validate_package_zip(
+                _external_zip(_external_manifest(media_protocol_version="1")),
+                plugin_id="demo-ext", version="1.0.0",
+            )
+        # 登记类型与 manifest 类型不一致
+        with self.assertRaises(rules.RegistryRuleError):
+            rules.validate_package_zip(
+                _media_zip(), plugin_id="media-ffmpeg", version="1.0.0", reg_type="Storage",
+            )
 
     def test_storage_health_rules(self):
         for health in (
@@ -606,6 +737,45 @@ class RegistrationTests(unittest.TestCase):
                 with self.subTest(label=label):
                     self.assertFalse(check_registration.check_file(
                         _write_yaml(td, "bad.yaml", data)))
+
+    def test_media_processing_registration_rules(self):
+        with tempfile.TemporaryDirectory() as td:
+            self.assertTrue(check_registration.check_file(
+                _write_yaml(td, "media.yaml", _media_registration())))
+            cases = []
+
+            def add_case(label, fn):
+                d = _media_registration()
+                fn(d["versions"][0], d["versions"][0]["assets"][0])
+                cases.append((label, d))
+
+            add_case("missing-media-version", lambda v, a: v.pop("media_protocol_version"))
+            add_case("media-version-2", lambda v, a: v.update(media_protocol_version="2"))
+            add_case("missing-transport", lambda v, a: v.pop("transport"))
+            add_case("bad-transport", lambda v, a: v.update(
+                transport={"protocol": "grpc", "version": "1", "security": "none"}))
+            add_case("storage-type", lambda v, a: v.update(storage_type="s3"))
+            add_case("storage-protocol", lambda v, a: v.update(storage_protocol_version="1"))
+            add_case("external-mode", lambda v, a: v.update(mode="external"))
+            add_case("min-too-low", lambda v, a: a.update(min_service_version="1.4.0"))
+            add_case("min-unbounded", lambda v, a: a.update(min_service_version=""))
+            add_case("any-platform", lambda v, a: a.update(os="any", arch="any"))
+            for label, data in cases:
+                with self.subTest(label=label):
+                    self.assertFalse(check_registration.check_file(
+                        _write_yaml(td, "bad.yaml", data)))
+            # 非 Storage / MediaProcessing 版本及 Storage 版本不得声明 media_protocol_version
+            ext = _external_registration()
+            ext["versions"][0]["media_protocol_version"] = "1"
+            self.assertFalse(check_registration.check_file(_write_yaml(td, "bad.yaml", ext)))
+            st = _storage_registration()
+            st["versions"][0]["media_protocol_version"] = "1"
+            self.assertFalse(check_registration.check_file(_write_yaml(td, "bad.yaml", st)))
+            # managed 仍不适用于其他类型
+            face = _external_registration()
+            face["type"] = "FaceDetect"
+            face["versions"][0]["mode"] = "managed"
+            self.assertFalse(check_registration.check_file(_write_yaml(td, "bad.yaml", face)))
 
     def test_plugin_metadata_required_fields(self):
         with tempfile.TemporaryDirectory() as td:
@@ -858,6 +1028,94 @@ class ScriptIntegrationUnitTests(unittest.TestCase):
             self.assertEqual(loaded[0]["description"], "Demo plugin")
             self.assertEqual(loaded[0]["author"], "Lumichera")
             self.assertEqual(loaded[0]["homepage"], "https://github.com/Lumichera/example")
+
+    def test_media_processing_script_integration(self):
+        # discover：渲染登记块并回读；元数据不一致被识别
+        entry = _media_registration()["versions"][0]
+        block = discover.render_version_block(entry)
+        parsed = yaml.safe_load(block)[0]
+        self.assertEqual(parsed["media_protocol_version"], "1")
+        self.assertNotIn("storage_type", parsed)
+        self.assertEqual(parsed["transport"], {"protocol": "grpc", "version": "1", "security": "mtls"})
+        base = _media_registration()
+        base["versions"] = []
+        new_text = discover.insert_version_block(
+            yaml.safe_dump(base, allow_unicode=True, sort_keys=False), block)
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "media.yaml"
+            path.write_text(new_text, encoding="utf-8")
+            self.assertTrue(check_registration.check_file(str(path)))
+        changed = dict(entry, media_protocol_version="2")
+        self.assertTrue(discover._candidate_version_mismatches(changed, entry))
+        self.assertEqual(discover._candidate_version_mismatches(
+            _media_registration()["versions"][0], entry), [])
+        doc = _media_registration()
+        self.assertEqual(discover._check_manifests_against_registration(
+            [("a.zip", _media_manifest())], doc, "origin/main"), [])
+        doc_bad = _media_registration()
+        doc_bad["versions"][0]["media_protocol_version"] = "2"
+        self.assertTrue(discover._check_manifests_against_registration(
+            [("a.zip", _media_manifest())], doc_bad, "origin/main"))
+
+        with tempfile.TemporaryDirectory() as td:
+            # verify_package：包内字段与登记一致 -> 通过；篡改登记 -> 失败
+            reg = _media_registration()
+            zbytes = _media_zip()
+            asset = reg["versions"][0]["assets"][0]
+            asset["size"] = len(zbytes)
+            asset["sha256"] = hashlib.sha256(zbytes).hexdigest()
+            asset_dir = Path(td) / "assets" / "1.0.0"
+            asset_dir.mkdir(parents=True)
+            (asset_dir / asset["file"]).write_bytes(zbytes)
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                rc = verify_package.main(
+                    ["verify_package.py", _write_yaml(td, "media.yaml", reg), str(asset_dir)])
+            self.assertEqual(rc, 0, out.getvalue())
+            reg["versions"][0]["media_protocol_version"] = "2"
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                rc = verify_package.main(
+                    ["verify_package.py", _write_yaml(td, "bad.yaml", reg), str(asset_dir)])
+            self.assertEqual(rc, 1)
+
+            # build_catalog：输出 media_protocol_version，不输出 Storage 字段；缺字段失败
+            good = _media_registration()
+            good["versions"][0]["approved"] = True
+            reg_dir = Path(td) / "reg"
+            reg_dir.mkdir()
+            (reg_dir / "media.yaml").write_text(
+                yaml.safe_dump(good, allow_unicode=True, sort_keys=False), encoding="utf-8")
+            ver = build_catalog.load_registrations(str(reg_dir))[0]["versions"][0]
+            self.assertEqual(ver["media_protocol_version"], "1")
+            self.assertEqual(ver["transport"], {"protocol": "grpc", "version": "1", "security": "mtls"})
+            self.assertNotIn("storage_type", ver)
+            bad = _media_registration()
+            bad["versions"][0]["approved"] = True
+            bad["versions"][0].pop("media_protocol_version")
+            (reg_dir / "media.yaml").write_text(
+                yaml.safe_dump(bad, allow_unicode=True, sort_keys=False), encoding="utf-8")
+            with self.assertRaises(SystemExit):
+                build_catalog.load_registrations(str(reg_dir))
+
+        # tuf_publish：目录与登记的 media_protocol_version 比对
+        reg_v = _media_registration()["versions"][0]
+        cat_v = {
+            "version": "1.0.0", "channel": "stable", "mode": "managed",
+            "tag": "v1.0.0", "commit_sha": "a" * 40, "release_id": 1,
+            "media_protocol_version": "1",
+            "transport": {"protocol": "grpc", "version": "1", "security": "mtls"},
+            "artifacts": [{
+                "file": reg_v["assets"][0]["file"], "asset_id": 2,
+                "download_url": reg_v["assets"][0]["download_url"],
+                "os": "windows", "arch": "amd64",
+                "min_service_version": "1.5.0", "max_service_version": None,
+                "size": 128, "sha256": "b" * 64,
+            }],
+        }
+        self.assertTrue(tuf_publish._version_matches_catalog(reg_v, cat_v))
+        self.assertFalse(tuf_publish._version_matches_catalog(
+            reg_v, dict(cat_v, media_protocol_version="2")))
 
     def test_tuf_publish_catalog_storage_compare(self):
         reg_v = _storage_registration()["versions"][0]

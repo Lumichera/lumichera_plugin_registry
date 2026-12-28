@@ -2,9 +2,13 @@
 """Registry 规则单一事实来源（登记文件和候选包共用）。
 
 集中维护最新插件契约（2026-12-18）在本仓库侧的校验规则：
-- 公开插件类型与类型/运行模式配对（Storage+managed；其余 external）；
+- 公开插件类型与类型/运行模式配对（Storage / MediaProcessing + managed；
+  其余 external）；
 - Storage 清单约束（storage_type / storage_protocol_version / transport /
   runtime / health / config_schema）；
+- MediaProcessing 清单约束（media_protocol_version / transport / runtime /
+  health；与 Storage 共用托管 gRPC 约束，不得声明 Storage 专属字段，
+  暂不支持 config_schema）；
 - 完整 SemVer 优先级解析与比较；
 - ZIP / 图标 / 配置 Schema 基础校验；
 - 历史已批准版本（example-plugin 1.0.0）的精确指纹豁免。
@@ -23,9 +27,25 @@ from dataclasses import dataclass
 from functools import total_ordering
 
 
-SUPPORTED_TYPES = ("Storage", "FaceDetect", "ImageTextToVector", "GeoDetect")
+SUPPORTED_TYPES = (
+    "Storage",
+    "MediaProcessing",
+    "FaceDetect",
+    "ImageTextToVector",
+    "GeoDetect",
+)
+# 使用托管 gRPC（grpc/1/mtls）运行的类型；仅这些类型可声明 managed。
+MANAGED_TYPES = ("Storage", "MediaProcessing")
+# 登记 / manifest / catalog 中随类型出现的托管元数据字段。
+MANAGED_META_KEYS = (
+    "storage_type",
+    "storage_protocol_version",
+    "media_protocol_version",
+    "transport",
+)
 TYPE_MODE = {
     "Storage": "managed",
+    "MediaProcessing": "managed",
     "FaceDetect": "external",
     "ImageTextToVector": "external",
     "GeoDetect": "external",
@@ -231,6 +251,14 @@ def normalize_protocol_version(raw, *, field_name: str = "protocol_version") -> 
 
 def normalize_storage_protocol_version(raw) -> str:
     return normalize_protocol_version(raw, field_name="storage_protocol_version")
+
+
+def normalize_media_protocol_version(raw) -> str:
+    return normalize_protocol_version(raw, field_name="media_protocol_version")
+
+
+def empty_managed_meta() -> dict:
+    return {key: None for key in MANAGED_META_KEYS}
 
 
 def normalize_transport(raw) -> dict:
@@ -573,11 +601,7 @@ def _validate_config_schema(
 
 
 def _extract_storage_meta(manifest: dict, problems: list[str]) -> dict:
-    meta = {
-        "storage_type": None,
-        "storage_protocol_version": None,
-        "transport": None,
-    }
+    meta = empty_managed_meta()
     try:
         meta["storage_type"] = normalize_storage_type(manifest.get("storage_type"))
     except ValueError as e:
@@ -592,7 +616,36 @@ def _extract_storage_meta(manifest: dict, problems: list[str]) -> dict:
         meta["transport"] = normalize_transport(manifest.get("transport"))
     except ValueError as e:
         problems.append(str(e))
+    for key in ("media_protocol_version",):
+        if key in manifest:
+            problems.append(f"Storage 插件不得声明 {key}")
     return meta
+
+
+def _extract_media_meta(manifest: dict, problems: list[str]) -> dict:
+    meta = empty_managed_meta()
+    try:
+        meta["media_protocol_version"] = normalize_media_protocol_version(
+            manifest.get("media_protocol_version")
+        )
+    except ValueError as e:
+        problems.append(str(e))
+    try:
+        meta["transport"] = normalize_transport(manifest.get("transport"))
+    except ValueError as e:
+        problems.append(str(e))
+    for key in ("storage_type", "storage_protocol_version"):
+        if key in manifest:
+            problems.append(f"MediaProcessing 插件不得声明 {key}")
+    return meta
+
+
+def _extract_managed_meta(manifest: dict, raw_type, problems: list[str]) -> dict:
+    if raw_type == "Storage":
+        return _extract_storage_meta(manifest, problems)
+    if raw_type == "MediaProcessing":
+        return _extract_media_meta(manifest, problems)
+    return empty_managed_meta()
 
 
 def _manifest_compat(manifest: dict, problems: list[str]) -> dict:
@@ -710,12 +763,13 @@ def validate_manifest(
 
     if type_ok and mode_ok and not legacy_exempt:
         expected_mode = TYPE_MODE[raw_type]
-        if raw_type != "Storage" and raw_mode == "managed":
+        if raw_type not in MANAGED_TYPES and raw_mode == "managed":
             problems.append(
-                f"ErrManagedNonStorage: 非 Storage 类型 {raw_type} 不得声明 managed"
+                f"ErrManagedNonStorage: 非 Storage / MediaProcessing 类型 {raw_type} "
+                "不得声明 managed"
             )
-        elif raw_type == "Storage" and raw_mode != "managed":
-            problems.append("Storage 类型仅支持 managed 模式")
+        elif raw_type in MANAGED_TYPES and raw_mode != "managed":
+            problems.append(f"{raw_type} 类型仅支持 managed 模式")
         elif raw_mode != expected_mode:
             problems.append(f"类型 {raw_type} 必须使用 {expected_mode} 模式")
 
@@ -723,18 +777,17 @@ def validate_manifest(
         problems.append("旧 storage_drivers 字段不再接受")
 
     is_storage = raw_type == "Storage"
-    storage_meta = {
-        "storage_type": None,
-        "storage_protocol_version": None,
-        "transport": None,
-    }
+    # 托管 gRPC 类型（Storage / MediaProcessing）共用 runtime / health / transport 约束。
+    is_managed = raw_type in MANAGED_TYPES
+    managed_label = raw_type if is_managed else ""
+    storage_meta = empty_managed_meta()
 
-    if is_storage:
-        storage_meta = _extract_storage_meta(manifest, problems)
+    if is_managed:
+        storage_meta = _extract_managed_meta(manifest, raw_type, problems)
     else:
-        for key in ("storage_type", "storage_protocol_version", "transport"):
+        for key in MANAGED_META_KEYS:
             if key in manifest:
-                problems.append(f"非 Storage 插件不得声明 {key}")
+                problems.append(f"非 Storage / MediaProcessing 插件不得声明 {key}")
         if mode_ok and raw_mode == "external":
             if "config_schema" in manifest:
                 problems.append("external 插件不得声明 config_schema")
@@ -753,10 +806,10 @@ def validate_manifest(
             problems.append("health 必须是对象")
         else:
             health_dict = health
-    if is_storage:
+    if is_managed:
         path_val = health_dict.get("path") if isinstance(health_dict, dict) else None
         if not _empty_health_path(path_val):
-            problems.append("Storage 的 health.path 必须为空")
+            problems.append(f"{managed_label} 的 health.path 必须为空")
     else:
         if isinstance(health_dict, dict) and "path" in health_dict:
             hp = health_dict.get("path")
@@ -777,26 +830,26 @@ def validate_manifest(
             elif hv < 0 or hv > maximum:
                 problems.append(f"health.{hkey} 超出范围 0..{maximum}")
 
-    # runtime / config_schema（Storage 托管约束）
+    # runtime / config_schema（托管 gRPC 约束；Storage 与 MediaProcessing 共用）
     config_schema_path = None
-    if is_storage:
+    if is_managed:
         rt = manifest.get("runtime")
         if not isinstance(rt, dict):
-            problems.append("Storage manifest 必须声明 runtime 对象")
+            problems.append(f"{managed_label} manifest 必须声明 runtime 对象")
             rt = {}
         env_type = rt.get("env_type")
         if not isinstance(env_type, str):
-            problems.append("Storage runtime.env_type 必填且必须是字符串")
+            problems.append(f"{managed_label} runtime.env_type 必填且必须是字符串")
             env_norm = None
         else:
             env_norm = env_type.strip().lower()
             if env_norm not in STORAGE_ENV_TYPES:
                 problems.append(
-                    f"Storage runtime.env_type {env_type!r} 必须是 binary/venv/system"
+                    f"{managed_label} runtime.env_type {env_type!r} 必须是 binary/venv/system"
                 )
         command = rt.get("command")
         if not isinstance(command, str) or not command.strip():
-            problems.append("Storage runtime.command 必填且必须是字符串")
+            problems.append(f"{managed_label} runtime.command 必填且必须是字符串")
         elif env_norm in ("binary", "venv"):
             try:
                 cmd_path = normalize_rel_path(
@@ -816,7 +869,7 @@ def validate_manifest(
                 )
 
         if "args" not in rt:
-            problems.append("Storage runtime.args 必填")
+            problems.append(f"{managed_label} runtime.args 必填")
         else:
             problems.extend(
                 _validate_storage_args(
@@ -837,7 +890,7 @@ def validate_manifest(
             if not isinstance(auto, bool):
                 problems.append("runtime.auto_start 必须是布尔值")
             elif auto is False:
-                problems.append("Storage 的 runtime.auto_start 不得为 false")
+                problems.append(f"{managed_label} 的 runtime.auto_start 不得为 false")
         if "required_files" in rt:
             req = rt.get("required_files")
             if not isinstance(req, list) or not all(isinstance(x, str) for x in req):
@@ -870,7 +923,14 @@ def validate_manifest(
             ):
                 problems.append("runtime.env 必须是字符串键值对对象")
 
-        if "config_schema" in manifest and manifest.get("config_schema") is not None:
+        if (
+            not is_storage
+            and "config_schema" in manifest
+            and manifest.get("config_schema") is not None
+        ):
+            # config_schema 的 driver_type 契约仅定义于 Storage；MediaProcessing 暂不接受。
+            problems.append(f"{managed_label} 暂不支持 config_schema")
+        elif "config_schema" in manifest and manifest.get("config_schema") is not None:
             cs = manifest.get("config_schema")
             if not isinstance(cs, str) or not cs.strip():
                 problems.append("config_schema 必须是非空字符串路径")
@@ -932,6 +992,7 @@ def validate_manifest(
         "kind": "expand",
         "storage_type": storage_meta.get("storage_type"),
         "storage_protocol_version": storage_meta.get("storage_protocol_version"),
+        "media_protocol_version": storage_meta.get("media_protocol_version"),
         "transport": storage_meta.get("transport"),
         "compatibility": compat,
         "icon_name": icon_name,
@@ -994,14 +1055,10 @@ def validate_package_zip(
 
 def extract_manifest_info(manifest: dict) -> dict:
     """从已校验的 Manifest 提取 info（无 ZIP 上下文；仅用于登记侧比对）。"""
-    storage_meta = {
-        "storage_type": None,
-        "storage_protocol_version": None,
-        "transport": None,
-    }
-    if manifest.get("type") == "Storage":
+    storage_meta = empty_managed_meta()
+    if manifest.get("type") in MANAGED_TYPES:
         problems: list[str] = []
-        storage_meta = _extract_storage_meta(manifest, problems)
+        storage_meta = _extract_managed_meta(manifest, manifest.get("type"), problems)
     compat = _manifest_compat(manifest, [])
     return {
         "id": manifest.get("id"),
@@ -1013,6 +1070,7 @@ def extract_manifest_info(manifest: dict) -> dict:
         "protocol_version": manifest.get("protocol_version"),
         "storage_type": storage_meta.get("storage_type"),
         "storage_protocol_version": storage_meta.get("storage_protocol_version"),
+        "media_protocol_version": storage_meta.get("media_protocol_version"),
         "transport": storage_meta.get("transport"),
         "compatibility": compat,
         "icon_name": manifest.get("icon"),
@@ -1023,15 +1081,18 @@ def extract_manifest_info(manifest: dict) -> dict:
 def normalize_registration_storage(entry: dict):
     """归一化登记版本条目的 Storage 字段，返回 (meta, problems)。"""
     problems: list[str] = []
-    meta = {
-        "storage_type": None,
-        "storage_protocol_version": None,
-        "transport": None,
-    }
+    meta = empty_managed_meta()
     if not isinstance(entry, dict):
         return meta, ["版本条目必须是映射"]
     if "storage_drivers" in entry:
         problems.append("旧 storage_drivers 数组不再接受")
+    if "media_protocol_version" in entry and entry.get("media_protocol_version") is not None:
+        try:
+            meta["media_protocol_version"] = normalize_media_protocol_version(
+                entry.get("media_protocol_version")
+            )
+        except ValueError as e:
+            problems.append(str(e))
     if "storage_type" in entry and entry.get("storage_type") is not None:
         try:
             meta["storage_type"] = normalize_storage_type(entry.get("storage_type"))
@@ -1053,7 +1114,7 @@ def normalize_registration_storage(entry: dict):
 
 
 def first_storage_diff(meta_a: dict, meta_b: dict) -> str | None:
-    for key in ("storage_type", "storage_protocol_version", "transport"):
+    for key in MANAGED_META_KEYS:
         if meta_a.get(key) != meta_b.get(key):
             return f"{key}: {meta_a.get(key)!r} != {meta_b.get(key)!r}"
     return None
@@ -1099,7 +1160,10 @@ def check_artifact_range(
     has_transport: bool,
     label: str = "",
 ) -> list[str]:
-    """核对制品兼容区间是包内 compatibility 的子集与 Storage transport 下界。"""
+    """核对制品兼容区间是包内 compatibility 的子集与托管 transport 下界。
+
+    ``has_transport`` 为真表示托管 gRPC 类型（Storage / MediaProcessing）。
+    """
     problems: list[str] = []
     prefix = f"{label} " if label else ""
     try:
@@ -1129,10 +1193,10 @@ def check_artifact_range(
     if has_transport:
         floor = SemVer(1, 5, 0)
         if asset_min is None:
-            problems.append(f"{prefix}Storage 制品必须声明 min_service_version（>= 1.5.0）")
+            problems.append(f"{prefix}托管制品必须声明 min_service_version（>= 1.5.0）")
         else:
             if compare_semver(asset_min, floor) < 0:
-                problems.append(f"{prefix}Storage 制品 min_service_version 必须 >= 1.5.0")
+                problems.append(f"{prefix}托管制品 min_service_version 必须 >= 1.5.0")
             if compat_min is None:
                 problems.append(
                     f"{prefix}声明 transport 时必须提供 manifest.compatibility.min_service_version"
@@ -1218,12 +1282,7 @@ def validate_registration_version(
 ):
     """校验单个登记版本条目；返回 (problems, meta)。"""
     problems: list[str] = []
-    meta = {
-        "legacy_exempt": False,
-        "storage_type": None,
-        "storage_protocol_version": None,
-        "transport": None,
-    }
+    meta = {"legacy_exempt": False, **empty_managed_meta()}
     if not isinstance(v, dict):
         return ["版本条目必须是映射"], meta
 
@@ -1277,12 +1336,13 @@ def validate_registration_version(
         pass
     elif isinstance(reg_type, str) and mode_ok:
         if not legacy_exempt:
-            if reg_type != "Storage" and mode == "managed":
+            if reg_type not in MANAGED_TYPES and mode == "managed":
                 problems.append(
-                    f"{ver}：ErrManagedNonStorage：非 Storage 类型 {reg_type} 不得声明 managed"
+                    f"{ver}：ErrManagedNonStorage：非 Storage / MediaProcessing 类型 "
+                    f"{reg_type} 不得声明 managed"
                 )
-            elif reg_type == "Storage" and mode != "managed":
-                problems.append(f"{ver}：Storage 类型仅支持 managed 模式")
+            elif reg_type in MANAGED_TYPES and mode != "managed":
+                problems.append(f"{ver}：{reg_type} 类型仅支持 managed 模式")
             elif mode != TYPE_MODE[reg_type]:
                 problems.append(
                     f"{ver}：类型 {reg_type} 必须使用 {TYPE_MODE[reg_type]} 模式"
@@ -1291,20 +1351,24 @@ def validate_registration_version(
     # Storage 版本级字段
     storage_meta, storage_problems = normalize_registration_storage(v)
     problems.extend(f"{ver}：{p}" for p in storage_problems)
-    if reg_type == "Storage":
-        for field in ("storage_type", "storage_protocol_version", "transport"):
+    required_fields = {
+        "Storage": ("storage_type", "storage_protocol_version", "transport"),
+        "MediaProcessing": ("media_protocol_version", "transport"),
+    }.get(reg_type if isinstance(reg_type, str) else "", ())
+    if required_fields:
+        for field in required_fields:
             if field not in v or v.get(field) is None:
-                problems.append(f"{ver}：Storage 版本必须声明 {field}")
-        if storage_meta["storage_type"] is not None:
-            meta["storage_type"] = storage_meta["storage_type"]
-        if storage_meta["storage_protocol_version"] is not None:
-            meta["storage_protocol_version"] = storage_meta["storage_protocol_version"]
-        if storage_meta["transport"] is not None:
-            meta["transport"] = storage_meta["transport"]
+                problems.append(f"{ver}：{reg_type} 版本必须声明 {field}")
+        for field in MANAGED_META_KEYS:
+            if field in required_fields:
+                if storage_meta[field] is not None:
+                    meta[field] = storage_meta[field]
+            elif field in v:
+                problems.append(f"{ver}：{reg_type} 版本不得声明 {field}")
     else:
-        for field in ("storage_type", "storage_protocol_version", "transport"):
+        for field in MANAGED_META_KEYS:
             if field in v:
-                problems.append(f"{ver}：非 Storage 版本不得声明 {field}")
+                problems.append(f"{ver}：非 Storage / MediaProcessing 版本不得声明 {field}")
 
     # 制品
     assets = v.get("assets")
@@ -1369,7 +1433,7 @@ def validate_registration_version(
                 label="制品",
             )
         )
-        if reg_type == "Storage" and isinstance(reg_type, str):
+        if isinstance(reg_type, str) and reg_type in MANAGED_TYPES:
             try:
                 lo = normalize_asset_bound(
                     a.get("min_service_version"), field_name="min_service_version"
@@ -1391,11 +1455,11 @@ def validate_registration_version(
 
 
 def canonical_storage_meta(entry: dict) -> dict:
-    """登记/候选条目的 Storage 字段归一化（用于比较；非法时保守回退原值）。"""
+    """登记/候选条目的托管元数据归一化（用于比较；非法时保守回退原值）。"""
     if not isinstance(entry, dict):
-        return {"storage_type": None, "storage_protocol_version": None, "transport": None}
+        return empty_managed_meta()
     meta, _problems = normalize_registration_storage(entry)
-    for key in ("storage_type", "storage_protocol_version", "transport"):
+    for key in MANAGED_META_KEYS:
         if meta.get(key) is None and entry.get(key) is not None:
             meta[key] = entry.get(key)
     return meta

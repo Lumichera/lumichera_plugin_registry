@@ -6,6 +6,7 @@ Lumichera 官方插件注册表，负责插件版本的登记、审批与 TUF �
 
 各插件仓库通过 GitHub Release 发布 ZIP 插件包：
 - **`Storage`（仅 `managed` 模式）**：ZIP 包内包含由 Lumichera 托管运行的程序和资源。
+- **`MediaProcessing`（仅 `managed` 模式）**：同样由 Lumichera 托管运行，提供视频探测、抽帧与转码能力。本仓库的登记与校验规则已支持该类型，但在宿主商店与控制仓库适配完成前尚不可上线发布（见下文）。
 - **`FaceDetect` / `ImageTextToVector` / `GeoDetect`（仅 `external` 模式）**：ZIP 包仅用于登记插件身份和版本信息（平台可选 `any/any`），实际服务由使用方独立部署。
 
 Lumichera 服务端会使用内置信任根校验本仓库发布的目录和撤销清单，按撤销规则、宿主版本和平台自动选择最新的兼容正式版，再从对应插件仓库下载 ZIP 包并核对文件大小和 SHA-256。已获批的预发布版（prerelease）仅在手动指定版本时才会安装。
@@ -31,15 +32,17 @@ Lumichera 服务端会使用内置信任根校验本仓库发布的目录和撤�
 ### 发布包清单与约束
 
 - **清单格式**：新版本 `release-assets.json` 必须使用 V1 对象格式，顶层包含 `schema_version: 1` 和 `artifacts` 数组。每条记录需填写 `file`、`os`、`arch`、`min_service_version` 和 `max_service_version`（严格 SemVer 字符串，留空或省略表示不限版本）。`fetch_candidate_assets.py` 已移除旧数组与 `min/max_nas_version` 翻译兼容层，候选发布须提供标准 V1 清单。
-- **类型与平台**：`managed` 模式仅限 `Storage` 插件，且必须指定具体的 `os` 和 `arch`；`FaceDetect`、`ImageTextToVector`、`GeoDetect` 仅限 `external` 模式，可使用 `any/any`（`os=any` 必须搭配 `arch=any`）。
+- **类型与平台**：`managed` 模式仅限 `Storage` 与 `MediaProcessing` 插件，且必须指定具体的 `os` 和 `arch`；`FaceDetect`、`ImageTextToVector`、`GeoDetect` 仅限 `external` 模式，可使用 `any/any`（`os=any` 必须搭配 `arch=any`）。
 - **版本区间**：同一版本、同一平台下，兼容的宿主版本区间不能重叠（含边界版本）。
 - **`Storage` 专属要求**：版本配置中须声明 `storage_type`、`storage_protocol_version: "1"` 以及对象格式的 `transport`（`grpc`/`1`/`mtls`）；每个插件包的 `min_service_version` 须 `>= 1.5.0`，且与包内 Manifest 一致。
+- **`MediaProcessing` 专属要求**：版本配置中须声明 `media_protocol_version: "1"` 以及对象格式的 `transport`（`grpc`/`1`/`mtls`），不得声明 `storage_type`、`storage_protocol_version`；包内 Manifest 须满足与 `Storage` 相同的托管 gRPC 约束（`runtime`、`--bootstrap-stdin`、`${PORT}`、`health.path` 为空、`min_service_version >= 1.5.0`），且暂不支持 `config_schema`。
+- **`MediaProcessing` 发布前提**：宿主商店与工作流固定的控制仓库提交（`b6bdad1`）均已支持该类型。候选版本与 `Storage` 走相同的审批与签名发布流程；若尚未完成本地联调，请先按[指南附录 B](docs/lumichera-plugin-development-debugging-guide.md#sec-appendix-b)通过本地包目录接入。
 
 ### 审批注意与历史兼容
 
 - **确认附件校验通过**：合并候选 PR 前，日志必须明确显示 GitHub 附件身份校验（核对 `asset_id` 和 `download_url` 与真实 Release 附件一致）已实际执行并通过；若出现降级或跳过校验的警告，不得批准合并。
 - **历史版本豁免**：已获批的历史版本不追溯修改。`example-plugin` 1.0.0（`FaceDetect` + `managed`）按 `scripts/registry_rules.py` 中的文件指纹豁免保留，`lumichera_plugin_imgtext_to_vector` 1.0.0 保持不变。
-- **控制仓库固定版本**：工作流（`validate.yml`、`panel-ci.yml`、`sign-publish.yml`、`renew.yml`）已统一锁定至 `lumichera_plugins_control` 提交 `34221bda`，完整支持 `Storage`、`protocol_version: "1"` 与 V1 制品字段及面板构建（详见[插件开发与调试指南](docs/lumichera-plugin-development-debugging-guide.md)与[Registry 发布与日常运维手册](docs/operations.md)）。
+- **控制仓库固定版本**：工作流（`validate.yml`、`panel-ci.yml`、`sign-publish.yml`、`renew.yml`）已统一锁定至 `lumichera_plugins_control` 提交 `b6bdad1`，完整支持 `Storage`、`MediaProcessing`、`protocol_version: "1"` 与 V1 制品字段及面板构建（详见[插件开发与调试指南](docs/lumichera-plugin-development-debugging-guide.md)与[Registry 发布与日常运维手册](docs/operations.md)）。
 
 ### 自动发现
 

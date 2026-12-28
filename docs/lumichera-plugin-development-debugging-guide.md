@@ -1,13 +1,15 @@
 # Lumichera 插件开发与调试指南
 
-本指南覆盖 Lumichera 当前支持的全部插件形式，帮助你从选型、开发、本地接入、调试一路走到排查上线。目前宿主支持两类公开插件：
+本指南覆盖 Lumichera 当前支持的全部插件形式，帮助你从选型、开发、本地接入、调试一路走到排查上线。目前宿主支持三类公开插件：
 
 - **存储插件（`Storage` · `managed`）**：由宿主自动拉起、监控和关闭的本地子进程，通过加密 gRPC（HTTP/2 + mTLS）通信，用于接入远端存储后端。
+- **媒体处理插件（`MediaProcessing` · `managed`）**：与存储插件共用同一套托管子进程、stdin 启动帧与 gRPC/mTLS 传输，为宿主提供视频探测（Probe）、预览帧提取与 HLS 分段转码能力。参考实现为独立仓库 [`lumichera_media_ffmpeg`](https://github.com/Lumichera/lumichera_media_ffmpeg)。
 - **AI / 地理插件（`FaceDetect` / `ImageTextToVector` / `GeoDetect` · `external`）**：由你自己独立启动和运维的 HTTP 服务，使用 Bearer Token 鉴权，通过 `/model/status` 上报状态并向宿主“报到”（反向注册）。
 
 ### 按角色快速导航
 
 - **只想开发一个存储插件（不限语言，下文代码以 Go 为例）**：看 [第 1–3 章](#sec-1)；需要查完整协议契约、跨语言实现要求、配置 Schema 与 OAuth 写回时再翻 [附录 A](#sec-appendix-a)。
+- **开发或调试 FFmpeg 媒体处理插件（`lumichera_media_ffmpeg`）**：看 [第 1–3 章](#sec-1) 了解托管插件通用规则，再看 [附录 B](#sec-appendix-b) 的清单、构建、本地联调与排查步骤。
 - **只想开发或接入一个外部 AI / 地理 HTTP 服务**：看 [第 1、2、4、5、7 章](#sec-1) 即可，附录 A 可跳过。
 - **准备打包并发布插件到官方目录**：看 [第 2 章](#sec-2)、[第 6 章](#sec-6) 和 [第 8 章（发布验收）](#sec-8-sub5)；运维审批、撤销与签名发布见[官方目录日常运维手册](https://github.com/Lumichera/lumichera_plugin_registry/blob/main/docs/operations.md)。
 
@@ -19,10 +21,11 @@
 | **插件清单（`manifest.json`）** | 放在插件包根目录里的“身份证”，告诉宿主你是谁、支持什么系统、怎么启动 |
 | **Catalog（登记表）** | 宿主在 `<app_dir>/app.toml` 中维护的“已登记插件名册”，由宿主自动读写，不要手动修改 |
 | **反向注册** | 外部插件自己启动后，主动发加密 HTTP 请求向宿主“报到”，提交自己的访问地址和密钥 |
-| **启动帧（Bootstrap Frame）** | 宿主拉起托管存储插件后，通过标准输入（stdin）悄悄塞给它的加密配置（含临时证书和会话密钥），避免密钥暴露在命令行里 |
+| **启动帧（Bootstrap Frame）** | 宿主拉起托管插件（存储 / 媒体处理）后，通过标准输入（stdin）悄悄塞给它的加密配置（含临时证书和会话密钥），避免密钥暴露在命令行里 |
+| **反向回调（Callback）** | 托管插件主动连回宿主的 mTLS gRPC 通道；媒体插件用它按句柄读取视频字节（`MediaSource.ReadAt`）和申请 GPU 租约（`HostGPU`），从不直接访问宿主磁盘路径 |
 | **熔断（`circuit_open`）** | 托管插件在 5 分钟内连续崩溃 5 次时，宿主暂停自动重启以防拖垮系统，修好后由管理员手动重启即可恢复 |
 
-> **文档维护约定**：正文保留最短接入流程与可复制的调试示例；附录 A 集中维护托管存储插件的协议契约、配置 Schema、参数、退出码、错误语义与升级约束。正文引用存储插件细节时以附录 A 为准；文档与源码冲突时以当前源码为准。
+> **文档维护约定**：正文保留最短接入流程与可复制的调试示例；附录 A 集中维护托管存储插件的协议契约、配置 Schema、参数、退出码、错误语义与升级约束；附录 B 维护托管媒体处理插件（以 `lumichera_media_ffmpeg` 为参考实现）的清单、协议、构建与调试要点。正文引用存储 / 媒体插件细节时分别以附录 A / 附录 B 为准；文档与源码冲突时以当前源码为准。
 
 ---
 
@@ -37,7 +40,7 @@
   - [2.2 `app_dir` 与目录布局](#sec-2-2)
   - [2.3 插件清单（`manifest.json`）通用约束](#sec-2-3)
   - [2.4 本地扫描导入](#sec-2-4)
-- [3. Managed 插件（Storage · gRPC/1/mTLS）](#sec-3)
+- [3. Managed 插件（Storage / MediaProcessing · gRPC/1/mTLS）](#sec-3)
   - [3.1 适用范围](#sec-3-1)
   - [3.2 插件清单关键规则](#sec-3-2)
   - [3.3 进程入口与驱动实现](#sec-3-3)
@@ -66,6 +69,7 @@
 - [8. 开发验收清单](#sec-8)
   - [通用](#sec-8-sub1)
   - [Managed Storage](#sec-8-sub2)
+  - [Managed MediaProcessing](#sec-8-sub6)
   - [External 插件](#sec-8-sub3)
   - [安全](#sec-8-sub4)
   - [发布验收](#sec-8-sub5)
@@ -89,6 +93,17 @@
   - [15. 禁止事项速查](#sec-app-a-15)
   - [附表 A-1：现有托管存储插件与入口对照](#sec-app-a-appendix-a)
   - [附表 A-2：跨语言实现策略与检查表](#sec-app-a-appendix-b)
+- [附录 B：媒体处理插件开发与调试（`lumichera_media_ffmpeg` · `media_protocol_version: "1"`）](#sec-appendix-b)
+  - [B.1 项目概览与能力](#sec-app-b-1)
+  - [B.2 插件清单](#sec-app-b-2)
+  - [B.3 进程入口与 gRPC 服务](#sec-app-b-3)
+  - [B.4 握手、会话配置与反向回调](#sec-app-b-4)
+  - [B.5 构建环境与自检](#sec-app-b-5)
+  - [B.6 单元与集成测试](#sec-app-b-6)
+  - [B.7 本地包布局与宿主联调](#sec-app-b-7)
+  - [B.8 GPU 调度与并发配置](#sec-app-b-8)
+  - [B.9 发布现状](#sec-app-b-9)
+  - [B.10 常见故障排查](#sec-app-b-10)
 
 <a id="sec-1"></a>
 ## 1. 插件形式总览
@@ -99,15 +114,17 @@
 | 形式 | `type` | `mode` | 宿主发现方式 | 运行与通信 | 当前仓库示例 |
 | --- | --- | --- | --- | --- | --- |
 | 托管存储插件 | `Storage` | `managed` | 本地包目录扫描或 Registry 安装 | 宿主拉起可执行子进程；stdin 启动帧下发 mTLS 凭据；本地 gRPC/HTTP2 + mTLS | [独立存储插件](#sec-app-a-appendix-a) |
-| 外部人脸插件 | `FaceDetect` | `external` | 反向注册，或先导入 `external` 包再注册端点 | 独立 HTTP 服务；Bearer Token；`/model/status` + `/detect_faces` | [face manifest](../plugins/ai/face/manifest.json)、[face/ai.py](../plugins/ai/face/ai.py) |
-| 外部图文向量插件 | `ImageTextToVector` | `external` | 同外部人脸插件 | 独立 HTTP 服务；Bearer Token；`/model/status` + `/text_to_vector` + `/image_to_vector` | [imgtext manifest](../plugins/ai/imgtext-to-vector/manifest.json)、[imgtext/ai.py](../plugins/ai/imgtext-to-vector/ai.py) |
+| 托管媒体处理插件 | `MediaProcessing` | `managed` | 本地包目录扫描或 Registry 安装（发布状态见[附录 B.9](#sec-app-b-9)） | 同托管存储插件；另需反向 mTLS 回调（`MediaSource` 读源、`HostGPU` 租约） | [`lumichera_media_ffmpeg`](#sec-appendix-b) |
+| 外部人脸插件 | `FaceDetect` | `external` | 反向注册，或先导入 `external` 包再注册端点 | 独立 HTTP 服务；Bearer Token；`/model/status` + `/detect_faces` | [face manifest](https://github.com/Maizer/lumichera_service/blob/main/plugins/ai/face/manifest.json)、[face/ai.py](https://github.com/Maizer/lumichera_service/blob/main/plugins/ai/face/ai.py) |
+| 外部图文向量插件 | `ImageTextToVector` | `external` | 同外部人脸插件 | 独立 HTTP 服务；Bearer Token；`/model/status` + `/text_to_vector` + `/image_to_vector` | [imgtext manifest](https://github.com/Maizer/lumichera_service/blob/main/plugins/ai/imgtext-to-vector/manifest.json)、[imgtext/ai.py](https://github.com/Maizer/lumichera_service/blob/main/plugins/ai/imgtext-to-vector/ai.py) |
 | 外部地理转换插件 | `GeoDetect` | `external` | 同外部插件 | 独立 HTTP 服务；按 `/model/status` 探活 | 当前仓库无独立示例实现 |
-| 内置存储驱动 | — | — | 宿主静态代码 | 进程内调用，不是插件 | [local.go](../src/core/storage/local.go) 等 |
+| 内置存储驱动 | — | — | 宿主静态代码 | 进程内调用，不是插件 | [local.go](https://github.com/Maizer/lumichera_service/blob/main/src/core/storage/local.go) 等 |
 
 说明：
 
 - `Storage` 插件必须由宿主从本地包目录或 Registry 安装并托管拉起，不能自己发 HTTP 请求反向注册。
-- 目前只有 `Storage` 支持 `managed` 托管子进程模式；其他类型的插件包如果声明 `managed`，会在兼容性检查阶段被拒绝（`ErrManagedNonStorage`）。
+- 目前只有 `Storage` 与 `MediaProcessing` 支持 `managed` 原生 gRPC 托管子进程模式；二者都只能是 `managed`（`MediaProcessing` 声明 `external` 返回 `ErrMediaModeUnsupported`）。
+- 从 Registry 安装时，宿主商店兼容性检查放行 `managed` 的 `Storage` 与 `MediaProcessing`，其他声明 `managed` 的类型会被拒绝（`ErrManagedNonStorage`）。
 - `local` 等内置存储驱动直接写在宿主代码里，不是插件，不能绑定 `PluginID`。
 
 <a id="sec-1-2"></a>
@@ -118,7 +135,10 @@ flowchart TD
     A[要开发插件] --> B{是否接入远端存储后端?}
     B -- 是 --> C[Storage + managed + grpc/1/mtls]
     C --> D[本地 expand 包开发调试<br/>或发布到 Registry]
-    B -- 否 --> E{服务类型}
+    B -- 否 --> M{是否为宿主提供<br/>视频探测/抽帧/转码?}
+    M -- 是 --> N[MediaProcessing + managed + grpc/1/mtls<br/>参考 lumichera_media_ffmpeg]
+    N --> O[本地 expand 包开发调试<br/>见附录 B]
+    M -- 否 --> E{服务类型}
     E --> F[FaceDetect / ImageTextToVector / GeoDetect]
     F --> G[external HTTP 服务<br/>反向注册或 external manifest 包]
     G --> H[健康检查 /model/status<br/>业务接口按类型实现]
@@ -129,16 +149,20 @@ flowchart TD
 
 | 用途 | 参考文件 |
 | --- | --- |
-| 托管存储进程入口 | [plugin_runner.go](../src/core/storage/plugin_runner.go) |
-| gRPC 服务端 / 客户端 | [plugin_grpc_server.go](../src/core/storage/plugin_grpc_server.go)、[plugin_grpc_client.go](../src/core/storage/plugin_grpc_client.go) |
-| 驱动接口 | [storage.go](../src/core/storage/storage.go) |
-| 传输层（启动帧、mTLS、证书轮换） | [src/core/plugintransport](../src/core/plugintransport) |
-| 托管会话 / Supervisor | [managed_session.go](../src/core/app/managed_session.go)、[supervisor_transport.go](../src/core/app/supervisor_transport.go) |
-| 存储配置 Schema 解析与内置源 | [src/core/storageschema](../src/core/storageschema)、[schema_provider.go](../src/service/storage/schema_provider.go) |
-| 外部反向注册客户端 | [service_register.py](../plugins/ai/service_register.py) |
-| 外部状态字段构造 | [ai_runtime.py](../plugins/ai/ai_runtime.py) |
-| 探活状态解析 | [probe.go](../src/core/app/probe.go) |
-| 插件管理服务与接口 | [service/app/expand](../src/service/app/expand)、[api/appstore/expand](../src/api/appstore/expand) |
+| 托管存储进程入口 | [plugin_runner.go](https://github.com/Maizer/lumichera_service/blob/main/src/core/storage/plugin_runner.go) |
+| gRPC 服务端 / 客户端 | [plugin_grpc_server.go](https://github.com/Maizer/lumichera_service/blob/main/src/core/storage/plugin_grpc_server.go)、[plugin_grpc_client.go](https://github.com/Maizer/lumichera_service/blob/main/src/core/storage/plugin_grpc_client.go) |
+| 驱动接口 | [storage.go](https://github.com/Maizer/lumichera_service/blob/main/src/core/storage/storage.go) |
+| 传输层（启动帧、mTLS、证书轮换） | [src/core/plugintransport](https://github.com/Maizer/lumichera_service/tree/main/src/core/plugintransport) |
+| 托管会话 / Supervisor | [managed_session.go](https://github.com/Maizer/lumichera_service/blob/main/src/core/app/managed_session.go)、[supervisor_transport.go](https://github.com/Maizer/lumichera_service/blob/main/src/core/app/supervisor_transport.go) |
+| 存储配置 Schema 解析与内置源 | [src/core/storageschema](https://github.com/Maizer/lumichera_service/tree/main/src/core/storageschema)、[schema_provider.go](https://github.com/Maizer/lumichera_service/blob/main/src/service/storage/schema_provider.go) |
+| 外部反向注册客户端 | [service_register.py](https://github.com/Maizer/lumichera_service/blob/main/plugins/ai/service_register.py) |
+| 外部状态字段构造 | [ai_runtime.py](https://github.com/Maizer/lumichera_service/blob/main/plugins/ai/ai_runtime.py) |
+| 探活状态解析 | [probe.go](https://github.com/Maizer/lumichera_service/blob/main/src/core/app/probe.go) |
+| 插件管理服务与接口 | [service/app/expand](https://github.com/Maizer/lumichera_service/tree/main/src/service/app/expand)、[api/appstore/expand](https://github.com/Maizer/lumichera_service/tree/main/src/api/appstore/expand) |
+| 托管媒体插件编排（握手、会话配置、源读取代理、GPU 身份绑定） | [plugin_manager.go](https://github.com/Maizer/lumichera_service/blob/main/src/service/media/plugin_manager.go) |
+| 宿主媒体能力注册表与客户端适配 | [src/core/media](https://github.com/Maizer/lumichera_service/tree/main/src/core/media)（[plugin_client.go](https://github.com/Maizer/lumichera_service/blob/main/src/core/media/plugin_client.go)、[registry.go](https://github.com/Maizer/lumichera_service/blob/main/src/core/media/registry.go)） |
+| 媒体 / GPU 协议定义 | [media.proto](https://github.com/Maizer/lumichera_service/blob/main/src/proto/plugin/media/v1/media.proto)、[gpu.proto](https://github.com/Maizer/lumichera_service/blob/main/src/proto/plugin/gpu/v1/gpu.proto) |
+| FFmpeg 媒体插件参考实现 | [`lumichera_media_ffmpeg`](https://github.com/Lumichera/lumichera_media_ffmpeg)（`internal/media/runner.go`、`internal/media/server.go`、`internal/media/limiter.go`） |
 
 ---
 
@@ -151,7 +175,7 @@ flowchart TD
 | 概念 | 说明 |
 | --- | --- |
 | 插件 ID | 插件清单中的 `id`，全局唯一；同一个插件 ID 的安装、启停等操作会排队串行执行。只允许 `[A-Za-z0-9_.-]`、长度 ≤ 128，不能是 `.` 或 `..`，也不能包含 `..` 路径段 |
-| 插件类型 | 插件清单中的 `type`：`Storage` / `FaceDetect` / `ImageTextToVector` / `GeoDetect` |
+| 插件类型 | 插件清单中的 `type`：`Storage` / `MediaProcessing` / `FaceDetect` / `ImageTextToVector` / `GeoDetect` |
 | 运行模式 | 插件清单中的 `mode`：`managed`（宿主托管子进程）/ `external`（独立 HTTP 服务） |
 | 驱动类型 | 仅 `Storage` 插件使用的 `storage_type`，v1 必须且只能声明一个合法类型（不能用内置的 `local`） |
 | 实例名 | 在存储配置接口里给具体存储实例起的名字，例如 `acme_demo` |
@@ -197,11 +221,12 @@ app_dir = './app'
 | `schema_version` | 固定填数字 `1` |
 | `id` | 插件唯一 ID，必须与所在文件夹名完全一致 |
 | `kind` | 固定填 `"expand"` |
-| `type` | `Storage` / `FaceDetect` / `ImageTextToVector` / `GeoDetect` |
+| `type` | `Storage` / `MediaProcessing` / `FaceDetect` / `ImageTextToVector` / `GeoDetect` |
 | `name` | 显示名称，不能为空，且 UTF-8 长度不超过 32 字节 |
 | `version` | 版本号（必填）；发布到 Registry 时须使用不含 `v` 前缀和 `+build` 构建信息的 SemVer（如 `1.2.0`、`1.3.0-beta.1`），并与目录记录一致 |
 | `mode` | `managed` 或 `external` |
 | `protocol_version` | **必填字符串**，当前只支持 `"1"`；缺失、`null`、空串、纯空白或非字符串会被当成无效清单拒绝，其他版本号会按不兼容拒绝 |
+| `media_protocol_version` | 仅 `MediaProcessing` 必填，当前只支持 `"1"`（缺失返回 `ErrMediaProtocolVersionRequired`，其他值按 `ErrUnsupportedMediaProtocolVersion` 不兼容拒绝）；其他类型不得声明 |
 | `icon` | 可选，包内相对路径。官方目录仅接受 PNG 图标（≤ 1 MiB、宽高 1..1024 像素、IHDR 合法）；同一 Release 中所有含图标的 ZIP 其 SHA-256 必须一致 |
 | `health` | 健康检查配置：`path`、`interval_sec`、`timeout_sec`、`ready_timeout_sec` |
 | `compatibility` | 兼容性范围：`os`、`arch`、`min_service_version`、`max_service_version`（闭区间；清单内允许可选 `v` 前缀与 `+build`，发布到 Registry 的 `release-assets.json` 禁止） |
@@ -215,7 +240,7 @@ app_dir = './app'
 - `timeout_sec`（单次超时）：默认 `5` 秒，上限 `300` 秒
 - `ready_timeout_sec`（启动就绪超时）：默认 `120` 秒，上限 `3600` 秒
 
-除托管存储插件外，如果插件清单没写 `health.path`，宿主会自动补上默认值 `/model/status`。
+除托管 gRPC 插件（`Storage` / `MediaProcessing`）外，如果插件清单没写 `health.path`，宿主会自动补上默认值 `/model/status`。
 
 <a id="sec-2-4"></a>
 ### 2.4 本地扫描导入
@@ -232,17 +257,17 @@ app_dir = './app'
 
 - 本地扫描只在**宿主启动时**执行；新增或修改本地插件包后，需要重启宿主才会重新扫描。
 - 首次扫描导入的插件默认处于**未启用**状态，需要调用管理接口 `PATCH /appstore/expand/active` 手动启用。
-- 已安装的 `Storage` 插件只有在“已启用”且 `runtime.auto_start = true` 时，才会随宿主启动自动拉起。
+- 已安装的 `Storage` / `MediaProcessing` 插件只有在“已启用”且 `runtime.auto_start = true` 时，才会随宿主启动自动拉起。
 
 ---
 
 <a id="sec-3"></a>
-## 3. Managed 插件（Storage · gRPC/1/mTLS）
+## 3. Managed 插件（Storage / MediaProcessing · gRPC/1/mTLS）
 
 <a id="sec-3-1"></a>
 ### 3.1 适用范围
 
-目前只有 `type: "Storage"` + `mode: "managed"` 可以发布和运行。`Storage` 数据面契约版本 `storage_protocol_version` 当前固定为 `"1"`，传输固定为：
+本章以 `type: "Storage"` + `mode: "managed"` 为例说明托管插件的通用规则；`Storage` 数据面契约版本 `storage_protocol_version` 当前固定为 `"1"`。`type: "MediaProcessing"` 复用本章的进程模型、启动帧、mTLS 与管理流程，但清单字段（`media_protocol_version`、无 `storage_type` / `config_schema`）、gRPC 服务和发布现状不同，差异见[附录 B](#sec-appendix-b)。两类托管插件的传输都固定为：
 
 ```json
 {
@@ -374,7 +399,7 @@ func buildInstance(req storage.InstanceInitRequest) (storage.PluginBuiltInstance
 | `ThumbRenderer` | 服务端缩略图渲染 |
 | `Sizer` | 对象大小查询 |
 
-基础 `Storage` 接口必须实现（见 [storage.go](../src/core/storage/storage.go)）：
+基础 `Storage` 接口必须实现（见 [storage.go](https://github.com/Maizer/lumichera_service/blob/main/src/core/storage/storage.go)）：
 
 - `Name` / `Caps` / `Health`
 - `Put` / `Get` / `Stat` / `Exists` / `Delete`
@@ -486,7 +511,7 @@ GET /storage/drivers/acme_demo
 POST /storage/drivers/acme_demo/test
 ```
 
-**不能像普通服务一样手动启动托管插件**：仅传 `--port` 会因缺少 `--bootstrap-stdin` 立即以退出码 `2` 退出；同时提供 `--port` 与 `--bootstrap-stdin` 后才会读取 stdin 首帧，若管道提前关闭、首帧非法或等待超过 30 秒，则以退出码 `1` 退出。开发期间请在插件仓库编写覆盖真实子进程启动、gRPC 握手与驱动调用的端到端测试；宿主侧的启动链路可参考 [plugin_grpc_process_test.go](../src/core/storage/plugin_grpc_process_test.go)。
+**不能像普通服务一样手动启动托管插件**：仅传 `--port` 会因缺少 `--bootstrap-stdin` 立即以退出码 `2` 退出；同时提供 `--port` 与 `--bootstrap-stdin` 后才会读取 stdin 首帧，若管道提前关闭、首帧非法或等待超过 30 秒，则以退出码 `1` 退出。开发期间请在插件仓库编写覆盖真实子进程启动、gRPC 握手与驱动调用的端到端测试；宿主侧的启动链路可参考 [plugin_grpc_process_test.go](https://github.com/Maizer/lumichera_service/blob/main/src/core/storage/plugin_grpc_process_test.go)。
 
 <a id="sec-3-6"></a>
 ### 3.6 迭代、打包与数据目录
@@ -509,8 +534,8 @@ POST /storage/drivers/acme_demo/test
 
 当前公开的 `external` 类型：
 
-- `FaceDetect`：示例 [plugins/ai/face/ai.py](../plugins/ai/face/ai.py)
-- `ImageTextToVector`：示例 [plugins/ai/imgtext-to-vector/ai.py](../plugins/ai/imgtext-to-vector/ai.py)
+- `FaceDetect`：示例 [plugins/ai/face/ai.py](https://github.com/Maizer/lumichera_service/blob/main/plugins/ai/face/ai.py)
+- `ImageTextToVector`：示例 [plugins/ai/imgtext-to-vector/ai.py](https://github.com/Maizer/lumichera_service/blob/main/plugins/ai/imgtext-to-vector/ai.py)
 - `GeoDetect`：宿主按 external 类型探活，仓库暂无独立示例实现
 
 外部插件是由你自己独立启动的 HTTP 服务，宿主不会替你拉起或守护它的进程。接入有两种方式：
@@ -668,7 +693,7 @@ GET /config/rsa/publickey
 - 用宿主 RSA 公钥以 OAEP（MGF1-SHA256 / SHA-256）封装 AES 密钥。
 - `info = base64(encryptedAesKey) + "." + base64(ciphertext)`。
 - 请求体为 `application/x-www-form-urlencoded`，字段名为 `info`。
-- Python 实现可直接复用 [service_register.py](../plugins/ai/service_register.py)。
+- Python 实现可直接复用 [service_register.py](https://github.com/Maizer/lumichera_service/blob/main/plugins/ai/service_register.py)。
 
 **注册 JSON 字段**（解密后的 `info` 明文）：
 
@@ -707,7 +732,7 @@ GET /config/rsa/publickey
 ```
 
 - 已存在同 ID 记录时，再次注册会更新元信息、访问地址或运行态；如果是通过本地目录导入（`local`）或商店安装（`store`）的插件，宿主会校验注册请求里的 `type` 和 `protocol_version` 与原插件清单一致，冲突时拒绝（返回 `ErrIdentityMismatch` 或 `ErrProtocolVersionMismatch`）。
-- **注销路由与方法**：当前宿主提供的注销接口为 `POST /appstore/expand/register/delete`（表单字段 `info`）。仓库内 [service_register.py](../plugins/ai/service_register.py) 的 `unregister()` 仍使用旧路由 `DELETE /appstore/expand/register`，直连当前宿主会注销失败，依赖注销完成的地址或令牌轮换也会中断；在该参考客户端完成适配（独立代码修复项）前，调用方需改发 `POST` 注销。
+- **注销路由与方法**：当前宿主提供的注销接口为 `POST /appstore/expand/register/delete`（表单字段 `info`）。仓库内 [service_register.py](https://github.com/Maizer/lumichera_service/blob/main/plugins/ai/service_register.py) 的 `unregister()` 仍使用旧路由 `DELETE /appstore/expand/register`，直连当前宿主会注销失败，依赖注销完成的地址或令牌轮换也会中断；在该参考客户端完成适配（独立代码修复项）前，调用方需改发 `POST` 注销。
 - **注销行为**：直接反向注册（`manual`）的记录注销后会整条删除（含图标和运行态）；通过本地目录或商店安装（`local` / `store`）的记录注销时会保留插件包目录、登记记录、版本、来源和启用状态，只清空实际访问地址并把运行态置为 `stopped`，下次用新地址重新注册同一 ID 即可恢复业务。
 - 注销请求的载荷包含 `id`、`url`、`key`、`time` 等字段（会忽略 `protocol_version`）；`url` 和 `key` 必须与宿主当前登记的记录一致，否则返回 `401`。
 - `Storage` 类型不能通过 `/appstore/expand/register` 手工注册；托管 gRPC 插件也不走 HTTP 注册/注销接口。
@@ -718,7 +743,7 @@ GET /config/rsa/publickey
 
 #### FaceDetect
 
-宿主调用入口见 [core/ai/facedetect/detect.go](../src/core/ai/facedetect/detect.go)。
+宿主调用入口见 [core/ai/facedetect/detect.go](https://github.com/Maizer/lumichera_service/blob/main/src/core/ai/facedetect/detect.go)。
 
 | 项目 | 约定 |
 | --- | --- |
@@ -737,7 +762,7 @@ GET /config/rsa/publickey
 
 #### ImageTextToVector
 
-宿主调用入口见 [textvector/vector.go](../src/core/ai/textvector/vector.go) 和 [imagevector/vector.go](../src/core/ai/imagevector/vector.go)。
+宿主调用入口见 [textvector/vector.go](https://github.com/Maizer/lumichera_service/blob/main/src/core/ai/textvector/vector.go) 和 [imagevector/vector.go](https://github.com/Maizer/lumichera_service/blob/main/src/core/ai/imagevector/vector.go)。
 
 | 接口 | 请求 | 响应 |
 | --- | --- | --- |
@@ -835,6 +860,7 @@ python plugins/ai/test_ai_plugins.py
 
 - `external` 插件不由宿主管进程，对它调用 `start/stop/restart` 会返回 `ErrNotManaged`（`must be started externally`）。
 - `Storage` 插件如果还绑定着存储实例，无法直接停止、停用或卸载，宿主会返回冲突拒绝。
+- `MediaProcessing` 插件停止或重启前，宿主先把它从媒体能力注册表摘除并撤销其全部 `source_handle`；期间视频探测、抽帧、HLS 转码请求会返回“无就绪视频媒体插件”（`no ready video media plugin available ...`），重新 `ready` 后自动恢复。
 - 本地开发调试只需放好插件包后重启宿主触发扫描，不需要走 Registry 安装接口。
 
 <a id="sec-5-2"></a>
@@ -937,6 +963,8 @@ python plugins/ai/test_ai_plugins.py
 ## 6. Registry 发布与安装
 
 > **适用阶段说明**：本节描述插件作者将插件打包、检查、发布到官方目录（`lumichera_plugin_registry`）并完成安装验收的完整流程。官方目录维护者的日常审批、目录与撤销文件格式、TUF 签名发布、续签及异常恢复见[日常运维手册](https://github.com/Lumichera/lumichera_plugin_registry/blob/main/docs/operations.md)。宿主支持 `Storage` 不代表官方目录已具备正式发布条件；控制仓库固定提交的升级状态与阻塞项以运维手册的核验记录为准。
+>
+> **`MediaProcessing` 发布**：宿主商店与控制仓库固定提交（`b6bdad1`）均已支持该类型，本仓库登记规则与校验脚本亦已支持（版本级 `media_protocol_version` / `transport`，见[登记格式](https://github.com/Lumichera/lumichera_plugin_registry/blob/main/registry/plugins/README.md)）。发布流程与 `Storage` 相同。在 `lumichera_media_ffmpeg` 完成本地联调（[附录 B.7](#sec-app-b-7)）并通过发布验收之前，请勿提交登记 PR 或上传 Release 候选包。
 
 <a id="sec-6-1"></a>
 ### 6.1 打包与版本
@@ -1071,7 +1099,7 @@ GET  /appstore/expand/status?id=...      -> 确认 ready
 - **External 插件**：确认宿主已记录登记包信息后，另行部署并启动外部服务，通过 `POST /appstore/expand/register` 反向注册（`id` 与登记包一致）；核对 `GET /appstore/expand/list` 中的 `Source="store"`、`Url` 与 `Activated=true`，确认 `/model/status` 返回 `ready` 且宿主可调用业务接口；分别验收 `manual` 与 `local`/`store` 的注销结果（见 §4.5）。
 - **Managed Storage 插件**：验证宿主已成功拉起进程、完成 stdin 启动帧握手、`mTLS` 双向认证（有效证书通过、无效/缺失证书被拒）及 gRPC `Health.Check` 返回 `SERVING`；检查 `GET /appstore/expand/status` 为 `ready`，并按 §3.5 绑定存储实例测试读写。
 
-Registry 准入、TUF 签名、升级回滚和错误码的完整细节见[附录 A](#sec-appendix-a) 第 12 章及 [service/app/expand](../src/service/app/expand) 源码。
+Registry 准入、TUF 签名、升级回滚和错误码的完整细节见[附录 A](#sec-appendix-a) 第 12 章及 [service/app/expand](https://github.com/Maizer/lumichera_service/tree/main/src/service/app/expand) 源码。
 
 ---
 
@@ -1100,6 +1128,7 @@ Registry 准入、TUF 签名、升级回滚和错误码的完整细节见[附录
 | `GET /appstore/expand/logs/:id` 为空 | 日志是否写 `stdout`/`stderr`；进程是否已存在；日志是否被宿主按 200 行截断 | 检查进程状态与日志输出通道 |
 | 启用/停用/重启返回 busy 或冲突 | 同 ID 是否有安装/卸载/生命周期操作进行中；Storage 是否仍绑定实例 | 等待操作结束；先解除绑定或路由再停用/卸载 |
 | 状态 `registry_blocked` | Registry 策略/撤销/身份校验或安装恢复日志 | 按错误信息处理 Registry 策略或恢复安装事务后再试 |
+| 视频播放/预览报 `no ready video media plugin available` | `MediaProcessing` 插件是否已放入本地包目录、已启用且 `ready`；是否正在停止/重启 | 按[附录 B.7](#sec-app-b-7) 导入并启用 `lumichera_media_ffmpeg`；其他媒体插件问题见[附录 B.10](#sec-app-b-10) |
 
 ---
 
@@ -1128,6 +1157,17 @@ Registry 准入、TUF 签名、升级回滚和错误码的完整细节见[附录
 - [ ] 同一插件绑定两个实例使用相同 key 写入不同内容互不影响，且同名 `testconfig` 不替换线上实例；空对象、未知长度、区间读、特殊字符 key、单对象删除、读写取消与续传/OAuth（如支持）均通过 E2E
 - [ ] 日志不泄露密钥/证书；业务数据只写 `LUMICHERA_PLUGIN_DATA_DIR`
 
+<a id="sec-8-sub6"></a>
+### Managed MediaProcessing
+
+- [ ] 清单为 `type: "MediaProcessing"`、`mode: "managed"`、`media_protocol_version: "1"`，含 `transport: grpc/1/mtls`、`--bootstrap-stdin`、`${PORT}`，且无 `storage_type`、`storage_protocol_version`、`health.path`
+- [ ] 包目录内 `--check` 退出码 0，输出含 `media_protocol=1 transport=grpc/1/mtls`；FFmpeg 运行时 DLL 与可执行文件同目录并列入 `runtime.required_files`
+- [ ] 注册 `MediaProcessor`、`PluginControl`、`grpc.health.v1.Health` 三个服务；`GetCapabilities` 返回 `media_protocol_version="1"` 且 `video` 非空；`ConfigureSession` 对 `off` / `observe` / `enforce` 返回 `accepted=true`
+- [ ] 只通过反向 mTLS `MediaSource.ReadAt` 读取源数据，不访问宿主本地路径；源句柄过期或撤销时请求失败且不崩溃
+- [ ] 硬件解码/编码失败时按设计回退软件路径；`enforce` 模式下未获 GPU 授权时不占用硬件
+- [ ] `go test ./internal/media/...`（含真实 FFmpeg 集成测试，未被 Skip）通过；宿主侧 `codecs` / `m3u8` / `ts` 请求能实际调用插件
+- [ ] `task_token`、会话令牌、证书材料不写入日志或错误消息
+
 <a id="sec-8-sub3"></a>
 ### External 插件
 
@@ -1152,7 +1192,7 @@ Registry 准入、TUF 签名、升级回滚和错误码的完整细节见[附录
 ### 发布验收
 
 - [ ] 记录本次验收的目标宿主版本号、操作系统和架构平台，以及所验收的插件版本与附件 SHA-256
-- [ ] `manifest.json` 位于 ZIP 根目录，静态检查（`lumichera_plugins_control` 固定提交 `34221bda` 下的 `inspect` / `verify-release` 与 `lumichera_plugin_registry` 本地检查）全部通过，并按目标模式完成宿主侧运行验收
+- [ ] `manifest.json` 位于 ZIP 根目录，静态检查（`lumichera_plugins_control` 固定提交 `b6bdad1` 下的 `inspect` / `verify-release` 与 `lumichera_plugin_registry` 本地检查）全部通过，并按目标模式完成宿主侧运行验收
 - [ ] `Storage` 插件完成 mTLS 正反向验收：有效客户端证书可连接并通过 gRPC `Health.Check`；缺少证书或使用无效/不受信证书时连接与健康检查必须被拒绝
 - [ ] `External` 插件按来源分别验收注销：`manual` 注销后整条记录被删除，`local`/`store` 注销后保留安装记录、版本、来源和启用状态，清空访问地址且运行态变为 `stopped`
 - [ ] 在目标宿主版本和平台上验证插件升级与回退后，原有业务数据（`LUMICHERA_PLUGIN_DATA_DIR` 或远端存储数据）仍可正常读取
@@ -1166,15 +1206,18 @@ Registry 准入、TUF 签名、升级回滚和错误码的完整细节见[附录
 
 - [存储插件开发与接入规范（附录 A）](#sec-appendix-a)
 - [存储插件配置 Schema 规范](#sec-app-a-2-3)
-- [存储 OAuth 授权前端接入说明](./storage-oauth-frontend-guide.md)
-- [存储配置 Schema 核心包与内置源](../src/core/storageschema)
-- [托管传输与启动帧](../src/core/plugintransport)
-- [托管 Storage gRPC 客户端/服务端](../src/core/storage)
-- [插件登记表（Catalog）与插件清单校验](../src/core/app)
-- [插件业务服务与反向注册](../src/service/app/expand)
-- [插件管理 API 路由](../src/api/appstore/expand)
-- [AI 外部插件示例](../plugins/ai)
-- [AI 外部插件测试](../plugins/ai/test_ai_plugins.py)
+- [存储 OAuth 授权前端接入说明](https://github.com/Maizer/lumichera_service/blob/main/docs/storage-oauth-frontend-guide.md)
+- [存储配置 Schema 核心包与内置源](https://github.com/Maizer/lumichera_service/tree/main/src/core/storageschema)
+- [托管传输与启动帧](https://github.com/Maizer/lumichera_service/tree/main/src/core/plugintransport)
+- [托管 Storage gRPC 客户端/服务端](https://github.com/Maizer/lumichera_service/tree/main/src/core/storage)
+- [媒体处理插件开发与调试（附录 B）](#sec-appendix-b)
+- [托管媒体插件编排](https://github.com/Maizer/lumichera_service/blob/main/src/service/media/plugin_manager.go) · [宿主媒体核心](https://github.com/Maizer/lumichera_service/tree/main/src/core/media)
+- [FFmpeg 媒体处理插件仓库 `lumichera_media_ffmpeg`](https://github.com/Lumichera/lumichera_media_ffmpeg)
+- [插件登记表（Catalog）与插件清单校验](https://github.com/Maizer/lumichera_service/tree/main/src/core/app)
+- [插件业务服务与反向注册](https://github.com/Maizer/lumichera_service/tree/main/src/service/app/expand)
+- [插件管理 API 路由](https://github.com/Maizer/lumichera_service/tree/main/src/api/appstore/expand)
+- [AI 外部插件示例](https://github.com/Maizer/lumichera_service/tree/main/plugins/ai)
+- [AI 外部插件测试](https://github.com/Maizer/lumichera_service/blob/main/plugins/ai/test_ai_plugins.py)
 - [官方插件目录日常运维手册（`lumichera_plugin_registry`）](https://github.com/Lumichera/lumichera_plugin_registry/blob/main/docs/operations.md)
 - [官方插件目录本地校验说明（`lumichera_plugin_registry`）](https://github.com/Lumichera/lumichera_plugin_registry/blob/main/README.md#本地校验)
 
@@ -1185,14 +1228,14 @@ Registry 准入、TUF 签名、升级回滚和错误码的完整细节见[附录
 
 > **面向**：存储驱动插件开发者、插件打包与 Registry 发布者、接入与运维人员。
 > **协议事实源**：
-> - 插件进程与启动帧：[plugin_runner.go](../src/core/storage/plugin_runner.go)
-> - gRPC 服务端：[plugin_grpc_server.go](../src/core/storage/plugin_grpc_server.go)
-> - gRPC 客户端与流式帧：[plugin_grpc_client.go](../src/core/storage/plugin_grpc_client.go)
-> - 宿主代理与重试：[plugin_proxy_grpc.go](../src/core/storage/plugin_proxy_grpc.go)
-> - 错误模型：[plugin_errors.go](../src/core/storage/plugin_errors.go)
-> - 配置 Schema 解析与内置源：[core/storageschema](../src/core/storageschema)
-> - 传输层（mTLS、启动帧、轮换、回调监听器）：[core/plugintransport](../src/core/plugintransport)
-> - 协议定义：[storage.proto](../src/proto/plugin/storage/v1/storage.proto) · [common.proto](../src/proto/plugin/common/v1/common.proto)
+> - 插件进程与启动帧：[plugin_runner.go](https://github.com/Maizer/lumichera_service/blob/main/src/core/storage/plugin_runner.go)
+> - gRPC 服务端：[plugin_grpc_server.go](https://github.com/Maizer/lumichera_service/blob/main/src/core/storage/plugin_grpc_server.go)
+> - gRPC 客户端与流式帧：[plugin_grpc_client.go](https://github.com/Maizer/lumichera_service/blob/main/src/core/storage/plugin_grpc_client.go)
+> - 宿主代理与重试：[plugin_proxy_grpc.go](https://github.com/Maizer/lumichera_service/blob/main/src/core/storage/plugin_proxy_grpc.go)
+> - 错误模型：[plugin_errors.go](https://github.com/Maizer/lumichera_service/blob/main/src/core/storage/plugin_errors.go)
+> - 配置 Schema 解析与内置源：[core/storageschema](https://github.com/Maizer/lumichera_service/tree/main/src/core/storageschema)
+> - 传输层（mTLS、启动帧、轮换、回调监听器）：[core/plugintransport](https://github.com/Maizer/lumichera_service/tree/main/src/core/plugintransport)
+> - 协议定义：[storage.proto](https://github.com/Maizer/lumichera_service/blob/main/src/proto/plugin/storage/v1/storage.proto) · [common.proto](https://github.com/Maizer/lumichera_service/blob/main/src/proto/plugin/common/v1/common.proto)
 
 本附录定义**托管存储插件**（`type: "Storage"` + `mode: "managed"` + `transport: grpc/1/mtls`）从零开发、自检、打包、注册、安装到绑定实例的完整契约。所有规则均以当前源码为准；与源码冲突时以源码为准。
 
@@ -1302,7 +1345,7 @@ func buildInstance(req storage.InstanceInitRequest) (storage.PluginBuiltInstance
 <a id="sec-app-a-1-3"></a>
 #### 1.3 必须实现的接口
 
-`Storage` 是唯一必选接口（见 [storage.go](../src/core/storage/storage.go)）：
+`Storage` 是唯一必选接口（见 [storage.go](https://github.com/Maizer/lumichera_service/blob/main/src/core/storage/storage.go)）：
 
 ```go
 type Storage interface {
@@ -1495,7 +1538,7 @@ type Storage interface {
 
 ##### 字段键名、类型、安全分类与位置约束
 
-| 规则项 | 权威约定（对齐 [schema.go](../src/core/storageschema/schema.go)） |
+| 规则项 | 权威约定（对齐 [schema.go](https://github.com/Maizer/lumichera_service/blob/main/src/core/storageschema/schema.go)） |
 | --- | --- |
 | `key` 与 `aliases` | `key` 必填且匹配 `^[a-z][a-z0-9_]{0,63}$`；`aliases` 大小写不敏感匹配同一规则；所有字段的 `key` + `aliases` 在**大小写不敏感**意义下全局唯一；**禁止**在 `key` 或 `aliases` 中声明系统保留键 `statebackup_enabled` |
 | 6 种字段 `type` | `string` / `integer` / `number` / `boolean` / `enum` / `string_array`。`testconfig` 与 `PUT` 会将表单字符串转为强类型 Go 值（`string` / `int64` / `float64` / `bool` / `[]string`）再下发 `CreateInstance` 并落盘 |
@@ -1895,7 +1938,7 @@ multipart_strategy?, fragment_strategy?
 <a id="sec-app-a-7-2"></a>
 #### 7.2 protobuf 契约与序列化要点
 
-* 协议定义位于 [storage.proto](../src/proto/plugin/storage/v1/storage.proto) 与 [common.proto](../src/proto/plugin/common/v1/common.proto)，Go 生成代码位于 `src/proto/plugin/{storage,common}/v1/*.pb.go`。
+* 协议定义位于 [storage.proto](https://github.com/Maizer/lumichera_service/blob/main/src/proto/plugin/storage/v1/storage.proto) 与 [common.proto](https://github.com/Maizer/lumichera_service/blob/main/src/proto/plugin/common/v1/common.proto)，Go 生成代码位于 `src/proto/plugin/{storage,common}/v1/*.pb.go`。
 * 线上**只有 protobuf 二进制**；不再存在 JSON 结构体字段名（旧 Wire JSON）兼容问题。
 * 枚举零值非法并要求显式填写：`PutMode`（`PUT_MODE_UNSPECIFIED` 被拒）、`OAuthUpdateAction`、`CallbackVerifyScope`、`BootstrapAction` 等。
 * `ConfigValue` 保留显式 `null`（`EXPLICIT_NULL_VALUE`）与 64 位整数精度；`TokenSnapshot.expires_in` / `ext_expires_in` 为 `int32`，`acquired_at_unix` 为 `int64`；`ObjectInfo.mod_time_unix` 为 Unix 秒；`UploadPart` 含 `number`/`etag`/`size`。
@@ -2248,7 +2291,7 @@ ok plugin=<id> version=<v> storage_protocol=1 transport=grpc/1/mtls config_schem
 
 * `storage_type` 必须恰好一个规范化类型，禁止 `"local"`；`storage_protocol_version` 当前仅为 `"1"`；二者只能出现在 Storage 版本上。
 * `transport` 仅允许出现在 `managed` 版本上，三者必须非空（规范化去空白/小写），支持的值为 `grpc`/`1`/`mtls`；声明当前支持的 `grpc/1/mtls` 时，每条制品必须显式声明 `min_service_version >= 1.5.0`（`null`/`""` 不接受），且与包内 `compatibility.min_service_version` 一致。
-* 当前 Managed 仅支持 `Storage`；非 Storage 的 `managed` 版本在兼容评估阶段返回 `ErrManagedNonStorage` 并标记不可安装。
+* `Storage` 与 `MediaProcessing` 两种 `managed` 插件均可经 Registry 发布与安装（`MediaProcessing` 的发布状态见[附录 B.9](#sec-app-b-9)）；其他声明 `managed` 的类型会返回 `ErrManagedNonStorage` 并标记不可安装。
 * 未声明 `transport` 的历史 Managed 版本在过渡期按 REST 原型解析（新插件禁止沿用）；目录解析对结构合法的未来协议版本保持前向兼容，但运行时标记 `Compatible: false` 不可安装。
 * 每条制品必须显式声明 `min_service_version` 与 `max_service_version`（无界写 `null` 或 `""`）；`download_url` 使用 `https://github.com/{owner}/{repo}/releases/download/v{version}/{file}` 且查询串为空；`file` 必须是纯文件名且以 `.zip` 结尾。
 * `managed` 插件**禁止**用 `os: "any"` 泛化（`any` 只能搭配 `arch: "any"` 且仅适用于 `external`）；同一 `version` 下同一 `os`/`arch` 的制品主机版本区间不得重叠；`size` 必须 `> 0` 且不超过 512 MiB。
@@ -2315,7 +2358,7 @@ plugin_id = 'lumichera_storage_<type>'
 |---|---|
 | 驱动接口 | 对 `Storage` 的每个方法覆盖正常、`ErrNotExist`、`ctx` 取消 |
 | gRPC 端到端 | 参考独立 WebDAV 插件的 `TestManagedWebDAV`，验证插件进程握手、实例创建和远端对象操作 |
-| 进程级启动帧 | 参考 [plugin_grpc_process_test.go](../src/core/storage/plugin_grpc_process_test.go)：`plugintransport.StartWithBootstrap` + 子进程 `RunManagedPlugin` |
+| 进程级启动帧 | 参考 [plugin_grpc_process_test.go](https://github.com/Maizer/lumichera_service/blob/main/src/core/storage/plugin_grpc_process_test.go)：`plugintransport.StartWithBootstrap` + 子进程 `RunManagedPlugin` |
 | 可选能力一致性 | 断言 `OptionalCapabilities` 与实际接口实现一致（声明即实现） |
 | 流式帧协议 | 首帧 header、重复 header 拒绝、声明长度不足/超出拒绝、空对象 `GetObject` 仍先返回 header、超长 chunk 被 gRPC 拒绝的行为 |
 | 错误模型 | `PluginStatusError` / `DecodePluginError` 双向保持 `errors.Is` 语义与 `Stage`/`Field`/`SideEffectUncertain`；裸 `Unimplemented`/`ResourceExhausted` 被归为不可用 |
@@ -2408,7 +2451,7 @@ plugin_id = 'lumichera_storage_<type>'
 <a id="sec-app-a-appendix-a"></a>
 ### 附表 A-1：现有托管存储插件与入口对照
 
-下列插件均在独立仓库维护。每个插件的入口、清单、配置 Schema 和构建脚本都位于各自仓库根目录。查阅[迁移产物清单](./storage-plugin-only-architecture-implementation.md)可定位这些项目。
+下列插件均在独立仓库维护。每个插件的入口、清单、配置 Schema 和构建脚本都位于各自仓库根目录。查阅[迁移产物清单](https://github.com/Maizer/lumichera_service/blob/main/docs/storage-plugin-only-architecture-implementation.md)可定位这些项目。
 
 | 插件 ID | 驱动类型 | 驱动实现目录 |
 | --- | --- | --- |
@@ -2426,16 +2469,16 @@ plugin_id = 'lumichera_storage_<type>'
 #### A-2.1 开发组件与兼容性验证
 
 * 现有 Go 插件在各自模块的 `internal/sdk` 中维护运行器、驱动接口和传输实现。`RunManagedPlugin` 是这些插件自己的进程入口实现，构建时无需引用宿主的 Go 模块。
-* 插件可选择实现语言和内部结构。自行实现时，从[协议总览](#sec-app-a-4)（[storage.proto](../src/proto/plugin/storage/v1/storage.proto) / [common.proto](../src/proto/plugin/common/v1/common.proto)）和下节的进程与传输约定出发，使用目标版本宿主验证安装、启动和驱动实例操作。
+* 插件可选择实现语言和内部结构。自行实现时，从[协议总览](#sec-app-a-4)（[storage.proto](https://github.com/Maizer/lumichera_service/blob/main/src/proto/plugin/storage/v1/storage.proto) / [common.proto](https://github.com/Maizer/lumichera_service/blob/main/src/proto/plugin/common/v1/common.proto)）和下节的进程与传输约定出发，使用目标版本宿主验证安装、启动和驱动实例操作。
 
 <a id="sec-app-a-table2-2"></a>
 #### A-2.2 非 Go 实现必须对齐的传输与协议契约
 
-1. **启动参数与 stdin 帧**：[plugin_runner.go](../src/core/storage/plugin_runner.go) + [bootstrap.go](../src/core/plugintransport/bootstrap.go)。`--port`、`--bootstrap-stdin`，`--check`（输出 `transport=grpc/1/mtls`）；stdin 帧为 4 字节大端长度 + `BootstrapEnvelope` protobuf（单帧 ≤ 256 KiB，`version=1`，`sequence` 单调递增），30 秒内读取首帧且必须为 `INIT`；后续处理 `ROTATE_*` 与 `UPDATE_CALLBACK_TRUST`；管道异常停机。
-2. **mTLS 与会话鉴权**：[server_session.go](../src/core/plugintransport/server_session.go)、[cert.go](../src/core/plugintransport/cert.go)、[tls.go](../src/core/plugintransport/tls.go)。TLS 1.3 + ALPN `h2`；证书 URI SAN 角色与代次校验；metadata `x-lumichera-session-token` 常量时间校验；4 MiB 消息上限；keepalive 参数。
-3. **Status 详情与错误映射**：[plugin_errors.go](../src/core/storage/plugin_errors.go) 与 [common.proto](../src/proto/plugin/common/v1/common.proto)。必须返回 gRPC 状态 + `PluginError` 详情（`reason`/`stage`/`side_effect_uncertain`/`field`/`message`），并正确处理流式 post-commit 副作用语义。
-4. **全部插件侧服务**：[storage.proto](../src/proto/plugin/storage/v1/storage.proto) 中的 `StorageInstance`、`StorageObject`、`StorageMultipart`、`StorageFragment`、`StorageOAuth`（以及声明 `oauth_provider=true` 时的可选 `StorageOAuthProvider`），[common.proto](../src/proto/plugin/common/v1/common.proto) 中的 `PluginControl`（`Describe`/`GetTransportStatus`/`Shutdown`；`VerifyTransport` 正式服务端恒 false），以及 `grpc.health.v1.Health`（服务名 `""`，SERVING/NOT_SERVING）与流式帧规则（首帧 header、256 KiB 建议分块、长度校验）。
-5. **OAuth 回调**：[server_session.go](../src/core/plugintransport/server_session.go) 的 `CallbackPersistToken` / `CallbackVerifyRotation` / `PerformStagedCallbackVerification` / `PerformCallbackTrustVerification`，以及 `HostOAuth.PersistToken` / `VerifyCallback` 与 `StorageOAuth.PushTokenUpdate`（§10）。
+1. **启动参数与 stdin 帧**：[plugin_runner.go](https://github.com/Maizer/lumichera_service/blob/main/src/core/storage/plugin_runner.go) + [bootstrap.go](https://github.com/Maizer/lumichera_service/blob/main/src/core/plugintransport/bootstrap.go)。`--port`、`--bootstrap-stdin`，`--check`（输出 `transport=grpc/1/mtls`）；stdin 帧为 4 字节大端长度 + `BootstrapEnvelope` protobuf（单帧 ≤ 256 KiB，`version=1`，`sequence` 单调递增），30 秒内读取首帧且必须为 `INIT`；后续处理 `ROTATE_*` 与 `UPDATE_CALLBACK_TRUST`；管道异常停机。
+2. **mTLS 与会话鉴权**：[server_session.go](https://github.com/Maizer/lumichera_service/blob/main/src/core/plugintransport/server_session.go)、[cert.go](https://github.com/Maizer/lumichera_service/blob/main/src/core/plugintransport/cert.go)、[tls.go](https://github.com/Maizer/lumichera_service/blob/main/src/core/plugintransport/tls.go)。TLS 1.3 + ALPN `h2`；证书 URI SAN 角色与代次校验；metadata `x-lumichera-session-token` 常量时间校验；4 MiB 消息上限；keepalive 参数。
+3. **Status 详情与错误映射**：[plugin_errors.go](https://github.com/Maizer/lumichera_service/blob/main/src/core/storage/plugin_errors.go) 与 [common.proto](https://github.com/Maizer/lumichera_service/blob/main/src/proto/plugin/common/v1/common.proto)。必须返回 gRPC 状态 + `PluginError` 详情（`reason`/`stage`/`side_effect_uncertain`/`field`/`message`），并正确处理流式 post-commit 副作用语义。
+4. **全部插件侧服务**：[storage.proto](https://github.com/Maizer/lumichera_service/blob/main/src/proto/plugin/storage/v1/storage.proto) 中的 `StorageInstance`、`StorageObject`、`StorageMultipart`、`StorageFragment`、`StorageOAuth`（以及声明 `oauth_provider=true` 时的可选 `StorageOAuthProvider`），[common.proto](https://github.com/Maizer/lumichera_service/blob/main/src/proto/plugin/common/v1/common.proto) 中的 `PluginControl`（`Describe`/`GetTransportStatus`/`Shutdown`；`VerifyTransport` 正式服务端恒 false），以及 `grpc.health.v1.Health`（服务名 `""`，SERVING/NOT_SERVING）与流式帧规则（首帧 header、256 KiB 建议分块、长度校验）。
+5. **OAuth 回调**：[server_session.go](https://github.com/Maizer/lumichera_service/blob/main/src/core/plugintransport/server_session.go) 的 `CallbackPersistToken` / `CallbackVerifyRotation` / `PerformStagedCallbackVerification` / `PerformCallbackTrustVerification`，以及 `HostOAuth.PersistToken` / `VerifyCallback` 与 `StorageOAuth.PushTokenUpdate`（§10）。
 6. **ConfigValue**：`settings` 解码保持字符串/布尔/int64/双精度/列表/字典/显式 null 类型与 64 位整数精度（§4.5）。
 7. **进程与数据目录**：`LUMICHERA_PLUGIN_DATA_DIR`、stdout/stderr 日志、退出码与 30 秒首帧期限、优雅/强制停机时序（§3）。
 8. **配置 Schema 嵌入与握手摘要**：清单声明 `config_schema` 时，必须在二进制内嵌入与包内 UTF-8 LF `config.schema.json` 完全一致的原始字节，计算 lowercase hex SHA-256 并在 `GetCapabilities` 返回 `config_schema_version=1` 与 `config_schema_sha256`（未声明时返回 `0` 与 `""`）；禁止运行期偷读外部磁盘文件（§2.3、§5.1）。
@@ -2453,3 +2496,341 @@ plugin_id = 'lumichera_storage_<type>'
 - [ ] OAuth 驱动使用 `storage.NewPluginOAuthWriteback` 并实现 `PluginOAuthUpdater`；不在临时实例写回；写回未确认不发布令牌
 - [ ] 通过 §13.1 Go 端到端（`plugintest`）与 §13.2 真实进程启动帧/停机测试
 - [ ] 未引入任何 REST/HTTP 监听器或旧 `/storage/v1` 路由
+
+---
+
+<a id="sec-appendix-b"></a>
+## 附录 B：媒体处理插件开发与调试（`lumichera_media_ffmpeg` · `media_protocol_version: "1"`）
+
+> **面向**：`MediaProcessing` 托管插件开发者，以及需要在本地为宿主接入 FFmpeg 视频能力的调试 / 运维人员。
+> **协议事实源**：
+> - 协议定义：[media.proto](https://github.com/Maizer/lumichera_service/blob/main/src/proto/plugin/media/v1/media.proto) · [gpu.proto](https://github.com/Maizer/lumichera_service/blob/main/src/proto/plugin/gpu/v1/gpu.proto) · [common.proto](https://github.com/Maizer/lumichera_service/blob/main/src/proto/plugin/common/v1/common.proto)
+> - 宿主侧编排：[plugin_manager.go](https://github.com/Maizer/lumichera_service/blob/main/src/service/media/plugin_manager.go)（握手校验、`ConfigureSession` 下发、源读取代理、GPU 会话绑定）
+> - 宿主清单校验：[manifest.go](https://github.com/Maizer/lumichera_service/blob/main/src/core/app/manifest.go)、[protocol.go](https://github.com/Maizer/lumichera_service/blob/main/src/core/app/protocol.go)、[transport.go](https://github.com/Maizer/lumichera_service/blob/main/src/core/app/transport.go)
+> - 插件参考实现：[`lumichera_media_ffmpeg`](https://github.com/Lumichera/lumichera_media_ffmpeg)
+>
+> 托管进程模型、stdin 启动帧、mTLS、会话令牌、证书轮换、日志与管理接口与 Storage 完全相同，见[第 3 章](#sec-3)与[附录 A §3](#sec-app-a-3)；本附录只写媒体插件的差异与调试步骤。与源码冲突时以源码为准。
+
+<a id="sec-app-b-1"></a>
+### B.1 项目概览与能力
+
+`lumichera_media_ffmpeg` 是独立仓库中的 Go 托管插件，通过 CGO 链接 FFmpeg 7.0（n7.0.2 共享库）实现：
+
+| RPC（`lumichera.plugin.media.v1.MediaProcessor`） | 能力 | 实现状态 |
+| --- | --- | --- |
+| `GetCapabilities` | 上报 `media_protocol_version="1"`、输入/输出容器与编解码器、可用硬件类型、`operations=["video.probe","video.extract_frame","video.transcode_segment"]` | 已实现 |
+| `ConfigureSession` | 接收宿主下发的 GPU 调度模式与软/硬件并发上限 | 已实现 |
+| `Probe` | 纯解复用读取时长、编解码器、宽高、旋转角、码率、帧率 | 已实现 |
+| `ExtractFrame`（服务端流） | 指定秒数抽帧，硬件解码失败时单次回退软件；输出校正方向后的无损 PNG（header + data 分块） | 已实现 |
+| `TranscodeSegment`（服务端流） | 按 HLS 分段输出 MPEG-TS（header → data → footer `bytes_written`） | 已实现 |
+| `GenerateThumbnail` | 图片缩略图 | **未实现**（未出现在 `operations` 中，宿主不会调度） |
+
+仓库结构：
+
+```text
+lumichera_media_ffmpeg/
+  main.go                 # 插件 ID / 版本常量，调用 media.RunManagedPlugin
+  manifest.json
+  internal/media/         # 运行器（runner.go）、MediaProcessor 实现（server.go）、
+                          # 限流器（limiter.go）、反向源读取（source_reader.go）及测试
+  internal/ffmpeg/        # FFmpeg 封装（astiav 绑定、转码、抽帧、元数据）
+  internal/sdk/           # 与宿主对齐的传输层、GPU 探测、proto 生成代码
+  dev/n7.0.2/             # 本地 FFmpeg 开发包（include / lib / pkgconfig / bin，已被 .gitignore 忽略）
+```
+
+<a id="sec-app-b-2"></a>
+### B.2 插件清单
+
+```json
+{
+  "schema_version": 1,
+  "id": "lumichera_media_ffmpeg",
+  "kind": "expand",
+  "type": "MediaProcessing",
+  "name": "FFmpeg Media Processing Plugin",
+  "version": "1.0.0",
+  "author": "Lumichera",
+  "homepage": "https://github.com/Lumichera/lumichera_media_ffmpeg",
+  "description": "Managed FFmpeg video probe, preview frame extraction, and HLS transcoding plugin for Lumichera.",
+  "protocol_version": "1",
+  "media_protocol_version": "1",
+  "mode": "managed",
+  "compatibility": {
+    "os": ["windows"],
+    "arch": ["amd64"],
+    "min_service_version": "1.5.0"
+  },
+  "health": {
+    "interval_sec": 15,
+    "timeout_sec": 5,
+    "ready_timeout_sec": 30
+  },
+  "runtime": {
+    "env_type": "binary",
+    "command": "media-plugin-ffmpeg.exe",
+    "args": ["--port", "${PORT}", "--bootstrap-stdin"],
+    "check_args": ["--check"],
+    "required_files": [
+      "media-plugin-ffmpeg.exe",
+      "avcodec-61.dll",
+      "avdevice-61.dll",
+      "avfilter-10.dll",
+      "avformat-61.dll",
+      "avutil-59.dll",
+      "swresample-5.dll",
+      "swscale-8.dll"
+    ],
+    "auto_start": true
+  },
+  "transport": {
+    "protocol": "grpc",
+    "version": "1",
+    "security": "mtls"
+  }
+}
+```
+
+与 Storage 清单（§3.2）的差异：
+
+- `type` 固定 `MediaProcessing`，`mode` 只能 `managed`（否则 `ErrMediaModeUnsupported`）。
+- 必须声明 `media_protocol_version: "1"`；缺失返回 `ErrMediaProtocolVersionRequired`，其他值兼容性检查返回 `ErrUnsupportedMediaProtocolVersion`。
+- 不得声明 `storage_type` / `storage_protocol_version`（`non-storage manifest must not declare ...`）；`config_schema` 可选，当前插件不声明，也没有用户配置项。
+- `transport`、`--bootstrap-stdin`、`${PORT}`、`min_service_version >= 1.5.0`、禁止 `health.path` 与旧 REST 参数等规则与 Storage 相同（`ValidateManagedTransport`）。
+- `runtime.auto_start` 允许省略（默认 `true`）；建议保持 `true`，否则宿主重启后视频能力需手动 `start`。
+- **FFmpeg DLL 必须随包分发**：可执行文件动态链接 FFmpeg 共享库，缺任何一个 DLL 时进程在 `main` 之前就会被系统以 `0xC0000135`（`STATUS_DLL_NOT_FOUND`，十进制 `-1073741515`）终止，表现为 `preflight_failed`。建议如上把 7 个 DLL 列入 `runtime.required_files`，让预检直接报出缺失文件名。
+
+> 当前仓库内 `manifest.json` 的 `required_files` 只列出了 `media-plugin-ffmpeg.exe`。打本地分发包时请同步补齐 DLL 条目，或至少确保 DLL 与可执行文件放在同一目录。
+
+<a id="sec-app-b-3"></a>
+### B.3 进程入口与 gRPC 服务
+
+```go
+package main
+
+import (
+    "os"
+
+    "lumichera_media_ffmpeg/internal/media"
+)
+
+const (
+    pluginID      = "lumichera_media_ffmpeg" // 必须等于 manifest.id 与包目录名
+    pluginVersion = "1.0.0"                  // 必须等于 manifest.version
+)
+
+func main() {
+    os.Exit(media.RunManagedPlugin(media.ManagedPluginConfig{
+        PluginID: pluginID,
+        Version:  pluginVersion,
+    }))
+}
+```
+
+`RunManagedPlugin` 的行为：
+
+| 场景 | 输出 / 退出码 |
+| --- | --- |
+| `--check` | 打印 `ok plugin=lumichera_media_ffmpeg version=1.0.0 media_protocol=1 transport=grpc/1/mtls`，退出码 `0` |
+| 参数解析失败、缺 `--port`、缺 `--bootstrap-stdin` | 退出码 `2` |
+| 30 秒内未读到首帧、首帧非 `INIT`、首帧 `plugin_id` 与常量不一致、`session_id` 为空 | 退出码 `1`（`read bootstrap frame: ...`） |
+| 会话 / TLS 初始化失败、监听 `127.0.0.1:<port>` 失败 | 退出码 `1` |
+| 正常启动 | 日志 `lumichera_media_ffmpeg v1.0.0 serving media grpc on 127.0.0.1:<port>` |
+| stdin 管道关闭或宿主 `Shutdown` | 健康状态置 `NOT_SERVING`，优雅停机（普通 5 秒、强制 200 ms） |
+
+插件注册的服务与 `PluginControl.Describe` 上报内容：
+
+- `lumichera.plugin.media.v1.MediaProcessor`、`lumichera.plugin.common.v1.PluginControl`、`grpc.health.v1.Health`（服务名 `""` 与 `lumichera.plugin.media.v1.MediaProcessor` 均为 `SERVING`）。
+- `PluginType="MediaProcessing"`、`ProtocolVersion="1"`、`transport=grpc/1/mtls`、`PackageVersion=pluginVersion`。
+- Unary / Stream 拦截器先做 panic 恢复（记录堆栈并返回 `Internal`），再校验 `x-lumichera-session-token`。
+
+<a id="sec-app-b-4"></a>
+### B.4 握手、会话配置与反向回调
+
+```mermaid
+sequenceDiagram
+    participant S as Lumichera Service
+    participant P as lumichera_media_ffmpeg
+    S->>P: 启动 media-plugin-ffmpeg.exe --port <port> --bootstrap-stdin
+    S->>P: stdin INIT 启动帧（含反向回调信任材料）
+    P->>P: 建立 ServerSession，监听 127.0.0.1:<port>
+    S->>P: PluginControl.Describe / Health.Check
+    S->>P: MediaProcessor.GetCapabilities
+    Note over S: 校验 media_protocol_version 与 video 能力非空
+    S->>P: MediaProcessor.ConfigureSession（gpu_scheduler_mode、并发上限、gpu_authorized）
+    P-->>S: accepted=true
+    S->>S: 注册到媒体能力注册表，状态 ready
+    loop 业务请求
+        S->>P: Probe / ExtractFrame / TranscodeSegment（SourceDescriptor + GPUDispatchHints）
+        P->>S: 反向 mTLS MediaSource.ReadAt(source_handle, offset, length)
+        P->>S: 反向 mTLS HostGPU.Acquire / Renew / Release / ReportUsage（observe / enforce）
+    end
+```
+
+要点：
+
+- 宿主拉起媒体插件时总是开启反向回调（`NeedsCallback=true`），并在共享 `CallbackServer` 上提供 `MediaSource` 与（存在 GPU 调度器时）`HostGPU` 服务。
+- 插件**不接触宿主文件路径**：业务请求只携带 `SourceDescriptor`（`source_handle`、大小、MIME、是否可 seek、单次最大读取字节、过期时间），插件按需 `ReadAt` 分块读取。宿主每分钟回收过期句柄，插件停止 / 重启时撤销该会话的全部句柄。
+- 握手阶段以下任一失败都会导致 `handshake_failed`：`GetCapabilities` 调用失败、`media protocol version mismatch`、`returned nil video capabilities`、`ConfigureSession` 报错或返回 `accepted=false`。
+- `GPUDispatchHints.task_token` 只在 `enforce` 且获授权时签发，**禁止写入日志或错误消息**。
+
+<a id="sec-app-b-5"></a>
+### B.5 构建环境与自检
+
+构建依赖（当前仅 `windows/amd64`）：
+
+| 依赖 | 要求 |
+| --- | --- |
+| Go | `go.mod` 声明的版本（`go 1.26.0`） |
+| C 编译器 | MinGW-w64 `gcc`，且 `CGO_ENABLED=1` |
+| `pkg-config` | 可在 `PATH` 中找到（如 Chocolatey 的 `pkg-config` 或 `pkgconf`） |
+| FFmpeg 开发包 | n7.0.2 共享版（`avcodec-61` 系列），解压到仓库 `dev/n7.0.2/`，包含 `include/`、`lib/`、`lib/pkgconfig/*.pc`、`bin/*.dll`（`.pc` 使用 `${pcfiledir}` 相对前缀，可整体搬移） |
+
+在插件仓库根目录（PowerShell）：
+
+```powershell
+$env:CGO_ENABLED = '1'
+# 只指向本仓库的 FFmpeg 开发包；若系统 / 用户级 PKG_CONFIG_PATH 指向其他 FFmpeg 版本，这里会在当前终端覆盖它
+$env:PKG_CONFIG_PATH = "$PWD\dev\n7.0.2\lib\pkgconfig"
+go build -o media-plugin-ffmpeg.exe .
+
+# 自检：DLL 需在 PATH 或可执行文件同目录
+$env:PATH = "$PWD\dev\n7.0.2\bin;$env:PATH"
+.\media-plugin-ffmpeg.exe --check
+# ok plugin=lumichera_media_ffmpeg version=1.0.0 media_protocol=1 transport=grpc/1/mtls
+```
+
+注意：
+
+- 插件源码仓库可放在任意本地目录（不限定盘符或路径，包括 OneDrive 等同步目录）；上述命令均以仓库根目录为当前目录执行。宿主 `app_dir` 的位置要求见 B.7。
+- 不要沿用存储插件的 `CGO_ENABLED=0` 构建习惯；关闭 CGO 后 FFmpeg 绑定无法编译。
+- 编译期链接的 `.lib` / `.pc` 与运行期加载的 DLL 必须来自同一 FFmpeg 版本，否则运行时会出现“无法定位程序输入点”之类的加载错误。
+- 修改插件版本时同时改 `main.go` 的 `pluginVersion` 与 `manifest.json` 的 `version`，否则 `Describe` 版本不一致会导致握手失败。
+
+<a id="sec-app-b-6"></a>
+### B.6 单元与集成测试
+
+```powershell
+# 传输层 / GPU 探测 / 进程工具（纯 Go，CI 在三平台运行）
+go test -count=1 ./internal/sdk/...
+
+# 媒体服务、限流器与真实 FFmpeg 回归（需 CGO + FFmpeg 开发包 + 运行时 DLL）
+$env:CGO_ENABLED = '1'
+$env:PKG_CONFIG_PATH = "$PWD\dev\n7.0.2\lib\pkgconfig"
+$env:PATH = "$PWD\dev\n7.0.2\bin;$env:PATH"
+go test -count=1 -v ./internal/media/...
+```
+
+- `TestMediaServerTranscodeAndExtractRegressions` 用 `dev/n7.0.2/bin` 下（或 `PATH` 中）的 `ffmpeg` / `ffprobe` 生成测试素材，再以内存版 `MediaSource` 驱动 `Probe` / `ExtractFrame` / `TranscodeSegment`；找不到这两个工具时会 **Skip**，因此请用 `-v` 确认它实际运行。
+- `limiter_test.go` 覆盖 `off` / `observe` / `enforce` 三种模式的硬件 / 软件并发语义（`enforce` 下禁用本地硬件信号量、软件路径仍受限）。
+- 宿主侧握手与清单校验用例见 [media_manifest_test.go](https://github.com/Maizer/lumichera_service/blob/main/src/core/app/media_manifest_test.go)、[plugin_manager_test.go](https://github.com/Maizer/lumichera_service/blob/main/src/service/media/plugin_manager_test.go)。
+
+<a id="sec-app-b-7"></a>
+### B.7 本地包布局与宿主联调
+
+1. **组装包目录**（目录名必须等于 `lumichera_media_ffmpeg`）：
+
+```text
+<app_dir>/expand/lumichera_media_ffmpeg/
+  manifest.json
+  media-plugin-ffmpeg.exe
+  avcodec-61.dll
+  avdevice-61.dll
+  avfilter-10.dll
+  avformat-61.dll
+  avutil-59.dll
+  swresample-5.dll
+  swscale-8.dll
+```
+
+```powershell
+$pkg = "<app_dir>\expand\lumichera_media_ffmpeg"
+New-Item -ItemType Directory -Force $pkg | Out-Null
+Copy-Item .\manifest.json, .\media-plugin-ffmpeg.exe $pkg
+Copy-Item .\dev\n7.0.2\bin\*.dll $pkg
+
+# 在只含系统目录的 PATH 下自检，确认包目录自给自足（模拟宿主预检环境）
+powershell -NoProfile -Command "`$env:PATH='C:\Windows\System32;C:\Windows'; & '$pkg\media-plugin-ffmpeg.exe' --check; exit `$LASTEXITCODE"
+```
+
+2. **重启宿主**触发本地扫描（宿主版本需 `>= 1.5.0`，源码构建注意事项同 §3.5 第 3 步）。
+
+   > **注意 `app_dir` 位置**：宿主扫描与预检会拒绝符号链接 / 重解析点。OneDrive 等同步目录下的文件可能以重解析点形式存在（如“仅联机”文件），导致插件包被跳过或预检失败。插件**源码仓库**放在 OneDrive 中不受影响；但若插件在列表中缺失或预检报文件异常，请先把宿主 `app_dir` 移到非同步目录（或将该目录设为“始终保留在此设备上”）后重试。
+3. **启用插件**（首次导入默认未启用）：
+
+```http
+PATCH /appstore/expand/active
+Content-Type: application/x-www-form-urlencoded
+
+id=lumichera_media_ffmpeg&active=true
+```
+
+4. **确认运行态与日志**：
+
+```http
+GET /appstore/expand/status?id=lumichera_media_ffmpeg
+GET /appstore/expand/logs/lumichera_media_ffmpeg
+```
+
+   期望 `Status="ready"`、`Online=true`、`Transport="grpc"` 且 `SessionId` 非空，日志含 `serving media grpc on 127.0.0.1:<port>`。
+
+5. **业务验证**（对一个已入库视频文件的 MD5 发起请求，确认实际调度到插件）：
+
+```http
+GET /media/codecs/<video-md5>                          # 触发 Probe，返回 HTML codecs 字符串
+GET /media/m3u8/<video-md5>?width=1280&height=720      # 生成 HLS 播放列表
+GET /media/ts/<video-md5>?token=<播放列表中的分段 token>  # 触发 TranscodeSegment
+```
+
+   视频预览图生成会调用 `ExtractFrame`。插件未就绪时以上请求返回 `no ready video media plugin available ...`。
+
+6. **迭代**：替换可执行文件或 DLL 前先 `POST /appstore/expand/stop`，替换后 `POST /appstore/expand/start`（或 `restart`，同时重置熔断）；改了 `manifest.json` 需重启宿主重新扫描。
+
+与 Storage 一样，**不能脱离宿主手动运行**插件：只传 `--port` 会以退出码 `2` 退出；手动给 `--port` 和 `--bootstrap-stdin` 时会等待 30 秒后因无首帧以退出码 `1` 退出。脱离宿主调试 FFmpeg 逻辑请用 B.6 的测试。
+
+<a id="sec-app-b-8"></a>
+### B.8 GPU 调度与并发配置
+
+宿主在握手时根据自身 `app.toml` 生成 `ConfigureSession`：
+
+| 宿主配置 | 下发字段 | 说明 |
+| --- | --- | --- |
+| `[gpu_scheduler] mode` | `gpu_scheduler_mode` | `off`（默认）/ `observe` / `enforce`；`observe` 与 `enforce` 时 `gpu_authorized=true` |
+| `[video] video_hw_concurrency` | `video_hw_concurrency` | 硬件编解码并发上限；`0` 归一化为 `1`，读取失败时取 `1` |
+| `[video] video_sw_concurrency` | `video_sw_concurrency` | 软件编解码并发上限；`0` 归一化为 `1`，读取失败时取 CPU 核数的一半（至少 `1`） |
+| `[video] video_codec_priority` | 业务请求 `GPUDispatchHints.video_codec_priority` | 硬件厂商尝试顺序，如 `['nvidia', 'intel', 'cpu']` |
+
+宿主首次初始化配置时写入的默认值为 `video_hw_concurrency = 2`、`video_sw_concurrency = 4`；上表的“读取失败”兜底值仅在配置缺失或非法时生效。
+
+插件限流器语义：
+
+- `off`：本地硬件信号量 + 软件信号量。
+- `observe`：同 `off`，并异步调用 `HostGPU.ReportUsage` 上报占用，便于观察而不改变调度。
+- `enforce`：关闭本地硬件信号量，硬件并发与显存完全由 `HostGPU` 租约控制；未获 GPU 授权时拒绝走硬件路径；软件路径仍受本地软件信号量限制。
+- `GetCapabilities.max_concurrency = video_hw_concurrency + video_sw_concurrency`；`hardware_types` / `available_hardware_devices` 只包含当前 FFmpeg 构建实际支持的硬件设备类型。
+
+`ConfigureSession` 只在握手时下发：修改 `[video]` 并发后重启插件即可生效；`[gpu_scheduler] mode` 属于宿主调度器配置，按维护窗口重启宿主生效。
+
+<a id="sec-app-b-9"></a>
+### B.9 发布现状
+
+- 宿主商店安装放行 `Storage` 与 `MediaProcessing` 两种 `managed` 类型；其他 `managed` 类型返回 `ErrManagedNonStorage`。
+- `lumichera_plugins_control` 的 `inspect` / `verify-release`（本仓库工作流固定的提交 `b6bdad1`）已支持 `MediaProcessing` 与 `media_protocol_version`。
+- 本仓库的登记规则与校验脚本（`registry_rules.py`、`check_registration.py`、`verify_package.py`、`discover.py`、`build_catalog.py`）已支持该类型：`MediaProcessing` 只能 `managed`，版本级必须声明 `media_protocol_version: "1"` 与 `transport`（`grpc/1/mtls`），不得声明 Storage 专属字段，暂不支持 `config_schema`，制品必须指定具体 `os` / `arch` 且 `min_service_version >= 1.5.0`。目录中的这两个版本级字段已与宿主商店的目录解析及控制仓库 `b6bdad1` 对齐。
+- 发布前仍需按[第 6 章](#sec-6)准备 `release-assets.json`（V1）与发布验收材料；本地包目录分发（B.7）可在发布前用于联调。
+
+<a id="sec-app-b-10"></a>
+### B.10 常见故障排查
+
+| 现象 | 优先检查 | 处理 |
+| --- | --- | --- |
+| `go build` 报 `Package libavcodec was not found in the pkg-config search path` 或找不到 `libavcodec/avcodec.h` | `PKG_CONFIG_PATH` 是否指向 `dev\n7.0.2\lib\pkgconfig`；开发包是否完整 | 按 B.5 在当前终端设置 `PKG_CONFIG_PATH` 后重新构建 |
+| `go build` 报 `cgo: C compiler "gcc" not found` 或 astiav 符号未定义 | `CGO_ENABLED` 是否为 `1`；MinGW-w64 `gcc` 是否在 `PATH` | 安装 / 加入 `gcc`，设置 `$env:CGO_ENABLED='1'` |
+| `--check` 无输出、退出码 `-1073741515`（`0xC0000135`）；宿主状态 `preflight_failed` | FFmpeg DLL 是否与可执行文件同目录 | 复制 `dev\n7.0.2\bin\*.dll` 到包目录，并列入 `runtime.required_files` |
+| 启动时报“无法定位程序输入点” | 包内 DLL 与编译时使用的 FFmpeg 版本是否一致；系统 `PATH` 是否抢先加载了其他版本 | 统一使用 n7.0.2 的 `.pc` / `.lib` 与 DLL 重新构建并替换 |
+| 清单校验失败：`media_protocol_version is required` / `media processing expand only supports managed mode` / `non-storage manifest must not declare storage_type` | 清单字段是否按 B.2 填写 | 补齐 `media_protocol_version: "1"`、`mode: "managed"`，删除 Storage 专属字段 |
+| 日志 `read bootstrap frame: ... plugin_id ... does not match`，进程退出码 `1` | 包目录名 / `manifest.id` 与 `main.go` 的 `pluginID` 是否一致 | 统一三者后重新构建 |
+| 状态 `handshake_failed`，错误含 `media protocol version mismatch` / `returned nil video capabilities` / `ConfigureSession` | `GetCapabilities` 返回值；`main.go` 版本与清单是否一致；`gpu_scheduler_mode` 是否为 `off` / `observe` / `enforce` | 修正插件返回值或宿主配置后 `restart` |
+| 视频请求报 `no ready video media plugin available` | 插件是否启用、`ready`；是否刚执行 stop / restart | 启用并等待 `ready`；查看 `logs` |
+| 业务请求报 `callback source client unavailable` / `invalid source descriptor` | 反向回调是否建立（证书轮换日志）；`source_handle` 是否已过期或被撤销 | 重启插件重建会话；长任务关注句柄过期时间 |
+| 始终走软件转码 | `GetCapabilities` 的 `hardware_types` 是否为空；GPU 驱动；`enforce` 模式下是否获得 GPU 授权 | 更新显卡驱动 / 使用带硬件加速的 FFmpeg 构建；检查 `[gpu_scheduler]` 设备与模式 |
+| 从商店安装报 `ErrManagedNonStorage` | 宿主版本是否已包含 `MediaProcessing` 的商店放行；声明的 `managed` 类型是否为 `Storage` / `MediaProcessing` | 升级宿主；或确认类型与模式配对（B.2） |

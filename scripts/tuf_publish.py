@@ -1189,7 +1189,7 @@ def _version_matches_catalog(reg_v, cat_v):
     cat_storage = _registry_rules.canonical_storage_meta(cat_v)
     if any(
         reg_storage.get(key) != cat_storage.get(key)
-        for key in ("storage_type", "storage_protocol_version", "transport")
+        for key in _registry_rules.MANAGED_META_KEYS
     ):
         return False
     expected_channel = "prerelease" if reg_v.get("prerelease") else "stable"

@@ -23,7 +23,9 @@ commit SHA、Release ID、Asset ID，以及每个制品的下载地址、平台
 （os/arch）、宿主兼容范围（min/max_service_version）、大小和 SHA-256。
 type=="Storage" 的已批准版本还输出版本级 storage_type、
 storage_protocol_version 与对象形态 transport（缺少必填字段直接失败）；
-非 Storage 版本不输出这些字段。
+type=="MediaProcessing" 的已批准版本改为输出版本级 media_protocol_version
+与对象形态 transport（该目录字段形态为本仓库先行约定，需与宿主商店及
+控制仓库的目录解析保持一致）；其余版本不输出这些字段。
 未审批版本永不进产物。启用 consistent snapshots 后，带摘要的
 目标文件名由签名步骤的 TUF 工具生成，本脚本只产逻辑目标。
 """
@@ -244,23 +246,30 @@ def load_registrations(registry_dir=REGISTRY_DIR):
                 "commit_sha": v.get("commit_sha"),
                 "release_id": v.get("release_id"),
             }
-            if reg_type == "Storage":
+            if reg_type in rules.MANAGED_TYPES:
                 try:
-                    version_entry["storage_type"] = rules.normalize_storage_type(
-                        v.get("storage_type")
-                    )
-                    version_entry["storage_protocol_version"] = (
-                        rules.normalize_storage_protocol_version(
-                            v.get("storage_protocol_version")
+                    if reg_type == "Storage":
+                        version_entry["storage_type"] = rules.normalize_storage_type(
+                            v.get("storage_type")
                         )
-                    )
+                        version_entry["storage_protocol_version"] = (
+                            rules.normalize_storage_protocol_version(
+                                v.get("storage_protocol_version")
+                            )
+                        )
+                    else:
+                        version_entry["media_protocol_version"] = (
+                            rules.normalize_media_protocol_version(
+                                v.get("media_protocol_version")
+                            )
+                        )
                     version_entry["transport"] = rules.normalize_transport(
                         v.get("transport")
                     )
                 except ValueError as e:
                     raise SystemExit(
                         f"build_catalog: {path} 版本 {v.get('version')!r} "
-                        f"Storage 元数据无效：{e}"
+                        f"{reg_type} 元数据无效：{e}"
                     ) from e
             version_entry["artifacts"] = [{
                 "file": a.get("file"),

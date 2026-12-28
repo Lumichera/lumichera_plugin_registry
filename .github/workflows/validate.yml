@@ -16,7 +16,7 @@ name: Validate candidate PR
 #   的 verify-release（固定提交号检出），复核 release-assets.json、
 #   平台组合、Unix 可执行位与宿主区间，并用 gh api 的附件身份清单
 #   强制核对登记的 asset_id 与真实 Release 附件。
-# 控制侧固定提交已统一升级至 34221bda67cca3add57b5dafe0b6e2ca7d696b0d，
+# 控制侧固定提交已统一升级至 b6bdad1d4b1a8bf831c2545ff65df60e994ebbf6，
 # 覆盖 protocol_version="1"、Storage 托管契约（storage_type /
 # storage_protocol_version / transport / config_schema）与 V1 制品区间字段
 # min_service_version / max_service_version，并与 panel-ci/sign-publish/renew
@@ -42,7 +42,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: Lumichera/lumichera_plugins_control
-          ref: 34221bda67cca3add57b5dafe0b6e2ca7d696b0d
+          ref: b6bdad1d4b1a8bf831c2545ff65df60e994ebbf6
           path: plugins-control
           fetch-depth: 0
           persist-credentials: false

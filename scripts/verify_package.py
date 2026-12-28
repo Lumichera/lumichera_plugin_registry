@@ -175,16 +175,12 @@ def main(argv):
                 problems.append(
                     f"{name}：manifest mode {manifest.get('mode')!r} "
                     f"!= 登记 mode {v.get('mode')!r}")
-            if reg_type == "Storage":
-                manifest_meta = {
-                    "storage_type": info.get("storage_type"),
-                    "storage_protocol_version": info.get("storage_protocol_version"),
-                    "transport": info.get("transport"),
-                }
+            if reg_type in rules.MANAGED_TYPES:
+                manifest_meta = {key: info.get(key) for key in rules.MANAGED_META_KEYS}
                 diff = rules.first_storage_diff(manifest_meta, reg_meta)
                 if diff:
                     problems.append(
-                        f"{name}：manifest Storage 字段与登记不一致（{diff}）")
+                        f"{name}：manifest {reg_type} 字段与登记不一致（{diff}）")
             has_transport = info.get("transport") is not None
             for p in rules.check_artifact_range(
                 a.get("min_service_version"),
@@ -200,7 +196,8 @@ def main(argv):
                 for key in (
                     "id", "type", "version", "mode", "schema_version",
                     "protocol_version", "name", "storage_type",
-                    "storage_protocol_version", "transport", "icon_sha256",
+                    "storage_protocol_version", "media_protocol_version",
+                    "transport", "icon_sha256",
                 ):
                     if base_info.get(key) != other_info.get(key):
                         problems.append(

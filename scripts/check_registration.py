@@ -9,8 +9,8 @@
 - 必填字段齐全；schema_version == 1；type 属于公开类型白名单。
 - 展示元数据 description / author 必须为非空值；此必填校验适用于所有登记，不受历史版本豁免影响，且两项内容应与包内 manifest 一致。
   homepage 可省略或留空；填写时必须是 HTTP(S) 链接。
-- 新版本仅允许 Storage + managed 或 FaceDetect/ImageTextToVector/GeoDetect +
-  external；Backup 与未知类型拒绝（历史 example-plugin 1.0.0 的旧类型/模式仅按精确指纹豁免）。
+- 新版本仅允许 Storage / MediaProcessing + managed 或
+  FaceDetect/ImageTextToVector/GeoDetect + external；Backup 与未知类型拒绝（历史 example-plugin 1.0.0 的旧类型/模式仅按精确指纹豁免）。
 - version 是严格 SemVer，禁止 `+build` 元数据；tag 必须恰为 `v<version>`
   （与包内 manifest.version 的一致性由验包步骤核对）。
 - 预发布后缀与登记的 prerelease 标记必须相符。
@@ -18,7 +18,9 @@
   为严格 GitHub Release 形式（无查询串）、size > 0 且 <= 512 MiB、
   os/arch 为小写 token、min/max_service_version 显式声明（空值 = 无界）。
 - 拒绝 os=any 搭配具体 arch；any/any 仅允许 external；Storage 版本必须
-  声明版本级 storage_type / storage_protocol_version / transport。
+  声明版本级 storage_type / storage_protocol_version / transport；
+  MediaProcessing 版本必须声明版本级 media_protocol_version / transport，
+  且不得声明 Storage 专属字段。
 - 同一插件同一版本同一 (os, arch) 的宿主闭区间不得交叠（含端点）。
 - 同一版本只批准一组固定制品：同版本重复出现且制品不一致 -> 失败。
 - --no-repack：与 main 分支已登记的同一版本比对，任一身份/制品/Storage
@@ -325,7 +327,7 @@ def _compare_against_baseline(path, old_data, new_data):
                 ) and ok
         old_storage = rules.canonical_storage_meta(old_v)
         new_storage = rules.canonical_storage_meta(new_v)
-        for sfield in ("storage_type", "storage_protocol_version", "transport"):
+        for sfield in rules.MANAGED_META_KEYS:
             if old_storage.get(sfield) != new_storage.get(sfield):
                 ok = fail(
                     f"{path}: 版本 {ver} 的 {sfield} 发生变化（拒绝覆盖："

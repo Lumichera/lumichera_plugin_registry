@@ -6,6 +6,7 @@ Official plugin registry for Lumichera, handling plugin version registration, ap
 
 Plugin repositories release ZIP packages via GitHub Releases:
 - **`Storage` (`managed` only)**: ZIP packages contain the programs and resources managed by Lumichera.
+- **`MediaProcessing` (`managed` only)**: Also run as managed processes, providing video probing, frame extraction, and transcoding. This repository's registration and validation rules already support the type, but it cannot go live until the host store and the control repository are adapted (see below).
 - **`FaceDetect` / `ImageTextToVector` / `GeoDetect` (`external` only)**: ZIP packages only register the plugin identity and version (platform may be `any/any`); the deployer runs the actual service independently.
 
 The Lumichera server verifies the published catalog and revocation list against its bundled trust root, selects the latest compatible stable release based on revocation rules, host version, and platform, then downloads the ZIP package from the plugin repository and checks its file size and SHA-256 hash. Approved prereleases are installed only when explicitly selected.
@@ -31,15 +32,17 @@ Browse registered plugins, versions, and revocation records: [Public Plugin Pane
 ### Release Manifest and Constraints
 
 - **Manifest format**: New releases must use the V1 object format for `release-assets.json`, with top-level `schema_version: 1` and an `artifacts` array. Each entry specifies `file`, `os`, `arch`, `min_service_version`, and `max_service_version` (strict SemVer strings; empty or omitted means unbounded). `fetch_candidate_assets.py` no longer translates legacy top-level arrays or `min/max_nas_version` fields; candidate releases must provide standard V1 manifests.
-- **Types and platforms**: `managed` mode is only allowed for `Storage` plugins and requires concrete `os` and `arch` values; `FaceDetect`, `ImageTextToVector`, and `GeoDetect` are `external` only and may use `any/any` (`os=any` must be paired with `arch=any`).
+- **Types and platforms**: `managed` mode is only allowed for `Storage` and `MediaProcessing` plugins and requires concrete `os` and `arch` values; `FaceDetect`, `ImageTextToVector`, and `GeoDetect` are `external` only and may use `any/any` (`os=any` must be paired with `arch=any`).
 - **Host version ranges**: Supported host version ranges for the same version and platform must not overlap (inclusive of endpoints).
 - **`Storage`-specific requirements**: Version entries must also declare `storage_type`, `storage_protocol_version: "1"`, and object-form `transport` (`grpc`/`1`/`mtls`); each package's `min_service_version` must be `>= 1.5.0` and match the embedded manifest.
+- **`MediaProcessing`-specific requirements**: Version entries must declare `media_protocol_version: "1"` and object-form `transport` (`grpc`/`1`/`mtls`), and must not declare `storage_type` or `storage_protocol_version`. The embedded manifest must meet the same managed gRPC constraints as `Storage` (`runtime`, `--bootstrap-stdin`, `${PORT}`, empty `health.path`, `min_service_version >= 1.5.0`), and `config_schema` is not supported yet.
+- **`MediaProcessing` publishing prerequisites**: The host store and the pinned control repository commit (`b6bdad1`) both support this type. Candidate versions follow the same review and signed-publish flow as `Storage`; if local integration testing is not finished yet, integrate first via a local package directory per [Guide Appendix B](docs/lumichera-plugin-development-debugging-guide.en.md#sec-appendix-b).
 
 ### Approval Notes and Legacy Compatibility
 
 - **Verify asset checks passed**: Before approving and merging a candidate PR, confirm the logs explicitly show GitHub asset identity verification (`asset_id` and `download_url` against the actual Release assets) ran and passed; do not approve if fallback or skipped-check warnings appear.
 - **Legacy exemptions**: Previously approved versions are not retroactively changed. `example-plugin` 1.0.0 (`FaceDetect` + `managed`) is kept via file-fingerprint exemption in `scripts/registry_rules.py`, and `lumichera_plugin_imgtext_to_vector` 1.0.0 remains unchanged.
-- **Pinned control repo version**: All workflows (`validate.yml`, `panel-ci.yml`, `sign-publish.yml`, `renew.yml`) are now unified on `lumichera_plugins_control` commit `34221bda`, supporting `Storage`, `protocol_version: "1"`, V1 artifact fields, and full panel builds (see the [Development and Debugging Guide (Chinese)](docs/lumichera-plugin-development-debugging-guide.md) and [Registry Operations Guide (Chinese)](docs/operations.md)).
+- **Pinned control repo version**: All workflows (`validate.yml`, `panel-ci.yml`, `sign-publish.yml`, `renew.yml`) are now unified on `lumichera_plugins_control` commit `b6bdad1`, supporting `Storage`, `MediaProcessing`, `protocol_version: "1"`, V1 artifact fields, and full panel builds (see the [Development and Debugging Guide (Chinese)](docs/lumichera-plugin-development-debugging-guide.md) and [Registry Operations Guide (Chinese)](docs/operations.md)).
 
 ### Automated Discovery
 

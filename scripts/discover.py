@@ -206,10 +206,17 @@ def render_version_block(entry: dict) -> str:
         f"    prerelease: {'true' if entry['prerelease'] else 'false'}",
         "    approved: false",
     ]
-    if entry.get("storage_type"):
+    if entry.get("storage_type") or entry.get("media_protocol_version"):
+        if entry.get("storage_type"):
+            lines += [
+                f"    storage_type: \"{entry['storage_type']}\"",
+                f"    storage_protocol_version: \"{entry['storage_protocol_version']}\"",
+            ]
+        else:
+            lines.append(
+                f"    media_protocol_version: \"{entry['media_protocol_version']}\""
+            )
         lines += [
-            f"    storage_type: \"{entry['storage_type']}\"",
-            f"    storage_protocol_version: \"{entry['storage_protocol_version']}\"",
             "    transport:",
             f"      protocol: {entry['transport']['protocol']}",
             f"      version: \"{entry['transport']['version']}\"",
@@ -478,20 +485,16 @@ def _check_manifests_against_registration(
             problems.append(
                 f"{fname}: manifest name {manifest.get('name')!r} != {label} name {target_name!r}"
             )
-        if manifest.get("type") == "Storage":
+        if manifest.get("type") in rules.MANAGED_TYPES:
             info = rules.extract_manifest_info(manifest)
-            manifest_meta = {
-                "storage_type": info.get("storage_type"),
-                "storage_protocol_version": info.get("storage_protocol_version"),
-                "transport": info.get("transport"),
-            }
+            manifest_meta = {key: info.get(key) for key in rules.MANAGED_META_KEYS}
             target_v = target_versions.get(str(manifest.get("version")))
             if target_v is not None:
                 target_meta, _ = rules.normalize_registration_storage(target_v)
                 diff = rules.first_storage_diff(manifest_meta, target_meta)
                 if diff:
                     problems.append(
-                        f"{fname}: manifest Storage metadata differs from {label} "
+                        f"{fname}: manifest {manifest.get('type')} metadata differs from {label} "
                         f"registration ({diff})"
                     )
     return problems
@@ -538,7 +541,7 @@ def _candidate_version_mismatches(branch_v: dict, entry: dict) -> list[str]:
             diffs.append(f"{field}: branch={branch_v.get(field)!r} vs release={entry.get(field)!r}")
     branch_meta = rules.canonical_storage_meta(branch_v)
     entry_meta = rules.canonical_storage_meta(entry)
-    for field in ("storage_type", "storage_protocol_version", "transport"):
+    for field in rules.MANAGED_META_KEYS:
         if branch_meta.get(field) != entry_meta.get(field):
             diffs.append(
                 f"{field}: branch={branch_meta.get(field)!r} vs release={entry_meta.get(field)!r}"
@@ -841,7 +844,8 @@ def _discover_release(
             for key in (
                 "id", "type", "version", "mode", "schema_version",
                 "protocol_version", "name", "storage_type",
-                "storage_protocol_version", "transport", "icon_sha256",
+                "storage_protocol_version", "media_protocol_version",
+                "transport", "icon_sha256",
             ):
                 if base_info.get(key) != other_info.get(key):
                     raise RuntimeError(
@@ -857,21 +861,30 @@ def _discover_release(
         "prerelease": bool(rel.get("prerelease")),
         "assets": assets,
     }
-    if asset_infos and asset_infos[0][1].get("type") == "Storage":
+    if asset_infos and asset_infos[0][1].get("type") in rules.MANAGED_TYPES:
         first_info = asset_infos[0][1]
-        entry["storage_type"] = first_info.get("storage_type")
-        entry["storage_protocol_version"] = first_info.get("storage_protocol_version")
+        if first_info.get("type") == "Storage":
+            entry["storage_type"] = first_info.get("storage_type")
+            entry["storage_protocol_version"] = first_info.get("storage_protocol_version")
+        else:
+            entry["media_protocol_version"] = first_info.get("media_protocol_version")
         entry["transport"] = first_info.get("transport")
     if entry["prerelease"] != prerelease_suffix:
         raise RuntimeError(
             f"{plugin_id} {version}: prerelease suffix does not match "
             f"the Release pre-release flag")
-    storage_summary = (
-        f", storage={entry['storage_type']}, "
-        f"transport={entry['transport']['protocol']}/{entry['transport']['version']}/"
-        f"{entry['transport']['security']}"
-        if entry.get("storage_type") else ""
-    )
+    storage_summary = ""
+    if entry.get("transport"):
+        kind_summary = (
+            f", storage={entry['storage_type']}"
+            if entry.get("storage_type")
+            else f", media_protocol={entry['media_protocol_version']}"
+        )
+        storage_summary = (
+            f"{kind_summary}, "
+            f"transport={entry['transport']['protocol']}/{entry['transport']['version']}/"
+            f"{entry['transport']['security']}"
+        )
     summary = (f"NEW {plugin_id} {version} ({tag}, mode={mode}{storage_summary}, "
                f"release_id={rel['id']}, "
                + ", ".join(f"{a['file']} sha256={a['sha256'][:12]}… "
@@ -1171,6 +1184,14 @@ def _discover_release(
                         f"{entry['transport']['version']}/"
                         f"{entry['transport']['security']}\n"
                         if entry.get("storage_type") else ""
+                    )
+                    + (
+                        f"- MediaProcessing: "
+                        f"media_protocol_version={entry['media_protocol_version']}, "
+                        f"transport={entry['transport']['protocol']}/"
+                        f"{entry['transport']['version']}/"
+                        f"{entry['transport']['security']}\n"
+                        if entry.get("media_protocol_version") else ""
                     )
                     + "".join(
                         f"- Asset: {a['file']}, asset ID {a['asset_id']}, "

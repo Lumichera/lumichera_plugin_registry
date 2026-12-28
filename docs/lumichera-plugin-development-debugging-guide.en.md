@@ -2,14 +2,16 @@
 
 **Language**: [中文](./lumichera-plugin-development-debugging-guide.md) | English
 
-This guide covers all plugin forms currently supported by Lumichera, taking you from selection, development, local integration, and debugging all the way to troubleshooting and release. The host currently supports two public plugin categories:
+This guide covers all plugin forms currently supported by Lumichera, taking you from selection, development, local integration, and debugging all the way to troubleshooting and release. The host currently supports three public plugin categories:
 
 - **Storage plugins (`Storage` · `managed`)**: Local child processes automatically started, monitored, and stopped by the host, communicating over encrypted gRPC (HTTP/2 + mTLS) to connect remote storage backends.
+- **Media processing plugins (`MediaProcessing` · `managed`)**: Share the same managed child process, stdin bootstrap frame, and gRPC/mTLS transport as storage plugins, providing video probing (Probe), preview frame extraction, and HLS segment transcoding. The reference implementation is the standalone repository [`lumichera_media_ffmpeg`](https://github.com/Lumichera/lumichera_media_ffmpeg).
 - **AI / Geo plugins (`FaceDetect` / `ImageTextToVector` / `GeoDetect` · `external`)**: HTTP services started and operated independently by you, authenticated with Bearer Tokens, reporting status via `/model/status` and "checking in" (reverse-registering) with the host.
 
 ### Quick Navigation by Role
 
 - **Only want to develop a storage plugin (any language; code examples below use Go)**: Read [Chapters 1–3](#sec-1); consult [Appendix A](#sec-appendix-a) when you need the full protocol contract, cross-language implementation requirements, config schema, or OAuth writeback details.
+- **Developing or debugging the FFmpeg media processing plugin (`lumichera_media_ffmpeg`)**: Read [Chapters 1–3](#sec-1) for the common managed plugin rules, then see [Appendix B](#sec-appendix-b) for manifest, build, local integration, and troubleshooting steps.
 - **Only want to develop or integrate an external AI / Geo HTTP service**: Read [Chapters 1, 2, 4, 5, and 7](#sec-1); Appendix A can be skipped.
 - **Preparing to package and publish a plugin to the official catalog**: Read [Chapter 2](#sec-2), [Chapter 6](#sec-6), and [Chapter 8 (Release Acceptance)](#sec-8-sub5); for ops approval, revocation, and signed publishing, see the [Official Catalog Daily Operations Manual](./operations.en.md).
 
@@ -21,10 +23,11 @@ This guide covers all plugin forms currently supported by Lumichera, taking you 
 | **Plugin Manifest (`manifest.json`)** | The "ID card" placed at the root of the plugin package, telling the host who you are, which OS/arch you support, and how to start |
 | **Catalog** | The "registered plugin roster" maintained by the host in `<app_dir>/app.toml`, read and written automatically by the host—do not edit manually |
 | **Reverse Registration** | After an external plugin starts on its own, it proactively sends an encrypted HTTP request to the host to "check in" with its access URL and key |
-| **Bootstrap Frame** | After launching a managed storage plugin, the host quietly sends encrypted config (temporary certificates and session token) over standard input (`stdin`) so secrets are not exposed on the command line |
+| **Bootstrap Frame** | After launching a managed plugin (storage / media processing), the host quietly sends encrypted config (temporary certificates and session token) over standard input (`stdin`) so secrets are not exposed on the command line |
+| **Reverse Callback** | The managed plugin proactively dials back to the host's mTLS gRPC channel; media plugins use it to read video bytes by handle (`MediaSource.ReadAt`) and request GPU leases (`HostGPU`), and never access host disk paths directly |
 | **Circuit Breaker (`circuit_open`)** | When a managed plugin crashes 5 times within 5 minutes, the host pauses auto-restart to protect the system; an administrator manually restarts it after fixing the issue |
 
-> **Documentation Maintenance Convention**: The main text keeps the shortest integration path and copy-pasteable debugging examples; Appendix A centralizes the protocol contract, config schema, parameters, exit codes, error semantics, and upgrade constraints for managed storage plugins. When the main text references storage plugin details, Appendix A is authoritative; when documentation conflicts with source code, the current source code is authoritative.
+> **Documentation Maintenance Convention**: The main text keeps the shortest integration path and copy-pasteable debugging examples; Appendix A centralizes the protocol contract, config schema, parameters, exit codes, error semantics, and upgrade constraints for managed storage plugins; Appendix B covers the manifest, protocol, build, and debugging essentials for managed media processing plugins (with `lumichera_media_ffmpeg` as the reference implementation). When the main text references storage / media plugin details, Appendix A / Appendix B is authoritative respectively; when documentation conflicts with source code, the current source code is authoritative.
 
 ---
 
@@ -39,7 +42,7 @@ This guide covers all plugin forms currently supported by Lumichera, taking you 
   - [2.2 `app_dir` and Directory Layout](#sec-2-2)
   - [2.3 Common Manifest (`manifest.json`) Constraints](#sec-2-3)
   - [2.4 Local Scan and Import](#sec-2-4)
-- [3. Managed Plugins (Storage · gRPC/1/mTLS)](#sec-3)
+- [3. Managed Plugins (Storage / MediaProcessing · gRPC/1/mTLS)](#sec-3)
   - [3.1 Scope](#sec-3-1)
   - [3.2 Key Manifest Rules](#sec-3-2)
   - [3.3 Process Entrypoint and Driver Implementation](#sec-3-3)
@@ -68,6 +71,7 @@ This guide covers all plugin forms currently supported by Lumichera, taking you 
 - [8. Development Acceptance Checklist](#sec-8)
   - [General](#sec-8-sub1)
   - [Managed Storage](#sec-8-sub2)
+  - [Managed MediaProcessing](#sec-8-sub6)
   - [External Plugins](#sec-8-sub3)
   - [Security](#sec-8-sub4)
   - [Release Acceptance](#sec-8-sub5)
@@ -91,6 +95,17 @@ This guide covers all plugin forms currently supported by Lumichera, taking you 
   - [15. Prohibited Items Quick Reference](#sec-app-a-15)
   - [Table A-1: Existing Managed Storage Plugins and Entrypoints](#sec-app-a-appendix-a)
   - [Table A-2: Cross-Language Implementation Policy and Checklist](#sec-app-a-appendix-b)
+- [Appendix B: Media Processing Plugin Development and Debugging (`lumichera_media_ffmpeg` · `media_protocol_version: "1"`)](#sec-appendix-b)
+  - [B.1 Project Overview and Capabilities](#sec-app-b-1)
+  - [B.2 Plugin Manifest](#sec-app-b-2)
+  - [B.3 Process Entrypoint and gRPC Services](#sec-app-b-3)
+  - [B.4 Handshake, Session Configuration, and Reverse Callback](#sec-app-b-4)
+  - [B.5 Build Environment and Self-Check](#sec-app-b-5)
+  - [B.6 Unit and Integration Tests](#sec-app-b-6)
+  - [B.7 Local Package Layout and Host Integration](#sec-app-b-7)
+  - [B.8 GPU Scheduling and Concurrency Configuration](#sec-app-b-8)
+  - [B.9 Publishing Status](#sec-app-b-9)
+  - [B.10 Common Troubleshooting](#sec-app-b-10)
 
 <a id="sec-1"></a>
 ## 1. Plugin Forms Overview
@@ -101,15 +116,17 @@ This guide covers all plugin forms currently supported by Lumichera, taking you 
 | Form | `type` | `mode` | Host Discovery | Runtime & Communication | Current Repo Examples |
 | --- | --- | --- | --- | --- | --- |
 | Managed Storage Plugin | `Storage` | `managed` | Local package dir scan or Registry install | Host launches executable child process; stdin bootstrap frame delivers mTLS credentials; local gRPC/HTTP2 + mTLS | [Standalone storage plugins](#sec-app-a-appendix-a) |
-| External Face Plugin | `FaceDetect` | `external` | Reverse registration, or import `external` package then register endpoint | Standalone HTTP service; Bearer Token; `/model/status` + `/detect_faces` | [face manifest](https://github.com/Lumichera/lumichera_service/blob/main/plugins/ai/face/manifest.json), [face/ai.py](https://github.com/Lumichera/lumichera_service/blob/main/plugins/ai/face/ai.py) |
-| External Image-Text Vector Plugin | `ImageTextToVector` | `external` | Same as external face plugin | Standalone HTTP service; Bearer Token; `/model/status` + `/text_to_vector` + `/image_to_vector` | [imgtext manifest](https://github.com/Lumichera/lumichera_service/blob/main/plugins/ai/imgtext-to-vector/manifest.json), [imgtext/ai.py](https://github.com/Lumichera/lumichera_service/blob/main/plugins/ai/imgtext-to-vector/ai.py) |
+| Managed Media Processing Plugin | `MediaProcessing` | `managed` | Local package dir scan or Registry install (publishing status in [Appendix B.9](#sec-app-b-9)) | Same as managed storage plugins; additionally requires a reverse mTLS callback (`MediaSource` reads source, `HostGPU` leases) | [`lumichera_media_ffmpeg`](#sec-appendix-b) |
+| External Face Plugin | `FaceDetect` | `external` | Reverse registration, or import `external` package then register endpoint | Standalone HTTP service; Bearer Token; `/model/status` + `/detect_faces` | [face manifest](https://github.com/Maizer/lumichera_service/blob/main/plugins/ai/face/manifest.json), [face/ai.py](https://github.com/Maizer/lumichera_service/blob/main/plugins/ai/face/ai.py) |
+| External Image-Text Vector Plugin | `ImageTextToVector` | `external` | Same as external face plugin | Standalone HTTP service; Bearer Token; `/model/status` + `/text_to_vector` + `/image_to_vector` | [imgtext manifest](https://github.com/Maizer/lumichera_service/blob/main/plugins/ai/imgtext-to-vector/manifest.json), [imgtext/ai.py](https://github.com/Maizer/lumichera_service/blob/main/plugins/ai/imgtext-to-vector/ai.py) |
 | External Geo Plugin | `GeoDetect` | `external` | Same as external plugins | Standalone HTTP service; health probed via `/model/status` | No standalone example implementation in current repo |
-| Built-in Storage Driver | — | — | Static host code | In-process call, not a plugin | [local.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/local.go), etc. |
+| Built-in Storage Driver | — | — | Static host code | In-process call, not a plugin | [local.go](https://github.com/Maizer/lumichera_service/blob/main/src/core/storage/local.go), etc. |
 
 Notes:
 
 - `Storage` plugins must be installed from a local package directory or Registry and launched as managed processes by the host; they cannot reverse-register over HTTP.
-- Currently only `Storage` supports `managed` child-process mode; any other plugin type declaring `managed` is rejected during compatibility checks (`ErrManagedNonStorage`).
+- Currently only `Storage` and `MediaProcessing` support the `managed` native gRPC child-process mode; both must be `managed` (`MediaProcessing` declaring `external` returns `ErrMediaModeUnsupported`).
+- When installing from Registry, the host store compatibility check admits `managed` `Storage` and `MediaProcessing`; other types declaring `managed` are rejected (`ErrManagedNonStorage`).
 - Built-in storage drivers such as `local` live directly in host code, are not plugins, and cannot be bound to a `PluginID`.
 
 <a id="sec-1-2"></a>
@@ -120,7 +137,10 @@ flowchart TD
     A[Developing a plugin] --> B{Connecting a remote storage backend?}
     B -- Yes --> C[Storage + managed + grpc/1/mtls]
     C --> D[Local expand package debugging<br/>or publish to Registry]
-    B -- No --> E{Service type}
+    B -- No --> M{Providing video probe,<br/>frame extraction, or transcoding to the host?}
+    M -- Yes --> N[MediaProcessing + managed + grpc/1/mtls<br/>reference: lumichera_media_ffmpeg]
+    N --> O[Local expand package debugging<br/>see Appendix B]
+    M -- No --> E{Service type}
     E --> F[FaceDetect / ImageTextToVector / GeoDetect]
     F --> G[external HTTP service<br/>reverse registration or external manifest package]
     G --> H[Health check /model/status<br/>business APIs per type]
@@ -131,16 +151,20 @@ flowchart TD
 
 | Purpose | Reference File |
 | --- | --- |
-| Managed storage process entrypoint | [plugin_runner.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/plugin_runner.go) |
-| gRPC server / client | [plugin_grpc_server.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/plugin_grpc_server.go), [plugin_grpc_client.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/plugin_grpc_client.go) |
-| Driver interface | [storage.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/storage.go) |
-| Transport layer (bootstrap frames, mTLS, cert rotation) | [src/core/plugintransport](https://github.com/Lumichera/lumichera_service/tree/main/src/core/plugintransport) |
-| Managed session / Supervisor | [managed_session.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/app/managed_session.go), [supervisor_transport.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/app/supervisor_transport.go) |
-| Storage config schema parsing & built-in sources | [src/core/storageschema](https://github.com/Lumichera/lumichera_service/tree/main/src/core/storageschema), [schema_provider.go](https://github.com/Lumichera/lumichera_service/blob/main/src/service/storage/schema_provider.go) |
-| External reverse-registration client | [service_register.py](https://github.com/Lumichera/lumichera_service/blob/main/plugins/ai/service_register.py) |
-| External status field builder | [ai_runtime.py](https://github.com/Lumichera/lumichera_service/blob/main/plugins/ai/ai_runtime.py) |
-| Probe status parser | [probe.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/app/probe.go) |
-| Plugin management service & APIs | [service/app/expand](https://github.com/Lumichera/lumichera_service/tree/main/src/service/app/expand), [api/appstore/expand](https://github.com/Lumichera/lumichera_service/tree/main/src/api/appstore/expand) |
+| Managed storage process entrypoint | [plugin_runner.go](https://github.com/Maizer/lumichera_service/blob/main/src/core/storage/plugin_runner.go) |
+| gRPC server / client | [plugin_grpc_server.go](https://github.com/Maizer/lumichera_service/blob/main/src/core/storage/plugin_grpc_server.go), [plugin_grpc_client.go](https://github.com/Maizer/lumichera_service/blob/main/src/core/storage/plugin_grpc_client.go) |
+| Driver interface | [storage.go](https://github.com/Maizer/lumichera_service/blob/main/src/core/storage/storage.go) |
+| Transport layer (bootstrap frames, mTLS, cert rotation) | [src/core/plugintransport](https://github.com/Maizer/lumichera_service/tree/main/src/core/plugintransport) |
+| Managed session / Supervisor | [managed_session.go](https://github.com/Maizer/lumichera_service/blob/main/src/core/app/managed_session.go), [supervisor_transport.go](https://github.com/Maizer/lumichera_service/blob/main/src/core/app/supervisor_transport.go) |
+| Storage config schema parsing & built-in sources | [src/core/storageschema](https://github.com/Maizer/lumichera_service/tree/main/src/core/storageschema), [schema_provider.go](https://github.com/Maizer/lumichera_service/blob/main/src/service/storage/schema_provider.go) |
+| External reverse-registration client | [service_register.py](https://github.com/Maizer/lumichera_service/blob/main/plugins/ai/service_register.py) |
+| External status field builder | [ai_runtime.py](https://github.com/Maizer/lumichera_service/blob/main/plugins/ai/ai_runtime.py) |
+| Probe status parser | [probe.go](https://github.com/Maizer/lumichera_service/blob/main/src/core/app/probe.go) |
+| Plugin management service & APIs | [service/app/expand](https://github.com/Maizer/lumichera_service/tree/main/src/service/app/expand), [api/appstore/expand](https://github.com/Maizer/lumichera_service/tree/main/src/api/appstore/expand) |
+| Managed media plugin orchestration (handshake, session config, source read proxy, GPU identity binding) | [plugin_manager.go](https://github.com/Maizer/lumichera_service/blob/main/src/service/media/plugin_manager.go) |
+| Host media capability registry and client adapters | [src/core/media](https://github.com/Maizer/lumichera_service/tree/main/src/core/media) ([plugin_client.go](https://github.com/Maizer/lumichera_service/blob/main/src/core/media/plugin_client.go), [registry.go](https://github.com/Maizer/lumichera_service/blob/main/src/core/media/registry.go)) |
+| Media / GPU protocol definitions | [media.proto](https://github.com/Maizer/lumichera_service/blob/main/src/proto/plugin/media/v1/media.proto), [gpu.proto](https://github.com/Maizer/lumichera_service/blob/main/src/proto/plugin/gpu/v1/gpu.proto) |
+| FFmpeg media plugin reference implementation | [`lumichera_media_ffmpeg`](https://github.com/Lumichera/lumichera_media_ffmpeg) (`internal/media/runner.go`, `internal/media/server.go`, `internal/media/limiter.go`) |
 
 ---
 
@@ -153,7 +177,7 @@ flowchart TD
 | Concept | Description |
 | --- | --- |
 | Plugin ID | `id` in the manifest, globally unique; install/start/stop operations for the same plugin ID are serialized. Only `[A-Za-z0-9_.-]` allowed, length ≤ 128, cannot be `.` or `..`, and cannot contain `..` path segments |
-| Plugin Type | `type` in the manifest: `Storage` / `FaceDetect` / `ImageTextToVector` / `GeoDetect` |
+| Plugin Type | `type` in the manifest: `Storage` / `MediaProcessing` / `FaceDetect` / `ImageTextToVector` / `GeoDetect` |
 | Run Mode | `mode` in the manifest: `managed` (host-managed child process) / `external` (standalone HTTP service) |
 | Driver Type | `storage_type`, used only by `Storage` plugins; v1 must declare exactly one valid type (cannot use built-in `local`) |
 | Instance Name | Name given to a concrete storage instance in the storage config API, e.g. `acme_demo` |
@@ -199,11 +223,12 @@ Common rules:
 | `schema_version` | Fixed integer `1` |
 | `id` | Unique plugin ID; must match the enclosing folder name exactly |
 | `kind` | Fixed `"expand"` |
-| `type` | `Storage` / `FaceDetect` / `ImageTextToVector` / `GeoDetect` |
+| `type` | `Storage` / `MediaProcessing` / `FaceDetect` / `ImageTextToVector` / `GeoDetect` |
 | `name` | Display name; non-empty, UTF-8 length ≤ 32 bytes |
 | `version` | Version string (required); for Registry publishing, use SemVer without a `v` prefix or `+build` metadata (e.g., `1.2.0`, `1.3.0-beta.1`), matching the catalog record |
 | `mode` | `managed` or `external` |
 | `protocol_version` | **Required string**, currently only `"1"` is supported; missing, `null`, empty, whitespace-only, or non-string values are rejected as invalid manifests, and other versions are rejected as incompatible |
+| `media_protocol_version` | Required only for `MediaProcessing`, currently only `"1"` is supported (missing returns `ErrMediaProtocolVersionRequired`, other values are rejected as incompatible with `ErrUnsupportedMediaProtocolVersion`); must not be declared by other types |
 | `icon` | Optional, relative path inside package. The official catalog accepts only PNG icons (≤ 1 MiB, dimensions 1..1024 px, valid IHDR); every ZIP with an icon in the same Release must have the same SHA-256 |
 | `health` | Health check configuration: `path`, `interval_sec`, `timeout_sec`, `ready_timeout_sec` |
 | `compatibility` | Compatibility range: `os`, `arch`, `min_service_version`, `max_service_version` (closed interval; optional `v` prefix and `+build` allowed in manifest, forbidden in Registry `release-assets.json`) |
@@ -217,7 +242,7 @@ Common rules:
 - `timeout_sec` (single probe timeout): default `5`s, max `300`s
 - `ready_timeout_sec` (startup readiness timeout): default `120`s, max `3600`s
 
-Except for managed storage plugins, if `health.path` is omitted from the manifest, the host automatically fills in `/model/status`.
+Except for managed gRPC plugins (`Storage` / `MediaProcessing`), if `health.path` is omitted from the manifest, the host automatically fills in `/model/status`.
 
 <a id="sec-2-4"></a>
 ### 2.4 Local Scan and Import
@@ -234,17 +259,17 @@ Notes:
 
 - Local scanning runs **only at host startup**; restart the host after adding or modifying local plugin packages.
 - Newly scanned plugins default to **disabled** (`activated = false`); enable them via `PATCH /appstore/expand/active`.
-- Installed `Storage` plugins auto-start with the host only when enabled and `runtime.auto_start = true`.
+- Installed `Storage` / `MediaProcessing` plugins auto-start with the host only when enabled and `runtime.auto_start = true`.
 
 ---
 
 <a id="sec-3"></a>
-## 3. Managed Plugins (Storage · gRPC/1/mTLS)
+## 3. Managed Plugins (Storage / MediaProcessing · gRPC/1/mTLS)
 
 <a id="sec-3-1"></a>
 ### 3.1 Scope
 
-Currently only `type: "Storage"` + `mode: "managed"` can be published and run. `Storage` data-plane contract `storage_protocol_version` is currently fixed at `"1"`, and transport is fixed at:
+This chapter uses `type: "Storage"` + `mode: "managed"` as an example to describe the common rules for managed plugins; the `Storage` data-plane contract `storage_protocol_version` is currently fixed at `"1"`. `type: "MediaProcessing"` reuses this chapter's process model, bootstrap frame, mTLS, and management flow, but differs in manifest fields (`media_protocol_version`, no `storage_type` / `config_schema`), gRPC services, and publishing status—see [Appendix B](#sec-appendix-b) for the differences. Transport for both managed plugin types is fixed at:
 
 ```json
 {
@@ -376,7 +401,7 @@ When `config_schema` is declared in `manifest.json`, the runner in the example r
 | `ThumbRenderer` | Server-side thumbnail rendering |
 | `Sizer` | Object size lookup |
 
-The base `Storage` interface must be implemented (see [storage.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/storage.go)):
+The base `Storage` interface must be implemented (see [storage.go](https://github.com/Maizer/lumichera_service/blob/main/src/core/storage/storage.go)):
 
 - `Name` / `Caps` / `Health`
 - `Put` / `Get` / `Stat` / `Exists` / `Delete`
@@ -488,7 +513,7 @@ GET /storage/drivers/acme_demo
 POST /storage/drivers/acme_demo/test
 ```
 
-**Managed plugins cannot be started manually like normal services**: passing only `--port` exits immediately with code `2` (missing `--bootstrap-stdin`); passing both `--port` and `--bootstrap-stdin` reads the first stdin frame and exits with code `1` if the pipe closes early, the frame is invalid, or 30 seconds elapse. During development, write end-to-end tests in your plugin repository covering real child-process startup, gRPC handshake, and driver calls; for the host-side startup flow, refer to [plugin_grpc_process_test.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/plugin_grpc_process_test.go).
+**Managed plugins cannot be started manually like normal services**: passing only `--port` exits immediately with code `2` (missing `--bootstrap-stdin`); passing both `--port` and `--bootstrap-stdin` reads the first stdin frame and exits with code `1` if the pipe closes early, the frame is invalid, or 30 seconds elapse. During development, write end-to-end tests in your plugin repository covering real child-process startup, gRPC handshake, and driver calls; for the host-side startup flow, refer to [plugin_grpc_process_test.go](https://github.com/Maizer/lumichera_service/blob/main/src/core/storage/plugin_grpc_process_test.go).
 
 <a id="sec-3-6"></a>
 ### 3.6 Iteration, Packaging, and Data Directory
@@ -511,8 +536,8 @@ For more details on packaging, Registry fields, error model, OAuth callbacks, an
 
 Currently public `external` types:
 
-- `FaceDetect`: example [plugins/ai/face/ai.py](https://github.com/Lumichera/lumichera_service/blob/main/plugins/ai/face/ai.py)
-- `ImageTextToVector`: example [plugins/ai/imgtext-to-vector/ai.py](https://github.com/Lumichera/lumichera_service/blob/main/plugins/ai/imgtext-to-vector/ai.py)
+- `FaceDetect`: example [plugins/ai/face/ai.py](https://github.com/Maizer/lumichera_service/blob/main/plugins/ai/face/ai.py)
+- `ImageTextToVector`: example [plugins/ai/imgtext-to-vector/ai.py](https://github.com/Maizer/lumichera_service/blob/main/plugins/ai/imgtext-to-vector/ai.py)
 - `GeoDetect`: probed by the host as an `external` type; no standalone example in this repo yet
 
 External plugins are HTTP services you launch independently—the host does not spawn or supervise them. There are two integration options:
@@ -670,7 +695,7 @@ Response shape:
 - Wrap the AES key with the host's RSA public key using OAEP (MGF1-SHA256 / SHA-256).
 - `info = base64(encryptedAesKey) + "." + base64(ciphertext)`.
 - Request body is `application/x-www-form-urlencoded`, form field `info`.
-- Python implementations can reuse [service_register.py](https://github.com/Lumichera/lumichera_service/blob/main/plugins/ai/service_register.py).
+- Python implementations can reuse [service_register.py](https://github.com/Maizer/lumichera_service/blob/main/plugins/ai/service_register.py).
 
 **Registration JSON fields** (decrypted `info` plaintext):
 
@@ -709,7 +734,7 @@ Registration / unregistration notes:
 ```
 
 - Re-registering an existing ID updates metadata, URL, or runtime state. For `local` or `store` plugins, the host verifies that `type` and `protocol_version` match the original manifest, rejecting mismatches with `ErrIdentityMismatch` or `ErrProtocolVersionMismatch`.
-- **Unregister route and method**: the current host exposes `POST /appstore/expand/register/delete` (form field `info`). In the repo, `unregister()` in [service_register.py](https://github.com/Lumichera/lumichera_service/blob/main/plugins/ai/service_register.py) still uses the old `DELETE /appstore/expand/register` route, which fails against the current host and breaks URL/token rotation flows relying on unregistration; until that reference client is updated (separate code fix), callers must use `POST`.
+- **Unregister route and method**: the current host exposes `POST /appstore/expand/register/delete` (form field `info`). In the repo, `unregister()` in [service_register.py](https://github.com/Maizer/lumichera_service/blob/main/plugins/ai/service_register.py) still uses the old `DELETE /appstore/expand/register` route, which fails against the current host and breaks URL/token rotation flows relying on unregistration; until that reference client is updated (separate code fix), callers must use `POST`.
 - **Unregister behavior**: `manual` records are deleted completely (including icon and runtime state); `local` / `store` records keep the package directory, catalog entry, version, source, and enabled state, clearing only the active URL and setting runtime state to `stopped` so re-registering the same ID with a new URL resumes service.
 - Unregister payloads include `id`, `url`, `key`, and `time` (`protocol_version` is ignored); `url` and `key` must match the currently registered record or the host returns `401`.
 - `Storage` cannot be registered manually via `/appstore/expand/register`; managed gRPC plugins do not use HTTP register/unregister endpoints.
@@ -720,7 +745,7 @@ Registration / unregistration notes:
 
 #### FaceDetect
 
-Host call site: [core/ai/facedetect/detect.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/ai/facedetect/detect.go).
+Host call site: [core/ai/facedetect/detect.go](https://github.com/Maizer/lumichera_service/blob/main/src/core/ai/facedetect/detect.go).
 
 | Item | Contract |
 | --- | --- |
@@ -739,7 +764,7 @@ Model-loading helper endpoints (provided by the reference implementation, callab
 
 #### ImageTextToVector
 
-Host call sites: [textvector/vector.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/ai/textvector/vector.go) and [imagevector/vector.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/ai/imagevector/vector.go).
+Host call sites: [textvector/vector.go](https://github.com/Maizer/lumichera_service/blob/main/src/core/ai/textvector/vector.go) and [imagevector/vector.go](https://github.com/Maizer/lumichera_service/blob/main/src/core/ai/imagevector/vector.go).
 
 | Endpoint | Request | Response |
 | --- | --- | --- |
@@ -837,6 +862,7 @@ Notes:
 
 - `external` plugins are not managed by the host; calling `start/stop/restart` on them returns `ErrNotManaged` (`must be started externally`).
 - `Storage` plugins that still have bound storage instances cannot be stopped, disabled, or uninstalled directly; the host rejects with conflict.
+- Before a `MediaProcessing` plugin is stopped or restarted, the host removes it from the media capability registry and revokes all of its `source_handle`s; during that window video probe, frame extraction, and HLS transcode requests return "no ready video media plugin" (`no ready video media plugin available ...`), and recover automatically once it is `ready` again.
 - For local development and debugging, simply place the package and restart the host to scan—you do not need the Registry install API.
 
 <a id="sec-5-2"></a>
@@ -939,6 +965,8 @@ Managed process backoff and circuit breaker: involuntary exits restart with expo
 ## 6. Registry Publishing and Installation
 
 > **Scope note**: This section covers the full flow for plugin authors to package, validate, publish to the official catalog (`lumichera_plugin_registry`), and complete installation acceptance. For maintainer approval, catalog/revocation file formats, TUF signing/publishing, renewal, and recovery, see the [Daily Operations Manual](./operations.en.md). Host support for `Storage` does not mean the official catalog is ready for production `Storage` publishing; check the operations manual for control-repo pinned commit upgrade status and blockers.
+>
+> **`MediaProcessing` publishing**: the host store and the pinned commit of the control tooling (`lumichera_plugins_control`, `b6bdad1`) both support this type, and this repository's registration rules and validation scripts do too (version-level `media_protocol_version` / `transport`, see the [registration format](https://github.com/Lumichera/lumichera_plugin_registry/blob/main/registry/plugins/README.md)). The release flow is the same as for `Storage`. Before `lumichera_media_ffmpeg` completes local integration ([Appendix B.7](#sec-app-b-7)) and passes release acceptance, do not submit registration PRs or upload Release candidate packages for it.
 
 <a id="sec-6-1"></a>
 ### 6.1 Packaging and Versioning
@@ -1073,7 +1101,7 @@ Complete runtime acceptance by mode after install and enable:
 - **External plugins**: after confirming the host recorded the registration package, deploy and start the external service separately and reverse-register via `POST /appstore/expand/register` (same `id`); confirm `Source="store"`, `Url`, and `Activated=true` in `GET /appstore/expand/list`, verify `/model/status` returns `ready` and host business calls succeed; test unregistration separately for `manual` vs. `local`/`store` (see §4.5).
 - **Managed Storage plugins**: confirm the host launched the process, completed the stdin bootstrap handshake, passed mutual mTLS checks (valid client cert succeeds; missing/invalid cert rejected), and gRPC `Health.Check` returned `SERVING`; verify `GET /appstore/expand/status` is `ready`, and bind a storage instance per §3.5 to test reads/writes.
 
-For complete Registry admission, TUF signing, upgrade/rollback, and error code details, see [Appendix A](#sec-appendix-a) Chapter 12 and [service/app/expand](https://github.com/Lumichera/lumichera_service/tree/main/src/service/app/expand).
+For complete Registry admission, TUF signing, upgrade/rollback, and error code details, see [Appendix A](#sec-appendix-a) Chapter 12 and [service/app/expand](https://github.com/Maizer/lumichera_service/tree/main/src/service/app/expand).
 
 ---
 
@@ -1102,6 +1130,7 @@ For complete Registry admission, TUF signing, upgrade/rollback, and error code d
 | `GET /appstore/expand/logs/:id` is empty | Writing logs to `stdout`/`stderr`? Is process alive? Truncated at 200 lines? | Check process state and log output streams |
 | Enable/disable/restart returns busy or conflict | Another install/uninstall/lifecycle op running for same ID? Storage still bound to an instance? | Wait for in-flight op; unbind/unroute before disabling or uninstalling |
 | Status `registry_blocked` | Registry policy / revocation / identity check or install recovery log | Resolve Registry policy or recover install transaction before retrying |
+| Video playback/preview reports `no ready video media plugin available` | Is the `MediaProcessing` plugin placed in the local package dir, enabled, and `ready`? Is it being stopped/restarted? | Import and enable `lumichera_media_ffmpeg` per [Appendix B.7](#sec-app-b-7); for other media plugin issues see [Appendix B.10](#sec-app-b-10) |
 
 ---
 
@@ -1130,6 +1159,17 @@ For complete Registry admission, TUF signing, upgrade/rollback, and error code d
 - [ ] Binding two instances to the same plugin and writing different content to the same key do not interfere with each other, and a `testconfig` with the same name does not replace the live instance; empty objects, unknown length, range reads, special-character keys, single-object deletion, read/write cancellation, and resumable upload/OAuth (if supported) all pass E2E
 - [ ] Logs never leak keys/certs; business data written only to `LUMICHERA_PLUGIN_DATA_DIR`
 
+<a id="sec-8-sub6"></a>
+### Managed MediaProcessing
+
+- [ ] Manifest is `type: "MediaProcessing"`, `mode: "managed"`, `media_protocol_version: "1"`, with `transport: grpc/1/mtls`, `--bootstrap-stdin`, `${PORT}`, and without `storage_type`, `storage_protocol_version`, or `health.path`
+- [ ] `--check` inside the package dir exits 0 and outputs `media_protocol=1 transport=grpc/1/mtls`; FFmpeg runtime DLLs sit next to the executable and are listed in `runtime.required_files`
+- [ ] Registers the three services `MediaProcessor`, `PluginControl`, `grpc.health.v1.Health`; `GetCapabilities` returns `media_protocol_version="1"` with non-empty `video`; `ConfigureSession` returns `accepted=true` for `off` / `observe` / `enforce`
+- [ ] Reads source data only through reverse mTLS `MediaSource.ReadAt`, never accesses host local paths; requests fail without crashing when source handles expire or are revoked
+- [ ] Falls back to the software path on hardware decode/encode failure as designed; allocates no hardware without GPU authorization in `enforce` mode
+- [ ] `go test ./internal/media/...` (including real FFmpeg integration tests, not skipped) passes; host-side `codecs` / `m3u8` / `ts` requests actually dispatch to the plugin
+- [ ] `task_token`, session tokens, and certificate material never appear in logs or error messages
+
 <a id="sec-8-sub3"></a>
 ### External Plugins
 
@@ -1154,7 +1194,7 @@ For complete Registry admission, TUF signing, upgrade/rollback, and error code d
 ### Release Acceptance
 
 - [ ] Record target host version, OS/arch platform, plugin version, and asset SHA-256 for this acceptance run
-- [ ] `manifest.json` sits at ZIP root; static checks (`inspect` / `verify-release` at pinned `lumichera_plugins_control` commit `34221bda` and local checks in `lumichera_plugin_registry`) all pass, together with target-host runtime acceptance for the plugin's mode
+- [ ] `manifest.json` sits at ZIP root; static checks (`inspect` / `verify-release` at pinned `lumichera_plugins_control` commit `b6bdad1` and local checks in `lumichera_plugin_registry`) all pass, together with target-host runtime acceptance for the plugin's mode
 - [ ] `Storage` plugin passes positive and negative mTLS acceptance: valid client cert connects and passes gRPC `Health.Check`; missing or invalid/untrusted certs are rejected on both connection and health check
 - [ ] `External` plugin unregistration verified by source: `manual` deletes record completely; `local`/`store` preserves record/version/source/enabled state, clears URL, sets `stopped`
 - [ ] After upgrade and rollback on target host version/platform, existing business data (`LUMICHERA_PLUGIN_DATA_DIR` or remote storage) remains readable
@@ -1168,15 +1208,18 @@ For complete Registry admission, TUF signing, upgrade/rollback, and error code d
 
 - [Storage Plugin Development and Integration Specification (Appendix A)](#sec-appendix-a)
 - [Storage Plugin Config Schema Specification](#sec-app-a-2-3)
-- [Storage OAuth Authorization Frontend Guide](https://github.com/Lumichera/lumichera_service/blob/main/docs/storage-oauth-frontend-guide.md)
-- [Storage Config Schema Core Package and Built-in Sources](https://github.com/Lumichera/lumichera_service/tree/main/src/core/storageschema)
-- [Managed Transport and Bootstrap Frames](https://github.com/Lumichera/lumichera_service/tree/main/src/core/plugintransport)
-- [Managed Storage gRPC Client/Server](https://github.com/Lumichera/lumichera_service/tree/main/src/core/storage)
-- [Plugin Catalog and Manifest Validation](https://github.com/Lumichera/lumichera_service/tree/main/src/core/app)
-- [Plugin Business Service and Reverse Registration](https://github.com/Lumichera/lumichera_service/tree/main/src/service/app/expand)
-- [Plugin Management API Routes](https://github.com/Lumichera/lumichera_service/tree/main/src/api/appstore/expand)
-- [AI External Plugin Examples](https://github.com/Lumichera/lumichera_service/tree/main/plugins/ai)
-- [AI External Plugin Tests](https://github.com/Lumichera/lumichera_service/blob/main/plugins/ai/test_ai_plugins.py)
+- [Storage OAuth Authorization Frontend Guide](https://github.com/Maizer/lumichera_service/blob/main/docs/storage-oauth-frontend-guide.md)
+- [Storage Config Schema Core Package and Built-in Sources](https://github.com/Maizer/lumichera_service/tree/main/src/core/storageschema)
+- [Managed Transport and Bootstrap Frames](https://github.com/Maizer/lumichera_service/tree/main/src/core/plugintransport)
+- [Managed Storage gRPC Client/Server](https://github.com/Maizer/lumichera_service/tree/main/src/core/storage)
+- [Media Processing Plugin Development and Debugging (Appendix B)](#sec-appendix-b)
+- [Managed Media Plugin Orchestration](https://github.com/Maizer/lumichera_service/blob/main/src/service/media/plugin_manager.go) · [Host Media Core](https://github.com/Maizer/lumichera_service/tree/main/src/core/media)
+- [FFmpeg Media Processing Plugin Repository `lumichera_media_ffmpeg`](https://github.com/Lumichera/lumichera_media_ffmpeg)
+- [Plugin Catalog and Manifest Validation](https://github.com/Maizer/lumichera_service/tree/main/src/core/app)
+- [Plugin Business Service and Reverse Registration](https://github.com/Maizer/lumichera_service/tree/main/src/service/app/expand)
+- [Plugin Management API Routes](https://github.com/Maizer/lumichera_service/tree/main/src/api/appstore/expand)
+- [AI External Plugin Examples](https://github.com/Maizer/lumichera_service/tree/main/plugins/ai)
+- [AI External Plugin Tests](https://github.com/Maizer/lumichera_service/blob/main/plugins/ai/test_ai_plugins.py)
 - [Official Plugin Registry Daily Operations Manual (`lumichera_plugin_registry`)](./operations.en.md)
 - [Official Plugin Registry Local Validation (`lumichera_plugin_registry`)](https://github.com/Lumichera/lumichera_plugin_registry/blob/main/README.md#本地校验)
 
@@ -1187,14 +1230,14 @@ For complete Registry admission, TUF signing, upgrade/rollback, and error code d
 
 > **Audience**: Storage driver plugin developers, plugin packagers and Registry publishers, integration and ops engineers.
 > **Protocol Sources of Truth**:
-> - Plugin process and bootstrap frames: [plugin_runner.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/plugin_runner.go)
-> - gRPC server: [plugin_grpc_server.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/plugin_grpc_server.go)
-> - gRPC client and streaming frames: [plugin_grpc_client.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/plugin_grpc_client.go)
-> - Host proxy and retry: [plugin_proxy_grpc.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/plugin_proxy_grpc.go)
-> - Error model: [plugin_errors.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/plugin_errors.go)
-> - Config Schema parsing and built-in sources: [core/storageschema](https://github.com/Lumichera/lumichera_service/tree/main/src/core/storageschema)
-> - Transport layer (mTLS, bootstrap frames, rotation, callback listener): [core/plugintransport](https://github.com/Lumichera/lumichera_service/tree/main/src/core/plugintransport)
-> - Protocol definitions: [storage.proto](https://github.com/Lumichera/lumichera_service/blob/main/src/proto/plugin/storage/v1/storage.proto) · [common.proto](https://github.com/Lumichera/lumichera_service/blob/main/src/proto/plugin/common/v1/common.proto)
+> - Plugin process and bootstrap frames: [plugin_runner.go](https://github.com/Maizer/lumichera_service/blob/main/src/core/storage/plugin_runner.go)
+> - gRPC server: [plugin_grpc_server.go](https://github.com/Maizer/lumichera_service/blob/main/src/core/storage/plugin_grpc_server.go)
+> - gRPC client and streaming frames: [plugin_grpc_client.go](https://github.com/Maizer/lumichera_service/blob/main/src/core/storage/plugin_grpc_client.go)
+> - Host proxy and retry: [plugin_proxy_grpc.go](https://github.com/Maizer/lumichera_service/blob/main/src/core/storage/plugin_proxy_grpc.go)
+> - Error model: [plugin_errors.go](https://github.com/Maizer/lumichera_service/blob/main/src/core/storage/plugin_errors.go)
+> - Config Schema parsing and built-in sources: [core/storageschema](https://github.com/Maizer/lumichera_service/tree/main/src/core/storageschema)
+> - Transport layer (mTLS, bootstrap frames, rotation, callback listener): [core/plugintransport](https://github.com/Maizer/lumichera_service/tree/main/src/core/plugintransport)
+> - Protocol definitions: [storage.proto](https://github.com/Maizer/lumichera_service/blob/main/src/proto/plugin/storage/v1/storage.proto) · [common.proto](https://github.com/Maizer/lumichera_service/blob/main/src/proto/plugin/common/v1/common.proto)
 
 This appendix defines the complete contract for developing, self-checking, packaging, registering, installing, and binding **managed storage plugins** (`type: "Storage"` + `mode: "managed"` + `transport: grpc/1/mtls`). All rules follow the current source code; when conflicts occur, source code wins.
 
@@ -1304,7 +1347,7 @@ Process health is reported via standard gRPC `grpc.health.v1.Health`. `ConfigSch
 <a id="sec-app-a-1-3"></a>
 #### 1.3 Required Interface
 
-`Storage` is the only required interface (see [storage.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/storage.go)):
+`Storage` is the only required interface (see [storage.go](https://github.com/Maizer/lumichera_service/blob/main/src/core/storage/storage.go)):
 
 ```go
 type Storage interface {
@@ -1497,7 +1540,7 @@ Managed storage plugins ship a static `config.schema.json` (identical raw UTF-8 
 
 ##### Field Keys, Types, Security Classification, and Location Constraints
 
-| Rule | Authoritative Contract (aligned with [schema.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storageschema/schema.go)) |
+| Rule | Authoritative Contract (aligned with [schema.go](https://github.com/Maizer/lumichera_service/blob/main/src/core/storageschema/schema.go)) |
 | --- | --- |
 | `key` & `aliases` | `key` required, matches `^[a-z][a-z0-9_]{0,63}$`; `aliases` match case-insensitively; all `key` + `aliases` must be globally unique **case-insensitively**; reserved key `statebackup_enabled` is **forbidden** in `key` or `aliases` |
 | 6 field types | `string` / `integer` / `number` / `boolean` / `enum` / `string_array`. `testconfig` and `PUT` coerce form strings into strongly typed Go values (`string` / `int64` / `float64` / `bool` / `[]string`) before `CreateInstance` and persistence |
@@ -1897,7 +1940,7 @@ Rules:
 <a id="sec-app-a-7-2"></a>
 #### 7.2 Protobuf Contract and Serialization Notes
 
-* Definitions live in [storage.proto](https://github.com/Lumichera/lumichera_service/blob/main/src/proto/plugin/storage/v1/storage.proto) and [common.proto](https://github.com/Lumichera/lumichera_service/blob/main/src/proto/plugin/common/v1/common.proto); Go generated files live in `src/proto/plugin/{storage,common}/v1/*.pb.go`.
+* Definitions live in [storage.proto](https://github.com/Maizer/lumichera_service/blob/main/src/proto/plugin/storage/v1/storage.proto) and [common.proto](https://github.com/Maizer/lumichera_service/blob/main/src/proto/plugin/common/v1/common.proto); Go generated files live in `src/proto/plugin/{storage,common}/v1/*.pb.go`.
 * Wire format is **protobuf binary only**; legacy Wire JSON struct-tag compatibility no longer applies.
 * Zero-value enums are invalid and must be set explicitly: `PutMode` (`PUT_MODE_UNSPECIFIED` rejected), `OAuthUpdateAction`, `CallbackVerifyScope`, `BootstrapAction`, etc.
 * `ConfigValue` preserves explicit `null` (`EXPLICIT_NULL_VALUE`) and 64-bit integer precision; `TokenSnapshot.expires_in` / `ext_expires_in` are `int32`, `acquired_at_unix` is `int64`; `ObjectInfo.mod_time_unix` is Unix seconds; `UploadPart` holds `number`/`etag`/`size`.
@@ -2250,7 +2293,7 @@ Key points:
 
 * `storage_type` must be exactly one normalized type (no `"local"`); `storage_protocol_version` is currently `"1"`; both appear only on `Storage` versions.
 * `transport` appears only on `managed` versions; all three fields must be non-empty (trimmed/lowercased), supported values are `grpc`/`1`/`mtls`. When `grpc/1/mtls` is declared, every artifact must explicitly set `min_service_version >= 1.5.0` (no `null`/`""`), matching manifest `compatibility.min_service_version`.
-* Managed currently supports `Storage` only; non-Storage `managed` versions return `ErrManagedNonStorage` and are marked un-installable.
+* `Storage` and `MediaProcessing` `managed` plugins can both be published and installed via the Registry (for `MediaProcessing` publishing status see [Appendix B.9](#sec-app-b-9)); other types declaring `managed` return `ErrManagedNonStorage` and are marked un-installable.
 * Legacy Managed versions without `transport` parse as REST prototypes during transition (forbidden for new plugins); structurally valid future protocol versions remain forward-compatible in parsing but marked `Compatible: false`.
 * Every artifact must explicitly include `min_service_version` and `max_service_version` (`null` or `""` for unbounded); `download_url` must be `https://github.com/{owner}/{repo}/releases/download/v{version}/{file}` with no query string; `file` must be a bare filename ending in `.zip`.
 * `managed` plugins **must not** generalize with `os: "any"` (`any` pairs only with `arch: "any"` on `external`); host version intervals for the same `version` + `os` + `arch` must not overlap; `size` must be `> 0` and `<= 512 MiB`.
@@ -2317,7 +2360,7 @@ plugin_id = 'lumichera_storage_<type>'
 |---|---|
 | Driver interface | Cover normal, `ErrNotExist`, and `ctx` cancel for every `Storage` method |
 | gRPC E2E | Refer to `TestManagedWebDAV` in the standalone WebDAV plugin to verify plugin process handshake, instance creation, and remote object operations |
-| Process bootstrap frame | Follow [plugin_grpc_process_test.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/plugin_grpc_process_test.go): `plugintransport.StartWithBootstrap` + child `RunManagedPlugin` |
+| Process bootstrap frame | Follow [plugin_grpc_process_test.go](https://github.com/Maizer/lumichera_service/blob/main/src/core/storage/plugin_grpc_process_test.go): `plugintransport.StartWithBootstrap` + child `RunManagedPlugin` |
 | Optional capability consistency | Assert `OptionalCapabilities` matches actual implemented interfaces (declare means implement) |
 | Streaming frame protocol | First-frame header, duplicate header rejected, short/over-length rejected, empty `GetObject` still sends header first, oversized chunk rejected by gRPC |
 | Error model | `PluginStatusError` / `DecodePluginError` preserve `errors.Is`, `Stage`, `Field`, `SideEffectUncertain`; bare `Unimplemented`/`ResourceExhausted` map to unavailable |
@@ -2410,7 +2453,7 @@ plugin_id = 'lumichera_storage_<type>'
 <a id="sec-app-a-appendix-a"></a>
 ### Table A-1: Existing Managed Storage Plugins and Entrypoints
 
-All plugins below are maintained in standalone repositories. Each plugin's entrypoint, manifest, config schema, and build script reside at its respective repository root. See the [migration artifacts inventory](https://github.com/Lumichera/lumichera_service/blob/main/docs/storage-plugin-only-architecture-implementation.md) to locate these projects.
+All plugins below are maintained in standalone repositories. Each plugin's entrypoint, manifest, config schema, and build script reside at its respective repository root. See the [migration artifacts inventory](https://github.com/Maizer/lumichera_service/blob/main/docs/storage-plugin-only-architecture-implementation.md) to locate these projects.
 
 | Plugin ID | Driver Type | Driver Implementation Directory |
 | --- | --- | --- |
@@ -2428,16 +2471,16 @@ All plugins below are maintained in standalone repositories. Each plugin's entry
 #### A-2.1 Development Components and Compatibility Verification
 
 * Existing Go plugins maintain their runner, driver interfaces, and transport implementation in `internal/sdk` within each module. `RunManagedPlugin` is those plugins' own process entrypoint implementation and does not require importing the host's Go module to build.
-* Plugins may choose their own implementation language and internal structure. When implementing from scratch, start from [Protocol Overview](#sec-app-a-4) ([storage.proto](https://github.com/Lumichera/lumichera_service/blob/main/src/proto/plugin/storage/v1/storage.proto) / [common.proto](https://github.com/Lumichera/lumichera_service/blob/main/src/proto/plugin/common/v1/common.proto)) and the process/transport conventions in the next section, and verify installation, startup, and driver instance operations against the target host version.
+* Plugins may choose their own implementation language and internal structure. When implementing from scratch, start from [Protocol Overview](#sec-app-a-4) ([storage.proto](https://github.com/Maizer/lumichera_service/blob/main/src/proto/plugin/storage/v1/storage.proto) / [common.proto](https://github.com/Maizer/lumichera_service/blob/main/src/proto/plugin/common/v1/common.proto)) and the process/transport conventions in the next section, and verify installation, startup, and driver instance operations against the target host version.
 
 <a id="sec-app-a-table2-2"></a>
 #### A-2.2 Transport and Protocol Contract Non-Go Implementations Must Match
 
-1. **Startup flags & stdin frames**: [plugin_runner.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/plugin_runner.go) + [bootstrap.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/plugintransport/bootstrap.go). `--port`, `--bootstrap-stdin`, `--check` (outputs `transport=grpc/1/mtls`); 4-byte BE length + `BootstrapEnvelope` protobuf (≤ 256 KiB, `version=1`, increasing `sequence`), `INIT` within 30s; handle `ROTATE_*` and `UPDATE_CALLBACK_TRUST`; shut down on pipe failure.
-2. **mTLS & session auth**: [server_session.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/plugintransport/server_session.go), [cert.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/plugintransport/cert.go), [tls.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/plugintransport/tls.go). TLS 1.3 + ALPN `h2`; URI SAN role/generation checks; constant-time `x-lumichera-session-token`; 4 MiB message cap; keepalive settings.
-3. **Status details & error mapping**: [plugin_errors.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/storage/plugin_errors.go) and [common.proto](https://github.com/Lumichera/lumichera_service/blob/main/src/proto/plugin/common/v1/common.proto). Return gRPC status + `PluginError` detail (`reason`/`stage`/`side_effect_uncertain`/`field`/`message`) and handle streaming post-commit semantics.
-4. **All plugin-side services**: `StorageInstance`, `StorageObject`, `StorageMultipart`, `StorageFragment`, `StorageOAuth` (and optional `StorageOAuthProvider` when `oauth_provider=true` is declared) in [storage.proto](https://github.com/Lumichera/lumichera_service/blob/main/src/proto/plugin/storage/v1/storage.proto); `PluginControl` (`Describe`/`GetTransportStatus`/`Shutdown`; `VerifyTransport` always false on prod server) in [common.proto](https://github.com/Lumichera/lumichera_service/blob/main/src/proto/plugin/common/v1/common.proto); `grpc.health.v1.Health` (`""`, SERVING/NOT_SERVING); streaming frame rules.
-5. **OAuth callbacks**: `CallbackPersistToken` / `CallbackVerifyRotation` / `PerformStagedCallbackVerification` / `PerformCallbackTrustVerification` in [server_session.go](https://github.com/Lumichera/lumichera_service/blob/main/src/core/plugintransport/server_session.go), plus `HostOAuth.PersistToken` / `VerifyCallback` and `StorageOAuth.PushTokenUpdate` (§10).
+1. **Startup flags & stdin frames**: [plugin_runner.go](https://github.com/Maizer/lumichera_service/blob/main/src/core/storage/plugin_runner.go) + [bootstrap.go](https://github.com/Maizer/lumichera_service/blob/main/src/core/plugintransport/bootstrap.go). `--port`, `--bootstrap-stdin`, `--check` (outputs `transport=grpc/1/mtls`); 4-byte BE length + `BootstrapEnvelope` protobuf (≤ 256 KiB, `version=1`, increasing `sequence`), `INIT` within 30s; handle `ROTATE_*` and `UPDATE_CALLBACK_TRUST`; shut down on pipe failure.
+2. **mTLS & session auth**: [server_session.go](https://github.com/Maizer/lumichera_service/blob/main/src/core/plugintransport/server_session.go), [cert.go](https://github.com/Maizer/lumichera_service/blob/main/src/core/plugintransport/cert.go), [tls.go](https://github.com/Maizer/lumichera_service/blob/main/src/core/plugintransport/tls.go). TLS 1.3 + ALPN `h2`; URI SAN role/generation checks; constant-time `x-lumichera-session-token`; 4 MiB message cap; keepalive settings.
+3. **Status details & error mapping**: [plugin_errors.go](https://github.com/Maizer/lumichera_service/blob/main/src/core/storage/plugin_errors.go) and [common.proto](https://github.com/Maizer/lumichera_service/blob/main/src/proto/plugin/common/v1/common.proto). Return gRPC status + `PluginError` detail (`reason`/`stage`/`side_effect_uncertain`/`field`/`message`) and handle streaming post-commit semantics.
+4. **All plugin-side services**: `StorageInstance`, `StorageObject`, `StorageMultipart`, `StorageFragment`, `StorageOAuth` (and optional `StorageOAuthProvider` when `oauth_provider=true` is declared) in [storage.proto](https://github.com/Maizer/lumichera_service/blob/main/src/proto/plugin/storage/v1/storage.proto); `PluginControl` (`Describe`/`GetTransportStatus`/`Shutdown`; `VerifyTransport` always false on prod server) in [common.proto](https://github.com/Maizer/lumichera_service/blob/main/src/proto/plugin/common/v1/common.proto); `grpc.health.v1.Health` (`""`, SERVING/NOT_SERVING); streaming frame rules.
+5. **OAuth callbacks**: `CallbackPersistToken` / `CallbackVerifyRotation` / `PerformStagedCallbackVerification` / `PerformCallbackTrustVerification` in [server_session.go](https://github.com/Maizer/lumichera_service/blob/main/src/core/plugintransport/server_session.go), plus `HostOAuth.PersistToken` / `VerifyCallback` and `StorageOAuth.PushTokenUpdate` (§10).
 6. **ConfigValue**: preserve string/bool/int64/double/list/map/explicit null and 64-bit integer precision (§4.5).
 7. **Process & data dir**: `LUMICHERA_PLUGIN_DATA_DIR`, stdout/stderr logs, exit codes, 30s first-frame deadline, graceful/forced shutdown (§3).
 8. **Config Schema embedding & handshake digest**: when `config_schema` is declared, embed raw bytes identical to packaged UTF-8 LF `config.schema.json`, compute lowercase hex SHA-256, return `config_schema_version=1` and `config_schema_sha256` from `GetCapabilities` (`0` and `""` when undeclared); never read external disk files at runtime (§2.3, §5.1).
@@ -2455,3 +2498,341 @@ All plugins below are maintained in standalone repositories. Each plugin's entry
 - [ ] OAuth drivers use `storage.NewPluginOAuthWriteback` and implement `PluginOAuthUpdater`; never write back on ephemeral instances or publish before confirmation
 - [ ] Passes §13.1 Go E2E (`plugintest`) and §13.2 real-process bootstrap/shutdown tests
 - [ ] No REST/HTTP listeners or legacy `/storage/v1` routes
+
+---
+
+<a id="sec-appendix-b"></a>
+## Appendix B: Media Processing Plugin Development and Debugging (`lumichera_media_ffmpeg` · `media_protocol_version: "1"`)
+
+> **Audience**: `MediaProcessing` managed plugin developers, and debugging/ops staff who need to wire FFmpeg video capabilities into the host locally.
+> **Protocol sources of truth**:
+> - Protocol definitions: [media.proto](https://github.com/Maizer/lumichera_service/blob/main/src/proto/plugin/media/v1/media.proto) · [gpu.proto](https://github.com/Maizer/lumichera_service/blob/main/src/proto/plugin/gpu/v1/gpu.proto) · [common.proto](https://github.com/Maizer/lumichera_service/blob/main/src/proto/plugin/common/v1/common.proto)
+> - Host-side orchestration: [plugin_manager.go](https://github.com/Maizer/lumichera_service/blob/main/src/service/media/plugin_manager.go) (handshake validation, `ConfigureSession` dispatch, source read proxy, GPU session binding)
+> - Host manifest validation: [manifest.go](https://github.com/Maizer/lumichera_service/blob/main/src/core/app/manifest.go), [protocol.go](https://github.com/Maizer/lumichera_service/blob/main/src/core/app/protocol.go), [transport.go](https://github.com/Maizer/lumichera_service/blob/main/src/core/app/transport.go)
+> - Reference plugin implementation: [`lumichera_media_ffmpeg`](https://github.com/Lumichera/lumichera_media_ffmpeg)
+>
+> The managed process model, stdin bootstrap frame, mTLS, session token, certificate rotation, logging, and management APIs are identical to Storage—see [Chapter 3](#sec-3) and [Appendix A §3](#sec-app-a-3); this appendix documents only the media plugin differences and debugging steps. When conflicts occur with source code, the current source code is authoritative.
+
+<a id="sec-app-b-1"></a>
+### B.1 Project Overview and Capabilities
+
+`lumichera_media_ffmpeg` is a Go managed plugin in a standalone repository, implemented by linking FFmpeg 7.0 (n7.0.2 shared libraries) via CGO:
+
+| RPC (`lumichera.plugin.media.v1.MediaProcessor`) | Capability | Implementation Status |
+| --- | --- | --- |
+| `GetCapabilities` | Reports `media_protocol_version="1"`, input/output containers and codecs, available hardware types, `operations=["video.probe","video.extract_frame","video.transcode_segment"]` | Implemented |
+| `ConfigureSession` | Receives the GPU scheduling mode and software/hardware concurrency limits dispatched by the host | Implemented |
+| `Probe` | Pure demux-based reading of duration, codecs, width/height, rotation, bitrate, and frame rate | Implemented |
+| `ExtractFrame` (server stream) | Extracts a frame at the given timestamp with a single software fallback on hardware decode failure; outputs an upright lossless PNG (header + data chunks) | Implemented |
+| `TranscodeSegment` (server stream) | Outputs MPEG-TS per HLS segment (header → data → footer `bytes_written`) | Implemented |
+| `GenerateThumbnail` | Image thumbnails | **Not implemented** (absent from `operations`, so the host does not dispatch it) |
+
+Repository layout:
+
+```text
+lumichera_media_ffmpeg/
+  main.go                 # Plugin ID / version constants; calls media.RunManagedPlugin
+  manifest.json
+  internal/media/         # Runner (runner.go), MediaProcessor implementation (server.go),
+                          # limiter (limiter.go), reverse source reader (source_reader.go), and tests
+  internal/ffmpeg/        # FFmpeg wrappers (astiav bindings, transcoding, frame extraction, metadata)
+  internal/sdk/           # Transport layer, GPU detection, and generated proto code aligned with the host
+  dev/n7.0.2/             # Local FFmpeg development package (include / lib / pkgconfig / bin, gitignored)
+```
+
+<a id="sec-app-b-2"></a>
+### B.2 Plugin Manifest
+
+```json
+{
+  "schema_version": 1,
+  "id": "lumichera_media_ffmpeg",
+  "kind": "expand",
+  "type": "MediaProcessing",
+  "name": "FFmpeg Media Processing Plugin",
+  "version": "1.0.0",
+  "author": "Lumichera",
+  "homepage": "https://github.com/Lumichera/lumichera_media_ffmpeg",
+  "description": "Managed FFmpeg video probe, preview frame extraction, and HLS transcoding plugin for Lumichera.",
+  "protocol_version": "1",
+  "media_protocol_version": "1",
+  "mode": "managed",
+  "compatibility": {
+    "os": ["windows"],
+    "arch": ["amd64"],
+    "min_service_version": "1.5.0"
+  },
+  "health": {
+    "interval_sec": 15,
+    "timeout_sec": 5,
+    "ready_timeout_sec": 30
+  },
+  "runtime": {
+    "env_type": "binary",
+    "command": "media-plugin-ffmpeg.exe",
+    "args": ["--port", "${PORT}", "--bootstrap-stdin"],
+    "check_args": ["--check"],
+    "required_files": [
+      "media-plugin-ffmpeg.exe",
+      "avcodec-61.dll",
+      "avdevice-61.dll",
+      "avfilter-10.dll",
+      "avformat-61.dll",
+      "avutil-59.dll",
+      "swresample-5.dll",
+      "swscale-8.dll"
+    ],
+    "auto_start": true
+  },
+  "transport": {
+    "protocol": "grpc",
+    "version": "1",
+    "security": "mtls"
+  }
+}
+```
+
+Differences from the Storage manifest (§3.2):
+
+- `type` is fixed to `MediaProcessing`, and `mode` can only be `managed` (otherwise `ErrMediaModeUnsupported`).
+- `media_protocol_version: "1"` is required; missing returns `ErrMediaProtocolVersionRequired`, and other values return `ErrUnsupportedMediaProtocolVersion` at compatibility check.
+- Must not declare `storage_type` / `storage_protocol_version` (`non-storage manifest must not declare ...`); `config_schema` is optional, and the current plugin does not declare it and has no user configuration fields.
+- `transport`, `--bootstrap-stdin`, `${PORT}`, `min_service_version >= 1.5.0`, and the prohibition of `health.path` and legacy REST args follow the same rules as Storage (`ValidateManagedTransport`).
+- `runtime.auto_start` may be omitted (defaults to `true`); keeping it `true` is recommended, otherwise video capabilities require a manual `start` after host restart.
+- **FFmpeg DLLs must ship with the package**: the executable dynamically links the FFmpeg shared libraries; missing any DLL causes the OS to terminate the process before `main` with `0xC0000135` (`STATUS_DLL_NOT_FOUND`, decimal `-1073741515`), surfacing as `preflight_failed`. Listing the 7 DLLs in `runtime.required_files` as above is recommended so preflight reports the missing filename directly.
+
+> In the current repository, `manifest.json`'s `required_files` only lists `media-plugin-ffmpeg.exe`. When building a local distribution package, add the DLL entries, or at least ensure the DLLs sit next to the executable.
+
+<a id="sec-app-b-3"></a>
+### B.3 Process Entrypoint and gRPC Services
+
+```go
+package main
+
+import (
+    "os"
+
+    "lumichera_media_ffmpeg/internal/media"
+)
+
+const (
+    pluginID      = "lumichera_media_ffmpeg" // Must equal manifest.id and the package dir name
+    pluginVersion = "1.0.0"                  // Must equal manifest.version
+)
+
+func main() {
+    os.Exit(media.RunManagedPlugin(media.ManagedPluginConfig{
+        PluginID: pluginID,
+        Version:  pluginVersion,
+    }))
+}
+```
+
+`RunManagedPlugin` behavior:
+
+| Scenario | Output / Exit Code |
+| --- | --- |
+| `--check` | Prints `ok plugin=lumichera_media_ffmpeg version=1.0.0 media_protocol=1 transport=grpc/1/mtls`, exit code `0` |
+| Argument parse failure, missing `--port`, missing `--bootstrap-stdin` | Exit code `2` |
+| No first frame within 30s, first frame not `INIT`, frame `plugin_id` mismatch with the constant, empty `session_id` | Exit code `1` (`read bootstrap frame: ...`) |
+| Session / TLS initialization failure, listen on `127.0.0.1:<port>` failure | Exit code `1` |
+| Normal startup | Log `lumichera_media_ffmpeg v1.0.0 serving media grpc on 127.0.0.1:<port>` |
+| stdin pipe closed or host `Shutdown` | Health set to `NOT_SERVING`, graceful shutdown (5s graceful, 200ms forced) |
+
+Services registered by the plugin and content reported by `PluginControl.Describe`:
+
+- `lumichera.plugin.media.v1.MediaProcessor`, `lumichera.plugin.common.v1.PluginControl`, `grpc.health.v1.Health` (service names `""` and `lumichera.plugin.media.v1.MediaProcessor` both `SERVING`).
+- `PluginType="MediaProcessing"`, `ProtocolVersion="1"`, `transport=grpc/1/mtls`, `PackageVersion=pluginVersion`.
+- Unary / Stream interceptors first recover from panics (log stack and return `Internal`), then validate `x-lumichera-session-token`.
+
+<a id="sec-app-b-4"></a>
+### B.4 Handshake, Session Configuration, and Reverse Callback
+
+```mermaid
+sequenceDiagram
+    participant S as Lumichera Service
+    participant P as lumichera_media_ffmpeg
+    S->>P: Launch media-plugin-ffmpeg.exe --port <port> --bootstrap-stdin
+    S->>P: stdin INIT bootstrap frame (with reverse callback trust material)
+    P->>P: Establish ServerSession, listen on 127.0.0.1:<port>
+    S->>P: PluginControl.Describe / Health.Check
+    S->>P: MediaProcessor.GetCapabilities
+    Note over S: Validate media_protocol_version and non-empty video capability
+    S->>P: MediaProcessor.ConfigureSession (gpu_scheduler_mode, concurrency limits, gpu_authorized)
+    P-->>S: accepted=true
+    S->>S: Register in media capability registry, status ready
+    loop Business requests
+        S->>P: Probe / ExtractFrame / TranscodeSegment (SourceDescriptor + GPUDispatchHints)
+        P->>S: Reverse mTLS MediaSource.ReadAt(source_handle, offset, length)
+        P->>S: Reverse mTLS HostGPU.Acquire / Renew / Release / ReportUsage (observe / enforce)
+    end
+```
+
+Key points:
+
+- The host always enables the reverse callback when launching media plugins (`NeedsCallback=true`) and provides `MediaSource` and (when a GPU scheduler exists) `HostGPU` on the shared `CallbackServer`.
+- The plugin **never touches host filesystem paths**: business requests carry only a `SourceDescriptor` (`source_handle`, size, MIME, seekable flag, max read bytes per call, expiry time), and the plugin reads in `ReadAt` chunks on demand. The host reclaims expired handles every minute, and revokes all handles of a session when the plugin stops or restarts.
+- Any of the following handshake failures results in `handshake_failed`: `GetCapabilities` call failure, `media protocol version mismatch`, `returned nil video capabilities`, `ConfigureSession` error, or `accepted=false`.
+- `GPUDispatchHints.task_token` is issued only in `enforce` mode with authorization, and **must never be written to logs or error messages**.
+
+<a id="sec-app-b-5"></a>
+### B.5 Build Environment and Self-Check
+
+Build dependencies (currently `windows/amd64` only):
+
+| Dependency | Requirement |
+| --- | --- |
+| Go | Version declared in `go.mod` (`go 1.26.0`) |
+| C compiler | MinGW-w64 `gcc`, with `CGO_ENABLED=1` |
+| `pkg-config` | Available in `PATH` (e.g., Chocolatey `pkg-config` or `pkgconf`) |
+| FFmpeg development package | n7.0.2 shared build (`avcodec-61` series), extracted to `dev/n7.0.2/` in the repo, containing `include/`, `lib/`, `lib/pkgconfig/*.pc`, `bin/*.dll` (`.pc` uses `${pcfiledir}` relative prefix and is movable as a whole) |
+
+In the plugin repository root (PowerShell):
+
+```powershell
+$env:CGO_ENABLED = '1'
+# Point only at this repo's FFmpeg package; overrides any system / user-level PKG_CONFIG_PATH pointing at another FFmpeg version
+$env:PKG_CONFIG_PATH = "$PWD\dev\n7.0.2\lib\pkgconfig"
+go build -o media-plugin-ffmpeg.exe .
+
+# Self-check: DLLs must be in PATH or beside the executable
+$env:PATH = "$PWD\dev\n7.0.2\bin;$env:PATH"
+.\media-plugin-ffmpeg.exe --check
+# ok plugin=lumichera_media_ffmpeg version=1.0.0 media_protocol=1 transport=grpc/1/mtls
+```
+
+Notes:
+
+- The plugin source repository may live in any local directory (no drive or path restriction, including OneDrive-synced folders); the commands above assume the repository root as the current directory. See B.7 for host `app_dir` location requirements.
+- Do not carry over the `CGO_ENABLED=0` habit from storage plugins; the FFmpeg bindings cannot compile with CGO disabled.
+- The `.lib` / `.pc` used at build time and the DLLs loaded at runtime must come from the same FFmpeg version, otherwise runtime errors like "unable to locate procedure entry point" occur.
+- When bumping the plugin version, update both `pluginVersion` in `main.go` and `version` in `manifest.json`, otherwise a `Describe` version mismatch fails the handshake.
+
+<a id="sec-app-b-6"></a>
+### B.6 Unit and Integration Tests
+
+```powershell
+# Transport layer / GPU detection / process utilities (pure Go, CI runs on three platforms)
+go test -count=1 ./internal/sdk/...
+
+# Media service, limiter, and real FFmpeg regressions (requires CGO + FFmpeg dev package + runtime DLLs)
+$env:CGO_ENABLED = '1'
+$env:PKG_CONFIG_PATH = "$PWD\dev\n7.0.2\lib\pkgconfig"
+$env:PATH = "$PWD\dev\n7.0.2\bin;$env:PATH"
+go test -count=1 -v ./internal/media/...
+```
+
+- `TestMediaServerTranscodeAndExtractRegressions` generates test media with the `ffmpeg` / `ffprobe` under `dev/n7.0.2/bin` (or in `PATH`), then drives `Probe` / `ExtractFrame` / `TranscodeSegment` through an in-memory `MediaSource`; when those tools are missing it **skips**, so use `-v` to confirm it actually ran.
+- `limiter_test.go` covers hardware / software concurrency semantics for the `off` / `observe` / `enforce` modes (local hardware semaphore disabled under `enforce`, software path still limited).
+- Host-side handshake and manifest validation tests: [media_manifest_test.go](https://github.com/Maizer/lumichera_service/blob/main/src/core/app/media_manifest_test.go), [plugin_manager_test.go](https://github.com/Maizer/lumichera_service/blob/main/src/service/media/plugin_manager_test.go).
+
+<a id="sec-app-b-7"></a>
+### B.7 Local Package Layout and Host Integration
+
+1. **Assemble the package directory** (directory name must equal `lumichera_media_ffmpeg`):
+
+```text
+<app_dir>/expand/lumichera_media_ffmpeg/
+  manifest.json
+  media-plugin-ffmpeg.exe
+  avcodec-61.dll
+  avdevice-61.dll
+  avfilter-10.dll
+  avformat-61.dll
+  avutil-59.dll
+  swresample-5.dll
+  swscale-8.dll
+```
+
+```powershell
+$pkg = "<app_dir>\expand\lumichera_media_ffmpeg"
+New-Item -ItemType Directory -Force $pkg | Out-Null
+Copy-Item .\manifest.json, .\media-plugin-ffmpeg.exe $pkg
+Copy-Item .\dev\n7.0.2\bin\*.dll $pkg
+
+# Self-check under a system-only PATH to confirm the package dir is self-contained (simulates host preflight)
+powershell -NoProfile -Command "`$env:PATH='C:\Windows\System32;C:\Windows'; & '$pkg\media-plugin-ffmpeg.exe' --check; exit `$LASTEXITCODE"
+```
+
+2. **Restart the host** to trigger the local scan (host version must be `>= 1.5.0`; see §3.5 step 3 for source-build notes).
+
+   > **Mind the `app_dir` location**: host scanning and preflight reject symlinks / reparse points. Files under OneDrive or similar sync folders may exist as reparse points (e.g., "online-only" files), causing the plugin package to be skipped or preflight to fail. Keeping the plugin **source repository** in OneDrive is fine; but if the plugin is missing from the list or preflight reports file errors, first move the host `app_dir` to a non-synced directory (or mark the folder "Always keep on this device") and retry.
+3. **Enable the plugin** (first import defaults to disabled):
+
+```http
+PATCH /appstore/expand/active
+Content-Type: application/x-www-form-urlencoded
+
+id=lumichera_media_ffmpeg&active=true
+```
+
+4. **Confirm runtime state and logs**:
+
+```http
+GET /appstore/expand/status?id=lumichera_media_ffmpeg
+GET /appstore/expand/logs/lumichera_media_ffmpeg
+```
+
+   Expect `Status="ready"`, `Online=true`, `Transport="grpc"`, non-empty `SessionId`, and the log line `serving media grpc on 127.0.0.1:<port>`.
+
+5. **Business verification** (issue requests against the MD5 of an already-imported video file to confirm actual dispatch to the plugin):
+
+```http
+GET /media/codecs/<video-md5>                          # Triggers Probe, returns HTML codecs string
+GET /media/m3u8/<video-md5>?width=1280&height=720      # Generates HLS playlist
+GET /media/ts/<video-md5>?token=<segment token from playlist>  # Triggers TranscodeSegment
+```
+
+   Video preview generation calls `ExtractFrame`. When the plugin is not ready, these requests return `no ready video media plugin available ...`.
+
+6. **Iteration**: call `POST /appstore/expand/stop` before replacing the executable or DLLs, then `POST /appstore/expand/start` (or `restart`, which also resets the circuit breaker); restart the host to rescan after changing `manifest.json`.
+
+As with Storage, the plugin **cannot be run manually outside the host**: passing only `--port` exits with code `2`; passing `--port` and `--bootstrap-stdin` waits 30s and exits with code `1` due to no first frame. To debug FFmpeg logic outside the host, use the tests in B.6.
+
+<a id="sec-app-b-8"></a>
+### B.8 GPU Scheduling and Concurrency Configuration
+
+At handshake, the host generates `ConfigureSession` from its `app.toml`:
+
+| Host Configuration | Dispatched Field | Description |
+| --- | --- | --- |
+| `[gpu_scheduler] mode` | `gpu_scheduler_mode` | `off` (default) / `observe` / `enforce`; `gpu_authorized=true` in `observe` and `enforce` |
+| `[video] video_hw_concurrency` | `video_hw_concurrency` | Hardware codec concurrency limit; `0` normalizes to `1`, reads fall back to `1` |
+| `[video] video_sw_concurrency` | `video_sw_concurrency` | Software codec concurrency limit; `0` normalizes to `1`, reads fall back to half the CPU cores (at least `1`) |
+| `[video] video_codec_priority` | Business request `GPUDispatchHints.video_codec_priority` | Hardware vendor attempt order, e.g. `['nvidia', 'intel', 'cpu']` |
+
+On first-time config initialization the host writes the defaults `video_hw_concurrency = 2` and `video_sw_concurrency = 4`; the "read fallback" values in the table above apply only when the config is missing or invalid.
+
+Plugin limiter semantics:
+
+- `off`: local hardware semaphore + software semaphore.
+- `observe`: same as `off`, plus asynchronous `HostGPU.ReportUsage` reporting for observation without changing scheduling.
+- `enforce`: local hardware semaphore disabled; hardware concurrency and VRAM are fully governed by `HostGPU` leases; refuses the hardware path without GPU authorization; the software path remains limited by the local software semaphore.
+- `GetCapabilities.max_concurrency = video_hw_concurrency + video_sw_concurrency`; `hardware_types` / `available_hardware_devices` only include hardware device types actually supported by the current FFmpeg build.
+
+`ConfigureSession` is dispatched only at handshake: restart the plugin to apply changed `[video]` concurrency; `[gpu_scheduler] mode` is a host scheduler setting that takes effect after a host restart in a maintenance window.
+
+<a id="sec-app-b-9"></a>
+### B.9 Publishing Status
+
+- Host store installation admits `managed` `Storage` and `MediaProcessing`; other `managed` types return `ErrManagedNonStorage`.
+- `lumichera_plugins_control`'s `inspect` / `verify-release` (pinned commit `b6bdad1` in this repository's workflows) support `MediaProcessing` and `media_protocol_version`.
+- This repository's registration rules and validation scripts (`registry_rules.py`, `check_registration.py`, `verify_package.py`, `discover.py`, `build_catalog.py`) already support the type: `MediaProcessing` must be `managed`, version entries must declare `media_protocol_version: "1"` and `transport` (`grpc/1/mtls`), must not declare Storage-only fields, do not support `config_schema` yet, and artifacts must specify a concrete `os` / `arch` with `min_service_version >= 1.5.0`. These two version-level catalog fields are aligned with the host store's catalog parsing and the control repository at `b6bdad1`.
+- Release acceptance still follows [Chapter 6](#sec-6) (`release-assets.json` V1 and the acceptance checklist); local package directory distribution (B.7) remains available for integration testing before release.
+
+<a id="sec-app-b-10"></a>
+### B.10 Common Troubleshooting
+
+| Symptom | Check First | Fix |
+| --- | --- | --- |
+| `go build` reports `Package libavcodec was not found in the pkg-config search path` or cannot find `libavcodec/avcodec.h` | Does `PKG_CONFIG_PATH` point to `dev\n7.0.2\lib\pkgconfig`? Is the dev package complete? | Set `PKG_CONFIG_PATH` in the current terminal per B.5 and rebuild |
+| `go build` reports `cgo: C compiler "gcc" not found` or undefined astiav symbols | Is `CGO_ENABLED` `1`? Is MinGW-w64 `gcc` in `PATH`? | Install / add `gcc` to `PATH`, set `$env:CGO_ENABLED='1'` |
+| `--check` produces no output and exits `-1073741515` (`0xC0000135`); host status `preflight_failed` | Are the FFmpeg DLLs in the same directory as the executable? | Copy `dev\n7.0.2\bin\*.dll` into the package dir and list them in `runtime.required_files` |
+| "Unable to locate procedure entry point" at startup | Do packaged DLLs match the FFmpeg version used at build time? Does system `PATH` load another version first? | Rebuild with the n7.0.2 `.pc` / `.lib` and DLLs consistently, then replace |
+| Manifest validation failure: `media_protocol_version is required` / `media processing expand only supports managed mode` / `non-storage manifest must not declare storage_type` | Are manifest fields set per B.2? | Add `media_protocol_version: "1"`, `mode: "managed"`, and remove Storage-only fields |
+| Log `read bootstrap frame: ... plugin_id ... does not match`, exit code `1` | Do the package dir name / `manifest.id` / `pluginID` in `main.go` match? | Unify all three and rebuild |
+| Status `handshake_failed`, error contains `media protocol version mismatch` / `returned nil video capabilities` / `ConfigureSession` | `GetCapabilities` return values; does `main.go` version match the manifest; is `gpu_scheduler_mode` `off` / `observe` / `enforce` | Fix plugin return values or host config, then `restart` |
+| Video requests report `no ready video media plugin available` | Is the plugin enabled and `ready`? Was stop / restart just executed? | Enable and wait for `ready`; inspect `logs` |
+| Business requests report `callback source client unavailable` / `invalid source descriptor` | Is the reverse callback established (certificate rotation logs)? Has `source_handle` expired or been revoked? | Restart the plugin to rebuild the session; watch handle expiry for long tasks |
+| Always transcodes in software | Is `GetCapabilities` `hardware_types` empty? GPU drivers? Is GPU authorized in `enforce` mode? | Update graphics drivers / use an FFmpeg build with hardware acceleration; check `[gpu_scheduler]` device and mode |
+| Store installation returns `ErrManagedNonStorage` | Does the host version include the `MediaProcessing` store admission? Is the declared `managed` type `Storage` / `MediaProcessing`? | Upgrade the host, or confirm the type/mode pairing (B.2) |
