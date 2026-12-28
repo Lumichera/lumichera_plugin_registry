@@ -22,10 +22,9 @@ name: Validate candidate PR
 # min_service_version / max_service_version，并与 panel-ci/sign-publish/renew
 # 对齐。
 
+# 本检查是 main 的必需检查，不能按路径过滤：否则未触发的 PR 会一直等待结果。
 on:
   pull_request:
-    paths:
-      - "registry/**"
 
 permissions:
   contents: read
@@ -34,12 +33,16 @@ jobs:
   validate:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
 
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+
       - name: Check out lumichera_plugins_control (pinned)
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           repository: Lumichera/lumichera_plugins_control
           ref: b6bdad1d4b1a8bf831c2545ff65df60e994ebbf6
@@ -47,8 +50,9 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Install PyYAML
-        run: pip install pyyaml
+      - name: Install Python dependencies
+        run: |
+          pip install --require-hashes --only-binary=:all: -r .github/requirements-ci.txt
 
       - name: Check registration files
         run: python3 scripts/check_registration.py registry/plugins/*.yaml
@@ -103,7 +107,7 @@ jobs:
           PR_URL: ${{ github.event.pull_request.html_url }}
           # gh api 需要令牌才能在全新 runner 上认证；用本工作流的
           # 只读 GITHUB_TOKEN（权限仍是 contents: read）。取不到附件
-          # 身份时 verify_control.py 会降级为警告并继续本地复核。
+          # 身份时 verify_control.py 直接判失败。
           GH_TOKEN: ${{ github.token }}
         run: |
           # 控制侧验包：调用固定版本控制仓库的 verify-release，复核

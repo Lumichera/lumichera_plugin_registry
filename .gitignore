@@ -8,7 +8,9 @@ id_ed25519*
 *-private.*
 tuf/private/
 .env
+docs/review/
 
 # 构建产物（CI 生成，不入库）
 dist/
 __pycache__/
+docs/operations.md

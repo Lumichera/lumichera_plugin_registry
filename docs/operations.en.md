@@ -12,6 +12,18 @@ This manual is the English guide for daily publishing, revocation, renewal, and 
 | Approve for listing | Review the candidate PR, package verification results, and logs; only approve and merge when the logs confirm that GitHub asset identity verification actually ran and passed (the registered `asset_id`/`download_url` match the real Release assets). Do not approve if degraded/skipped warnings appear. | Discover Releases on schedule or manually (skipping drafts), download and verify, record commit SHA, Release ID, Asset ID, and actual SHA-256, and create or update the candidate PR (`discover.yml`, using a scoped GitHub App token). |
 | Sign and deliver | Approve the protected signing publication according to configuration (environment `signing`). | Read only merged records, re-verify that assets match the approved identity/digests, generate the catalog, revocation list, and panel artifacts, sign with TUF and deploy to Pages, then run online signature verification probes (`sign-publish.yml`). |
 
+## Repository security settings
+
+These settings live on GitHub and cannot be expressed in repository files; a repository administrator must apply them.
+
+| Item | Requirement |
+| --- | --- |
+| `main` ruleset | Make `validate` (`validate.yml`) a required check; decide whether administrators keep the always-bypass permission. |
+| Environment `signing` | Required reviewers; deployment branches limited to `main`. Secrets: keys and passphrases for targets, snapshot, and timestamp. |
+| Environment `online-keys` | No approval; deployment branches limited to `main`. Secrets: keys and passphrases for snapshot and timestamp, `REGISTRY_APP_ID`, `REGISTRY_APP_PRIVATE_KEY`. |
+
+A job can bind only one environment, so the snapshot/timestamp keys are stored in both. Migration order: add the secrets to both environments and restrict the branch, run `Renew online roles` and `Discover releases` manually from `main` (a `Renew` run below the renewal threshold does not read the signing keys, so wait for a real renewal to succeed), then delete the repository-level secrets.
+
 ## Revocation
 
 - Problematic versions are revoked by adding a revocation rule via a Registry PR (format in [registry/plugins/README.md](../registry/plugins/README.md#撤销规则格式)), which is delivered to the server through the signing and publishing pipeline.

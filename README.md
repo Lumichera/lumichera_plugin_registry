@@ -34,13 +34,13 @@ Lumichera 服务端会使用内置信任根校验本仓库发布的目录和撤�
 - **清单格式**：新版本 `release-assets.json` 必须使用 V1 对象格式，顶层包含 `schema_version: 1` 和 `artifacts` 数组。每条记录需填写 `file`、`os`、`arch`、`min_service_version` 和 `max_service_version`（严格 SemVer 字符串，留空或省略表示不限版本）。`fetch_candidate_assets.py` 已移除旧数组与 `min/max_nas_version` 翻译兼容层，候选发布须提供标准 V1 清单。
 - **类型与平台**：`managed` 模式仅限 `Storage` 与 `MediaProcessing` 插件，且必须指定具体的 `os` 和 `arch`；`FaceDetect`、`ImageTextToVector`、`GeoDetect` 仅限 `external` 模式，可使用 `any/any`（`os=any` 必须搭配 `arch=any`）。
 - **版本区间**：同一版本、同一平台下，兼容的宿主版本区间不能重叠（含边界版本）。
-- **`Storage` 专属要求**：版本配置中须声明 `storage_type`、`storage_protocol_version: "1"` 以及对象格式的 `transport`（`grpc`/`1`/`mtls`）；每个插件包的 `min_service_version` 须 `>= 1.5.0`，且与包内 Manifest 一致。
+- **`Storage` 专属要求**：版本配置中须声明 `storage_type`、`storage_protocol_version: "1"` 以及对象格式的 `transport`（`grpc`/`1`/`mtls`）；每个插件包的 `min_service_version` 须 `>= 1.5.0`，且与包内 Manifest 一致；包内 Manifest 必须声明 `config_schema`（指向包内配置 JSON Schema 的相对路径）。
 - **`MediaProcessing` 专属要求**：版本配置中须声明 `media_protocol_version: "1"` 以及对象格式的 `transport`（`grpc`/`1`/`mtls`），不得声明 `storage_type`、`storage_protocol_version`；包内 Manifest 须满足与 `Storage` 相同的托管 gRPC 约束（`runtime`、`--bootstrap-stdin`、`${PORT}`、`health.path` 为空、`min_service_version >= 1.5.0`），且暂不支持 `config_schema`。
 - **`MediaProcessing` 发布前提**：宿主商店与工作流固定的控制仓库提交（`b6bdad1`）均已支持该类型。候选版本与 `Storage` 走相同的审批与签名发布流程；若尚未完成本地联调，请先按[指南附录 B](docs/lumichera-plugin-development-debugging-guide.md#sec-appendix-b)通过本地包目录接入。
 
 ### 审批注意与历史兼容
 
-- **确认附件校验通过**：合并候选 PR 前，日志必须明确显示 GitHub 附件身份校验（核对 `asset_id` 和 `download_url` 与真实 Release 附件一致）已实际执行并通过；若出现降级或跳过校验的警告，不得批准合并。
+- **确认附件校验通过**：合并候选 PR 前，日志必须明确显示 GitHub 附件身份校验（核对 `asset_id` 和 `download_url` 与真实 Release 附件一致）已实际执行并通过。CI 取不到附件身份时直接失败；`verify_control.py --allow-missing-identities` 仅供本地调试，其结果不能作为批准依据。
 - **历史版本豁免**：已获批的历史版本不追溯修改。`example-plugin` 1.0.0（`FaceDetect` + `managed`）按 `scripts/registry_rules.py` 中的文件指纹豁免保留，`lumichera_plugin_imgtext_to_vector` 1.0.0 保持不变。
 - **控制仓库固定版本**：工作流（`validate.yml`、`panel-ci.yml`、`sign-publish.yml`、`renew.yml`）已统一锁定至 `lumichera_plugins_control` 提交 `b6bdad1`，完整支持 `Storage`、`MediaProcessing`、`protocol_version: "1"` 与 V1 制品字段及面板构建（详见[插件开发与调试指南](docs/lumichera-plugin-development-debugging-guide.md)与[Registry 发布与日常运维手册](docs/operations.md)）。
 
@@ -48,8 +48,8 @@ Lumichera 服务端会使用内置信任根校验本仓库发布的目录和撤�
 
 **Discover releases** 每天 `02:00` 和 `14:00 UTC` 自动运行，也支持手动触发。
 
-- **权限配置**：将 GitHub App 仅安装到本仓库，授予 `Contents`、`Pull requests`、`Issues` 读写权限，并配置仓库 Secrets `REGISTRY_APP_ID` 和 `REGISTRY_APP_PRIVATE_KEY`。
-- **发现与告警**：工作流使用 App 令牌推送分支并创建候选 PR（从而自动触发 CI 校验）；若检测到同版本换包，会拒绝覆盖并自动提 Issue 告警；重复检测到同一插件包时复用已有候选记录。未配置 App 令牌时仅执行只读检查。[发现工作流](.github/workflows/discover.yml)
+- **权限配置**：将 GitHub App 仅安装到本仓库，授予 `Contents`、`Pull requests`、`Issues` 读写权限，并在环境 `online-keys` 中配置 Secrets `REGISTRY_APP_ID` 和 `REGISTRY_APP_PRIVATE_KEY`（见[仓库安全配置](docs/operations.md#仓库安全配置)）。
+- **发现与告警**：工作流使用 App 令牌推送分支并创建候选 PR（从而自动触发 CI 校验）；若检测到同版本换包，会拒绝覆盖并自动提 Issue 告警（同一插件版本已有未关闭告警时不重复创建）；重复检测到同一插件包时复用已有候选记录。关闭候选 PR 后如不希望再次创建，把该版本加入[忽略清单](registry/discover-ignore.yaml)。未配置 App 令牌时仅执行只读检查。[发现工作流](.github/workflows/discover.yml)
 - **状态回写**：签名发布也复用这组 App 配置（申请 `Contents` 和 `Pull requests` 权限）创建 `approved` 状态回写 PR。未配置 App 时会退回使用默认 `GITHUB_TOKEN`（需仓库允许 Actions 创建 PR），该令牌创建的 PR 不会自动触发检查，维护者需在 PR 页面手动点击 **Approve workflows to run**。[签名发布工作流](.github/workflows/sign-publish.yml) · [GitHub 令牌触发规则](https://docs.github.com/en/actions/concepts/security/github_token#when-github_token-triggers-workflow-runs)
 
 ## 发布文件与修订号

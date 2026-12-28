@@ -1,0 +1,7 @@
+# Discover releases 忽略清单：列出的版本不再创建候选 PR（例如候选 PR 已被关闭）。
+# 仅对尚未登记的版本生效，已登记版本的换包告警不受影响。
+# 条目示例：
+#   - plugin_id: example-plugin
+#     version: "1.2.3"          # 不带 v 前缀，须加引号
+#     reason: "候选 PR 已关闭"
+ignore: []

@@ -20,7 +20,10 @@ Rules (registry contract, total revision plan section 2.1):
 - A version already registered on ``main`` is not re-discovered. If the same
   tag now points at a different Release ID / commit, or a registered asset's
   SHA-256 no longer matches the Release, that is a repack: refuse to
-  overwrite and open an issue alert instead.
+  overwrite and open an issue alert instead (one open issue per plugin
+  version).
+- Unregistered versions listed in ``registry/discover-ignore.yaml`` are
+  skipped, so a closed candidate PR is not recreated.
 - For a new version, download ``release-assets.json`` and every listed ZIP
   from the Release, compute the real size and SHA-256, and validate the
   package manifest inside the ZIP (id / version / mode / type must match the
@@ -84,6 +87,7 @@ API = "https://api.github.com"
 API_TIMEOUT = 60
 DOWNLOAD_TIMEOUT = 180
 REGISTRY_DIRNAME = "registry/plugins"
+IGNORE_FILE = "registry/discover-ignore.yaml"
 
 
 class GitHub:
@@ -104,10 +108,9 @@ class GitHub:
             raise RuntimeError(f"GitHub API {path} -> HTTP {e.code}: {body}") from e
 
     def download(self, url: str) -> bytes:
+        # 公开附件无需认证；urllib 会把 Authorization 头带到重定向地址。
         req = urllib.request.Request(url)
         req.add_header("Accept", "application/octet-stream")
-        if self.token:
-            req.add_header("Authorization", f"Bearer {self.token}")
         try:
             with urllib.request.urlopen(req, timeout=DOWNLOAD_TIMEOUT) as resp:
                 return resp.read()
@@ -663,8 +666,52 @@ def run(cmd: list[str], *, cwd: Path | None = None, check: bool = True):
     return result
 
 
+def load_ignored_versions(path: Path) -> set[tuple[str, str]]:
+    """读取忽略清单；文件不存在视为空，格式错误直接失败。"""
+    if not path.is_file():
+        return set()
+    doc = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    entries = (doc.get("ignore") or []) if isinstance(doc, dict) else None
+    if not isinstance(entries, list) or not all(
+        isinstance(e, dict)
+        and isinstance(e.get("plugin_id"), str)
+        and isinstance(e.get("version"), str)
+        for e in entries
+    ):
+        raise ValueError(
+            f"{path}: ignore 必须是含字符串 plugin_id / version 的条目列表")
+    return {(e["plugin_id"], e["version"]) for e in entries}
+
+
+def open_repack_alerts(alerts: list[str], *, cwd: Path) -> None:
+    """按插件版本开换包告警 issue；同名未关闭 issue 存在时不重复创建。"""
+    listed = run(["gh", "issue", "list", "--state", "open", "--limit", "1000",
+                  "--json", "title", "--jq", ".[].title"], cwd=cwd, check=False)
+    titles = set()
+    if listed.returncode == 0:
+        titles = set(listed.stdout.splitlines())
+    else:
+        # 查重失败时仍然开告警：宁可重复也不漏报。
+        print(f"WARN cannot list open issues: {listed.stderr.strip()}",
+              file=sys.stderr)
+    for alert in alerts:
+        _, plugin_id, version = alert.split()[:3]
+        title = f"[discover] possible repack: {plugin_id} {version.rstrip(':')}"
+        if title in titles:
+            print(f"SKIP issue already open: {title}")
+            continue
+        created = run(["gh", "issue", "create", "--title", title,
+                       "--body", alert], cwd=cwd, check=False)
+        if created.returncode == 0:
+            titles.add(title)
+        else:
+            print(f"WARN cannot create issue {title!r}: {created.stderr.strip()}",
+                  file=sys.stderr)
+
+
 def discover_plugin(gh: GitHub, reg_path: Path, *, dry_run: bool,
-                    write: bool, branch_prefix: str) -> list[str]:
+                    write: bool, branch_prefix: str,
+                    ignored: set[tuple[str, str]] = frozenset()) -> list[str]:
     data = yaml.safe_load(reg_path.read_text(encoding="utf-8")) or {}
     plugin_id = data.get("plugin_id")
     repo = data.get("repo")
@@ -686,6 +733,9 @@ def discover_plugin(gh: GitHub, reg_path: Path, *, dry_run: bool,
         m = SEMVER.fullmatch(version)
         if not m:
             print(f"SKIP {repo} {tag}: version is not strict SemVer or has +build")
+            continue
+        if version not in registered and (plugin_id, version) in ignored:
+            print(f"SKIP {plugin_id} {version}: listed in {IGNORE_FILE}")
             continue
         try:
             _discover_release(
@@ -1236,6 +1286,7 @@ def main(argv: list[str] | None = None) -> int:
     reg_dir = root / REGISTRY_DIRNAME
     files = sorted(p for p in reg_dir.glob("*.yaml")
                    if not p.name.startswith("_"))
+    ignored = load_ignored_versions(root / IGNORE_FILE)
     notes: list[str] = []
     repack_alerts: list[str] = []
     errors: list[str] = []
@@ -1243,7 +1294,8 @@ def main(argv: list[str] | None = None) -> int:
         try:
             found = discover_plugin(gh, path, dry_run=args.dry_run,
                                     write=args.write,
-                                    branch_prefix=args.branch_prefix)
+                                    branch_prefix=args.branch_prefix,
+                                    ignored=ignored)
         except Exception as e:  # keep scanning the other plugins
             err_msg = f"ERROR {path.name}: {e}"
             print(err_msg, file=sys.stderr)
@@ -1259,10 +1311,7 @@ def main(argv: list[str] | None = None) -> int:
     if repack_alerts:
         print("\n".join(repack_alerts), file=sys.stderr)
         if args.alert_issues and args.write:
-            for alert in repack_alerts:
-                run(["gh", "issue", "create", "--title",
-                     f"[discover] possible repack: {alert.split()[1]}",
-                     "--body", alert], cwd=root, check=False)
+            open_repack_alerts(repack_alerts, cwd=root)
     print(f"discover done: {len(notes)} note(s), "
           f"{len(repack_alerts)} repack alert(s), {len(errors)} error(s)")
     return 1 if (repack_alerts or errors) else 0

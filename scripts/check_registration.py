@@ -23,6 +23,8 @@
   且不得声明 Storage 专属字段。
 - 同一插件同一版本同一 (os, arch) 的宿主闭区间不得交叠（含端点）。
 - 同一版本只批准一组固定制品：同版本重复出现且制品不一致 -> 失败。
+- 撤销规则按控制仓库的约束校验（scope 与字段组合、version_range 语法、
+  公开原因）；规则 ID 跨全部登记文件唯一，且不得同时出现在解除列表。
 - --no-repack：与 main 分支已登记的同一版本比对，任一身份/制品/Storage
   元数据字段变化 -> 失败（拒绝覆盖；修正附件必须发新版本）。
 
@@ -47,7 +49,6 @@ from tuf_publish import _flip_approved_yaml_ast, _skip_yaml_node
 import registry_rules as rules
 
 SEMVER = rules.STRICT_SEMVER_RE
-SHA256 = rules.SHA256_RE
 ASSET_FIELDS = (
     "file", "asset_id", "sha256", "size", "download_url",
     "os", "arch", "min_service_version", "max_service_version",
@@ -224,22 +225,13 @@ def check_file(path):
                 if not isinstance(rule, dict):
                     ok = fail(f"{path}: revocations 条目必须是映射") and ok
                     continue
-                if "lifts" in rule:
-                    ok = fail(f"{path}: 撤销规则不支持 lifts 字段，请改用顶层 revocation_releases 列表") and ok
+                for problem in rules.revocation_rule_problems(rule):
+                    ok = fail(f"{path}: {problem}") and ok
                 rid = rule.get("id")
-                if not isinstance(rid, str) or not rid.strip():
-                    ok = fail(f"{path}: 撤销规则缺少非空字符串 id") and ok
-                elif rid in revocation_ids:
-                    ok = fail(f"{path}: 撤销规则 id {rid!r} 重复") and ok
-                else:
+                if isinstance(rid, str):
+                    if rid in revocation_ids:
+                        ok = fail(f"{path}: 撤销规则 id {rid!r} 重复") and ok
                     revocation_ids.add(rid)
-                scope = rule.get("scope")
-                if scope not in ("plugin", "version", "sha256"):
-                    ok = fail(f"{path}: 撤销规则 {rid!r} 的 scope 必须是 plugin / version / sha256") and ok
-                elif scope == "version" and not str(rule.get("version_range") or "").strip():
-                    ok = fail(f"{path}: 撤销规则 {rid!r} (scope=version) 缺少 version_range") and ok
-                elif scope == "sha256" and not SHA256.fullmatch(str(rule.get("sha256", ""))):
-                    ok = fail(f"{path}: 撤销规则 {rid!r} (scope=sha256) 的 sha256 不是 64 位十六进制") and ok
 
     rev_releases = data.get("revocation_releases")
     if rev_releases is not None:
@@ -248,8 +240,8 @@ def check_file(path):
         else:
             seen_rel = set()
             for rid in rev_releases:
-                if not isinstance(rid, str) or not rid.strip():
-                    ok = fail(f"{path}: revocation_releases 条目必须是非空字符串") and ok
+                if not isinstance(rid, str) or not rid or rid != rid.strip():
+                    ok = fail(f"{path}: revocation_releases 条目必须是非空且无首尾空白的字符串") and ok
                     continue
                 if rid in seen_rel:
                     ok = fail(f"{path}: revocation_releases 中 {rid!r} 重复") and ok
@@ -270,6 +262,42 @@ def check_file(path):
                         _flip_approved_yaml_ast(text, {single_ver}, path)
             except SystemExit as e:
                 ok = fail(f"{path}: 审批回写兼容性预检失败：{e}") and ok
+    return ok
+
+
+def check_revocation_ids(paths):
+    """全部登记的撤销规则汇入同一份 revocations.json：ID 须跨文件唯一，
+    且不得与任一文件的解除列表冲突（单文件内的问题由 check_file 报告）。"""
+    rule_paths = {}
+    release_paths = []
+    ok = True
+    for path in paths:
+        if os.path.basename(path).startswith("_"):
+            continue
+        try:
+            with open(path, encoding="utf-8") as f:
+                data = yaml.safe_load(f)
+        except Exception:
+            continue
+        if not isinstance(data, dict):
+            continue
+        rule_list = data.get("revocations")
+        for rule in rule_list if isinstance(rule_list, list) else []:
+            rid = rule.get("id") if isinstance(rule, dict) else None
+            if not isinstance(rid, str):
+                continue
+            first = rule_paths.setdefault(rid, path)
+            if first != path:
+                ok = fail(f"{path}: 撤销规则 id {rid!r} 与 {first} 重复") and ok
+        releases = data.get("revocation_releases")
+        for rid in releases if isinstance(releases, list) else []:
+            if isinstance(rid, str):
+                release_paths.append((rid, path))
+    for rid, path in release_paths:
+        if rid in rule_paths and rule_paths[rid] != path:
+            ok = fail(
+                f"{path}: 解除列表中的 {rid!r} 仍在 {rule_paths[rid]} 的 revocations 中生效"
+            ) and ok
     return ok
 
 
@@ -476,6 +504,7 @@ def main(argv):
               file=sys.stderr)
         return 2
     ok = all(check_file(p) for p in args.paths)
+    ok = check_revocation_ids(args.paths) and ok
     if args.no_repack:
         ok = check_no_repack(args.paths, base_ref=args.base_ref) and ok
     print("登记文件校验通过" if ok else "登记文件校验失败")

@@ -1154,6 +1154,80 @@ def validate_bound_pair(min_raw, max_raw, *, label: str) -> list[str]:
     return problems
 
 
+CATALOG_METADATA_KEYS = ("description", "author", "homepage")
+
+
+def catalog_metadata(data: dict) -> dict:
+    """写入签名目录的展示元数据（目录构建与修订检查共用同一规范化）。"""
+    out = {}
+    for key in CATALOG_METADATA_KEYS:
+        val = data.get(key)
+        if isinstance(val, str) and val.strip():
+            out[key] = val.strip()
+    return out
+
+
+# 撤销规则以下约束与控制仓库 build-panel 一致，须在 PR 阶段拦截。
+REVOCATION_SCOPES = ("plugin", "version", "sha256")
+_RANGE_OPERATORS = (">=", "<=", "==", ">", "<", "=")
+
+
+def version_range_problem(expr: str) -> str | None:
+    """逗号分隔的 AND 子句；运算符可省略（精确匹配），版本须为严格 SemVer。"""
+    for part in expr.strip().split(","):
+        clause = part.strip()
+        for op in _RANGE_OPERATORS:
+            if clause.startswith(op):
+                clause = clause[len(op):].strip()
+                break
+        if parse_strict_semver(clause) is None:
+            return f"version_range {expr!r} 语法无效（示例：'>=1.0.0,<1.0.3'）"
+    return None
+
+
+def revocation_rule_problems(rule: dict) -> list[str]:
+    """单条撤销规则的问题列表（ID 唯一性由调用方检查）。"""
+    problems: list[str] = []
+    rid = rule.get("id")
+    if not isinstance(rid, str) or not rid or rid != rid.strip():
+        problems.append("撤销规则缺少非空且无首尾空白的字符串 id")
+    label = f"撤销规则 {rid!r}"
+    if "lifts" in rule:
+        problems.append("撤销规则不支持 lifts 字段，请改用顶层 revocation_releases 列表")
+
+    values = {}
+    for key in ("version_range", "sha256"):
+        val = rule.get(key)
+        if val is not None and not isinstance(val, str):
+            problems.append(f"{label} 的 {key} 必须是字符串")
+            val = None
+        values[key] = val or ""
+    vrange, sha = values["version_range"].strip(), values["sha256"]
+
+    scope = rule.get("scope")
+    if scope not in REVOCATION_SCOPES:
+        problems.append(f"{label} 的 scope 必须是 plugin / version / sha256")
+    elif scope == "plugin":
+        if vrange or sha:
+            problems.append(f"{label} (scope=plugin) 不得填写 version_range / sha256")
+    elif scope == "version":
+        if not vrange:
+            problems.append(f"{label} (scope=version) 缺少 version_range")
+        if sha:
+            problems.append(f"{label} (scope=version) 不得填写 sha256")
+    elif not SHA256_RE.fullmatch(sha):
+        problems.append(f"{label} (scope=sha256) 的 sha256 不是 64 位小写十六进制")
+    if vrange and scope in ("version", "sha256"):
+        problem = version_range_problem(vrange)
+        if problem:
+            problems.append(f"{label}：{problem}")
+
+    reason = rule.get("reason")
+    if not isinstance(reason, str) or not reason.strip():
+        problems.append(f"{label} 缺少非空的公开原因 reason")
+    return problems
+
+
 def check_artifact_range(
     asset_min_raw,
     asset_max_raw,

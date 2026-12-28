@@ -41,7 +41,7 @@ revocations: []
 
 ## 合法 Storage（managed）版本示例
 
-Storage 版本条目必须额外声明版本级 `storage_type`、`storage_protocol_version` 和对象形态 `transport`：
+Storage 版本条目必须额外声明版本级 `storage_type`、`storage_protocol_version` 和对象形态 `transport`；包内 Manifest 必须声明 `config_schema`（指向包内配置 JSON Schema 的相对路径，不写入登记文件，规范见[插件开发与调试指南](../../docs/lumichera-plugin-development-debugging-guide.md#sec-app-a-2-3)）：
 
 ```yaml
 plugin_id: example-s3-storage
@@ -145,5 +145,6 @@ revocation_releases:
   - "rev-2026-001"
 ```
 
+- CI 在 PR 阶段校验：`reason` 非空；`scope: plugin` 不填 `version_range` / `sha256`，`version` 只填 `version_range`，`sha256` 必填 64 位小写十六进制（`version_range` 可选）；`version_range` 为逗号分隔的严格 SemVer 比较子句；规则 ID 在全部登记文件中唯一。
 - 撤销只通过 Registry PR 新增、由签名发布流程交付；普通目录刷新或规则缺项不解除已生效撤销。
-- 误判解除必须把对应规则 ID 写入登记文件顶层的 `revocation_releases` 列表（同时从 `revocations` 移出该规则），并在同一 PR 中递增 `registry/revision.yaml` 的 `revocations_revision` 后发布；不能直接删行了事（规则条目内部不再使用 `lifts` 字段）。
+- 误判解除必须把对应规则 ID 写入登记文件顶层的 `revocation_releases` 列表（同时从 `revocations` 移出该规则），并在同一 PR 中递增 `registry/revision.yaml` 的 `revocations_revision` 后发布；不能直接删行了事（`check_revision.py` 会拒绝；规则条目内部不再使用 `lifts` 字段）。

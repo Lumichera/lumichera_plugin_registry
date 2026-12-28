@@ -12,6 +12,18 @@
 | 批准上架 | 审阅候选 PR、验包结果与日志；仅当日志显示 GitHub 附件身份核对已实际执行并通过（登记的 `asset_id`/`download_url` 与真实 Release 附件一致）时才可批准合并；出现降级/未执行警告时不得批准。 | 定时/手动发现 Release（跳过草稿）、下载校验、记录 commit SHA、Release ID、Asset ID 和实际 SHA-256，创建或更新候选 PR（`discover.yml`，限权 GitHub App 令牌）。 |
 | 签名与交付 | 按配置批准受保护的签名发布（环境 `signing`）。 | 只读已合并记录，复核附件与批准身份/摘要一致，生成目录、撤销清单和面板产物，TUF 签名后部署到 Pages，最后从线上验签探测（`sign-publish.yml`）。 |
 
+## 仓库安全配置
+
+以下设置在 GitHub 上完成，仓库文件无法代替；需要仓库管理员操作。
+
+| 项目 | 要求 |
+| --- | --- |
+| `main` 规则集 | 将 `validate`（`validate.yml`）设为必需检查；评估是否保留管理员随时绕过权限。 |
+| 环境 `signing` | 必需审批人，部署分支仅限 `main`。Secrets：targets、snapshot、timestamp 的密钥与口令。 |
+| 环境 `online-keys` | 不设审批，部署分支仅限 `main`。Secrets：snapshot、timestamp 的密钥与口令，`REGISTRY_APP_ID`、`REGISTRY_APP_PRIVATE_KEY`。 |
+
+一个作业只能绑定一个环境，因此 snapshot/timestamp 密钥需在两个环境各存一份。迁移顺序：先在两个环境中写入 Secrets 并限定分支，再从 `main` 手动运行 `Renew online roles`、`Discover releases` 确认正常（未到续签阈值的 `Renew` 不会读取签名密钥，需在实际续签成功后再确认），最后删除仓库级 Secrets。
+
 ## 撤销
 
 - 有问题的版本通过 Registry PR 新增撤销规则（格式见 [registry/plugins/README.md](../registry/plugins/README.md#撤销规则格式)），由签名发布流程交付给服务端。
