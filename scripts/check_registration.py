@@ -23,8 +23,9 @@
   且不得声明 Storage 专属字段。
 - 同一插件同一版本同一 (os, arch) 的宿主闭区间不得交叠（含端点）。
 - 同一版本只批准一组固定制品：同版本重复出现且制品不一致 -> 失败。
-- 撤销规则按控制仓库的约束校验（scope 与字段组合、version_range 语法、
-  公开原因）；规则 ID 跨全部登记文件唯一，且不得同时出现在解除列表。
+- 撤销规则按宿主的解析约束校验（允许字段、scope 与字段组合、
+  version_range 语法、公开原因）；规则 ID 跨全部登记文件唯一，且不得同时
+  出现在解除列表。
 - --no-repack：与 main 分支已登记的同一版本比对，任一身份/制品/Storage
   元数据字段变化 -> 失败（拒绝覆盖；修正附件必须发新版本）。
 
@@ -221,6 +222,11 @@ def check_file(path):
         if not isinstance(revocations, list):
             ok = fail(f"{path}: revocations 必须是列表") and ok
         else:
+            if revocations and not rules.is_host_plugin_id(plugin_id):
+                ok = fail(
+                    f"{path}: plugin_id {plugin_id!r} 不被宿主接受，撤销规则会导致整份清单被拒绝"
+                    "（仅允许 1–128 位字母、数字、'_'、'-'、'.'，且不含 '..'）"
+                ) and ok
             for rule in revocations:
                 if not isinstance(rule, dict):
                     ok = fail(f"{path}: revocations 条目必须是映射") and ok

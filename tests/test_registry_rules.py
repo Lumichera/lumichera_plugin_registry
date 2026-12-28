@@ -1173,9 +1173,12 @@ class RevisionCheckTests(unittest.TestCase):
             reg["revocations"] = [
                 {"id": "rev-1", "scope": "plugin", "reason": "demo"}
             ]
+            reg["revocation_releases"] = ["rev-0"]
+            other = _external_registration(plugin_id="other-ext")
 
             def write(cat, rev):
                 _write_yaml(plugins, "demo-ext.yaml", reg)
+                _write_yaml(plugins, "other-ext.yaml", other)
                 _write_yaml(plugins.parent, "revision.yaml", {
                     "catalog_revision": cat, "revocations_revision": rev})
 
@@ -1189,7 +1192,7 @@ class RevisionCheckTests(unittest.TestCase):
             git("init", "-q")
             git("add", "-A")
             git("commit", "-q", "-m", "base")
-            mutate(reg)
+            mutate(reg, other)
             write(catalog, revocations)
             return subprocess.run(
                 [sys.executable, str(SCRIPTS_DIR / "check_revision.py"),
@@ -1199,22 +1202,46 @@ class RevisionCheckTests(unittest.TestCase):
     def test_display_metadata_requires_catalog_bump(self):
         for key in ("description", "author", "homepage"):
             with self.subTest(key=key):
-                def change(reg, key=key):
+                def change(reg, _other, key=key):
                     reg[key] = "https://example.invalid/changed"
 
                 self.assertEqual(self._run_check(change), 1)
                 self.assertEqual(self._run_check(change, catalog=2), 0)
 
     def test_removed_revocation_rule_must_be_released(self):
-        def drop(reg):
+        def drop(reg, _other):
             reg["revocations"] = []
 
-        def release(reg):
+        def release(reg, _other):
             reg["revocations"] = []
-            reg["revocation_releases"] = ["rev-1"]
+            reg["revocation_releases"].append("rev-1")
 
         self.assertEqual(self._run_check(drop, revocations=2), 1)
         self.assertEqual(self._run_check(release, revocations=2), 0)
+
+    def test_published_rules_and_releases_are_immutable(self):
+        def edit(reg, _other):
+            reg["revocations"][0]["reason"] = "typo fixed"
+
+        def move(reg, other):
+            other["revocations"] = reg.pop("revocations")
+
+        def reactivate(reg, _other):
+            reg["revocations"].append(
+                {"id": "rev-0", "scope": "plugin", "reason": "again"})
+            reg["revocation_releases"] = []
+
+        def forget_release(reg, _other):
+            reg["revocation_releases"] = []
+
+        def replace(reg, _other):
+            reg["revocations"][0].update(id="rev-2", reason="typo fixed")
+            reg["revocation_releases"].append("rev-1")
+
+        for change in (edit, move, reactivate, forget_release):
+            with self.subTest(change=change.__name__):
+                self.assertEqual(self._run_check(change, revocations=2), 1)
+        self.assertEqual(self._run_check(replace, revocations=2), 0)
 
 
 class RevocationRuleTests(unittest.TestCase):
@@ -1225,22 +1252,51 @@ class RevocationRuleTests(unittest.TestCase):
             with contextlib.redirect_stderr(io.StringIO()):
                 return check_registration.check_file(_write_yaml(td, "r.yaml", reg))
 
-    def test_rule_fields_match_control_constraints(self):
-        base = {"id": "rev-1", "scope": "version", "reason": "demo",
-                "version_range": ">=1.0.0, <1.0.3"}
-        self.assertTrue(self._check(base))
-        self.assertTrue(self._check(dict(base, version_range="1.0.0-rc.1")))
+    def test_rule_fields_match_host_constraints(self):
+        version = {"id": "rev-1", "scope": "version", "reason": "demo",
+                   "version_range": ">=1.0.0,<1.0.3"}
+        plugin = {"id": "rev-1", "scope": "plugin", "reason": "demo"}
+        digest = {"id": "rev-1", "scope": "sha256", "reason": "demo",
+                  "sha256": "a" * 64}
+        for good in (version, plugin, digest,
+                     dict(version, version_range="1.0.0-rc.1"),
+                     dict(digest, version_range="==1.0.0")):
+            with self.subTest(good=good):
+                self.assertTrue(self._check(good))
         for bad in (
-            {"version_range": "not a range"},
-            {"version_range": ">=v1.0.0"},
-            {"version_range": ">=1.0.0,"},
-            {"reason": " "},
-            {"id": " rev-1"},
-            {"sha256": "a" * 64},
-            {"scope": "plugin"},
+            dict(version, version_range=">=1.0.0, <1.0.3"),
+            dict(version, version_range=">= 1.0.0"),
+            dict(version, version_range="1.0.0\n"),
+            dict(version, version_range="not-a-range"),
+            dict(version, version_range=">=v1.0.0"),
+            dict(version, version_range=">=1.0.0,"),
+            dict(version, version_range="99999999999999999999.0.0"),
+            dict(version, sha256=""),
+            dict(version, sha256=None),
+            dict(version, note="n"),
+            dict(version, plugin_id="other-ext"),
+            dict(version, reason=" "),
+            dict(version, id=" rev-1"),
+            dict(plugin, version_range=""),
+            dict(plugin, sha256=""),
+            dict(digest, version_range=""),
+            dict(digest, version_range=None),
+            dict(digest, sha256="A" * 64),
         ):
             with self.subTest(bad=bad):
-                self.assertFalse(self._check(dict(base, **bad)))
+                self.assertFalse(self._check(bad))
+
+    def test_rules_require_host_compatible_plugin_id(self):
+        rule = {"id": "rev-1", "scope": "plugin", "reason": "demo"}
+        for plugin_id in ("demo ext", "demo..ext", "x" * 129):
+            with self.subTest(plugin_id=plugin_id):
+                self.assertFalse(rules.is_host_plugin_id(plugin_id))
+        reg = _external_registration(plugin_id="demo..ext")
+        reg["revocations"] = [rule]
+        with tempfile.TemporaryDirectory() as td:
+            with contextlib.redirect_stderr(io.StringIO()):
+                self.assertFalse(
+                    check_registration.check_file(_write_yaml(td, "r.yaml", reg)))
 
     def test_rule_ids_are_unique_across_files(self):
         rule = {"id": "rev-1", "scope": "plugin", "reason": "demo"}
@@ -1296,9 +1352,19 @@ class DiscoverHardeningTests(unittest.TestCase):
                   "REPACK-ALERT demo 1.1.0: c"]
         with mock.patch.object(discover, "run", fake_run), \
                 contextlib.redirect_stdout(io.StringIO()):
-            discover.open_repack_alerts(alerts, cwd=REPO_ROOT)
+            discover.open_repack_alerts(
+                alerts, cwd=REPO_ROOT, app_slug="registry-app")
+        listed = calls[0]
+        self.assertEqual(listed[listed.index("--app") + 1], "registry-app")
         created = [c[c.index("--title") + 1] for c in calls if c[2] == "create"]
         self.assertEqual(created, ["[discover] possible repack: demo 1.1.0"])
+
+        # 不知道 App 身份时不查重，外部用户的同名 issue 不能抑制告警
+        calls.clear()
+        with mock.patch.object(discover, "run", fake_run), \
+                contextlib.redirect_stdout(io.StringIO()):
+            discover.open_repack_alerts(alerts[:1], cwd=REPO_ROOT)
+        self.assertEqual([c[2] for c in calls], ["create"])
 
     def test_ignored_version_is_not_processed(self):
         # 仓库内的清单必须始终可解析

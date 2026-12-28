@@ -22,7 +22,22 @@
 | 环境 `signing` | 必需审批人，部署分支仅限 `main`。Secrets：targets、snapshot、timestamp 的密钥与口令。 |
 | 环境 `online-keys` | 不设审批，部署分支仅限 `main`。Secrets：snapshot、timestamp 的密钥与口令，`REGISTRY_APP_ID`、`REGISTRY_APP_PRIVATE_KEY`。 |
 
-一个作业只能绑定一个环境，因此 snapshot/timestamp 密钥需在两个环境各存一份。迁移顺序：先在两个环境中写入 Secrets 并限定分支，再从 `main` 手动运行 `Renew online roles`、`Discover releases` 确认正常（未到续签阈值的 `Renew` 不会读取签名密钥，需在实际续签成功后再确认），最后删除仓库级 Secrets。
+一个作业只能绑定一个环境，因此 snapshot/timestamp 密钥需在两个环境各存一份。
+
+两点容易造成“看似迁移完成”：
+
+- 工作流引用不存在的环境时，GitHub 会自动创建一个没有任何保护的同名环境，所以应先建好环境并限定分支。
+- 环境中缺少某个 Secret 时，作业会改用仓库级的同名 Secret；删除仓库级 Secrets 前的成功运行不能证明环境配置完整。
+
+迁移顺序：
+
+1. 创建 `online-keys`，将它和 `signing` 的部署分支限定为 `main`。
+2. 确认手头有全部 Secret 的原值（GitHub 不能读回），写入两个环境：
+   - `signing`：`TUF_TARGETS_KEY`、`TUF_TARGETS_PASSPHRASE`、`TUF_SNAPSHOT_KEY`、`TUF_SNAPSHOT_PASSPHRASE`、`TUF_TIMESTAMP_KEY`、`TUF_TIMESTAMP_PASSPHRASE`
+   - `online-keys`：`TUF_SNAPSHOT_KEY`、`TUF_SNAPSHOT_PASSPHRASE`、`TUF_TIMESTAMP_KEY`、`TUF_TIMESTAMP_PASSPHRASE`、`REGISTRY_APP_ID`、`REGISTRY_APP_PRIVATE_KEY`
+3. 用 `gh secret list --env signing` 和 `gh secret list --env online-keys` 逐项核对名称。
+4. 删除仓库级 Secrets 后，立即从 `main` 运行 `Discover releases` 和一次完整的 `Sign and publish`（会发布并批准 `main` 上全部已合并版本，运行前先核对），并确认下一次实际续签成功。
+5. 若有失败，用 `gh secret set <名称> < <原值文件>` 恢复仓库级 Secret。`timestamp` 有效期只有 72 小时，需尽快处理。
 
 ## 撤销
 
@@ -33,6 +48,7 @@
   2. 将该规则 ID 加入登记文件顶层的 `revocation_releases` 列表；
   3. 递增 `registry/revision.yaml` 中的 `revocations_revision`。
   发布后确认生成的 `revocations.json` 中 `releases` 数组已包含该规则 ID。
+- 已发布的规则不得修改，解除记录不得删除或复用：需要调整范围或原因时，新增一条使用新 ID 的规则，并在同一 PR 中按上述步骤解除旧 ID。
 - 普通刷新或规则缺项不解除已生效撤销；恢复重发上一份可用目录时，已生效撤销全部保留。
 
 ### 目录与撤销文件格式
@@ -146,6 +162,8 @@
 ```
 
 #### 三种撤销范围与字段要求
+
+规则只允许下述字段；“省略”指字段不得出现，空值也不行；`version_range` 不得含任何空白。
 
 `rules[].id` 与 `releases[]` 中的 ID 均须为非空、无首尾空白的字符串，各自不得重复，同一个 ID 不能同时出现在两处。每条规则必须包含 `id`、`plugin_id`、`scope` 和面向用户的非空 `reason`。
 

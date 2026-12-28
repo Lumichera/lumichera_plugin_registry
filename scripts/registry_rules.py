@@ -1167,21 +1167,39 @@ def catalog_metadata(data: dict) -> dict:
     return out
 
 
-# 撤销规则以下约束与控制仓库 build-panel 一致，须在 PR 阶段拦截。
+# 撤销规则以宿主（lumichera_service core/app/registry_policy.go）的解析为准：
+# 任何一条规则不合法，宿主都会拒绝整份 revocations.json。
 REVOCATION_SCOPES = ("plugin", "version", "sha256")
+# plugin_id 不在其中：它由登记文件决定，规则内填写会覆盖目录构建写入的值。
+REVOCATION_RULE_KEYS = ("id", "scope", "version_range", "sha256", "reason")
 _RANGE_OPERATORS = (">=", "<=", "==", ">", "<", "=")
+_HOST_INT_MAX = 2**63 - 1  # 宿主用 Go strconv.Atoi 解析版本号数字段
+
+
+def is_host_plugin_id(value) -> bool:
+    """宿主 IsValidAppID 的约束。"""
+    return (
+        isinstance(value, str)
+        and re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", value) is not None
+        and value != "."
+        and ".." not in value
+    )
 
 
 def version_range_problem(expr: str) -> str | None:
-    """逗号分隔的 AND 子句；运算符可省略（精确匹配），版本须为严格 SemVer。"""
-    for part in expr.strip().split(","):
-        clause = part.strip()
+    """逗号分隔的 AND 子句；不得含空白，运算符可省略（精确匹配），版本须为严格 SemVer。"""
+    if any(ch.isspace() for ch in expr):
+        return f"version_range {expr!r} 不得含空白"
+    for clause in expr.split(","):
         for op in _RANGE_OPERATORS:
             if clause.startswith(op):
-                clause = clause[len(op):].strip()
+                clause = clause[len(op):]
                 break
-        if parse_strict_semver(clause) is None:
+        sv = parse_strict_semver(clause)
+        if sv is None:
             return f"version_range {expr!r} 语法无效（示例：'>=1.0.0,<1.0.3'）"
+        if max(sv.major, sv.minor, sv.patch) > _HOST_INT_MAX:
+            return f"version_range {expr!r} 的版本号数值超出宿主可解析范围"
     return None
 
 
@@ -1194,33 +1212,40 @@ def revocation_rule_problems(rule: dict) -> list[str]:
     label = f"撤销规则 {rid!r}"
     if "lifts" in rule:
         problems.append("撤销规则不支持 lifts 字段，请改用顶层 revocation_releases 列表")
+    unknown = sorted(str(k) for k in rule if k not in (*REVOCATION_RULE_KEYS, "lifts"))
+    if unknown:
+        problems.append(
+            f"{label} 含不支持的字段 {', '.join(unknown)}"
+            f"（仅允许 {', '.join(REVOCATION_RULE_KEYS)}）"
+        )
 
-    values = {}
-    for key in ("version_range", "sha256"):
-        val = rule.get(key)
-        if val is not None and not isinstance(val, str):
-            problems.append(f"{label} 的 {key} 必须是字符串")
-            val = None
-        values[key] = val or ""
-    vrange, sha = values["version_range"].strip(), values["sha256"]
-
+    # 宿主按字段是否出现判断：不适用的字段即使为空也必须省略。
     scope = rule.get("scope")
     if scope not in REVOCATION_SCOPES:
         problems.append(f"{label} 的 scope 必须是 plugin / version / sha256")
-    elif scope == "plugin":
-        if vrange or sha:
-            problems.append(f"{label} (scope=plugin) 不得填写 version_range / sha256")
-    elif scope == "version":
-        if not vrange:
-            problems.append(f"{label} (scope=version) 缺少 version_range")
-        if sha:
-            problems.append(f"{label} (scope=version) 不得填写 sha256")
-    elif not SHA256_RE.fullmatch(sha):
-        problems.append(f"{label} (scope=sha256) 的 sha256 不是 64 位小写十六进制")
-    if vrange and scope in ("version", "sha256"):
-        problem = version_range_problem(vrange)
-        if problem:
-            problems.append(f"{label}：{problem}")
+    else:
+        required, allowed = {
+            "plugin": ((), ()),
+            "version": (("version_range",), ("version_range",)),
+            "sha256": (("sha256",), ("sha256", "version_range")),
+        }[scope]
+        for key in ("version_range", "sha256"):
+            if key not in rule:
+                if key in required:
+                    problems.append(f"{label} (scope={scope}) 缺少 {key}")
+                continue
+            val = rule[key]
+            if key not in allowed:
+                problems.append(f"{label} (scope={scope}) 不得出现 {key} 字段（空值也不行）")
+            elif not isinstance(val, str) or not val:
+                problems.append(f"{label} 的 {key} 出现时必须是非空字符串")
+            elif key == "sha256":
+                if not SHA256_RE.fullmatch(val):
+                    problems.append(f"{label} 的 sha256 不是 64 位小写十六进制")
+            else:
+                problem = version_range_problem(val)
+                if problem:
+                    problems.append(f"{label}：{problem}")
 
     reason = rule.get("reason")
     if not isinstance(reason, str) or not reason.strip():

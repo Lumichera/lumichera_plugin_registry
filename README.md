@@ -49,7 +49,7 @@ Lumichera 服务端会使用内置信任根校验本仓库发布的目录和撤�
 **Discover releases** 每天 `02:00` 和 `14:00 UTC` 自动运行，也支持手动触发。
 
 - **权限配置**：将 GitHub App 仅安装到本仓库，授予 `Contents`、`Pull requests`、`Issues` 读写权限，并在环境 `online-keys` 中配置 Secrets `REGISTRY_APP_ID` 和 `REGISTRY_APP_PRIVATE_KEY`（见[仓库安全配置](docs/operations.md#仓库安全配置)）。
-- **发现与告警**：工作流使用 App 令牌推送分支并创建候选 PR（从而自动触发 CI 校验）；若检测到同版本换包，会拒绝覆盖并自动提 Issue 告警（同一插件版本已有未关闭告警时不重复创建）；重复检测到同一插件包时复用已有候选记录。关闭候选 PR 后如不希望再次创建，把该版本加入[忽略清单](registry/discover-ignore.yaml)。未配置 App 令牌时仅执行只读检查。[发现工作流](.github/workflows/discover.yml)
+- **发现与告警**：工作流使用 App 令牌推送分支并创建候选 PR（从而自动触发 CI 校验）；若检测到同版本换包，会拒绝覆盖并自动提 Issue 告警（本仓库的 App 已为同一插件版本开过未关闭告警时不重复创建）；重复检测到同一插件包时复用已有候选记录。关闭候选 PR 后如不希望再次创建，把该版本加入[忽略清单](registry/discover-ignore.yaml)。未配置 App 令牌时仅执行只读检查。[发现工作流](.github/workflows/discover.yml)
 - **状态回写**：签名发布也复用这组 App 配置（申请 `Contents` 和 `Pull requests` 权限）创建 `approved` 状态回写 PR。未配置 App 时会退回使用默认 `GITHUB_TOKEN`（需仓库允许 Actions 创建 PR），该令牌创建的 PR 不会自动触发检查，维护者需在 PR 页面手动点击 **Approve workflows to run**。[签名发布工作流](.github/workflows/sign-publish.yml) · [GitHub 令牌触发规则](https://docs.github.com/en/actions/concepts/security/github_token#when-github_token-triggers-workflow-runs)
 
 ## 发布文件与修订号
@@ -64,7 +64,7 @@ Lumichera 服务端会使用内置信任根校验本仓库发布的目录和撤�
 
 - **修订号规则**：手动修改登记文件时，须在同一 PR 中更新对应修订号——改动目录内容递增 `catalog_revision`，改动撤销规则或解除列表递增 `revocations_revision`。两者独立递增，仅回写 `approved` 状态的 PR 不改修订号。[修订配置](registry/revision.yaml) · [PR 修订校验脚本](scripts/check_revision.py)
 - **发布比对**：发布前 `check-publish` 会与线上已验签的文件比对。只要 `catalog.json` 或 `revocations.json` 内容有任意变化，对应修订号必须严格递增；内容完全不变、仅重新签名时可沿用原修订号。[TUF 发布与验签脚本](scripts/tuf_publish.py)
-- **撤销与恢复**：撤销问题版本时，通过登记 PR 新增撤销规则并经签名发布生效。解除撤销时，在同一 PR 中移出原规则、在 `revocation_releases` 中填写原规则 ID，并递增 `revocations_revision`。重新发布目录时会保留所有仍在生效的撤销规则。[撤销规则格式](registry/plugins/README.md#撤销规则格式)
+- **撤销与恢复**：撤销问题版本时，通过登记 PR 新增撤销规则并经签名发布生效。解除撤销时，在同一 PR 中移出原规则、在 `revocation_releases` 中填写原规则 ID，并递增 `revocations_revision`。已发布的规则不可修改，需要调整时新增新 ID 的规则并解除旧 ID。重新发布目录时会保留所有仍在生效的撤销规则。[撤销规则格式](registry/plugins/README.md#撤销规则格式)
 
 ## 续签与验收
 

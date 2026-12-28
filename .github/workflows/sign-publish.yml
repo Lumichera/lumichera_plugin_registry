@@ -188,6 +188,11 @@ jobs:
           tuf timestamp --expires=3
           tuf commit
 
+      # 签名后立即删除私钥，后续步骤（含第三方 Action）不需要它们。
+      - name: Remove signing keys
+        if: inputs.persist_approved_only != true
+        run: rm -rf "$TUF_REPO/keys"
+
       - name: Check monotonic TUF versions, revisions and panel batch
         if: inputs.persist_approved_only != true
         env:
@@ -258,10 +263,11 @@ jobs:
 
       - name: Upload Pages artifact
         if: inputs.persist_approved_only != true
-        uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3.0.1
+        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
           name: github-pages-${{ github.run_attempt }}
           path: dist
+          include-hidden-files: true # .nojekyll
 
   deploy:
     needs: sign-publish

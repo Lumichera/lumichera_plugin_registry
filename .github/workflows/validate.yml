@@ -57,6 +57,11 @@ jobs:
       - name: Check registration files
         run: python3 scripts/check_registration.py registry/plugins/*.yaml
 
+      - name: Check discover ignore list
+        run: |
+          # 该文件格式错误会让 Discover releases 对所有插件停止运行。
+          python3 -c 'import sys; sys.path.insert(0, "scripts"); import discover; discover.load_ignored_versions(discover.Path(discover.IGNORE_FILE))'
+
       - name: No same-version repack on main
         run: |
           # 同一版本在 main 上已存在且任何身份/制品字段变化 -> 失败（拒绝覆盖）

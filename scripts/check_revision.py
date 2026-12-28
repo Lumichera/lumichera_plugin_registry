@@ -15,8 +15,9 @@
   不要求递增 catalog_revision；
 - 任一插件的撤销视图（revocations / revocation_releases）发生变化时，
   revocations_revision 必须严格递增；
-- 基线中的撤销规则 ID 不得直接删除：移出 revocations 的 ID 必须列入
-  revocation_releases。
+- 基线中的撤销规则不得修改（含所属 plugin_id）或直接删除：移出
+  revocations 的 ID 必须列入 revocation_releases；
+- 基线中的 revocation_releases 条目必须保留。
 """
 import argparse
 import glob
@@ -210,13 +211,30 @@ def main(argv):
         print(f"FAIL: 基线修订文件解析失败：{e}", file=sys.stderr)
         return 1
 
+    # 宿主缓存已见过的规则与解除记录：同 ID 内容变化或复用已解除的 ID，
+    # 都会使其拒绝整份撤销清单。
     failures = []
+    base_rules, base_releases = base_rev_view
     cur_rules, cur_releases = cur_rev_view
-    kept_ids = {str(r.get("id")) for r in cur_rules} | {str(r) for r in cur_releases}
-    for rid in sorted({str(r.get("id")) for r in base_rev_view[0]} - kept_ids):
+    cur_by_id = {str(r.get("id")): r for r in cur_rules}
+    released = {str(r) for r in cur_releases}
+    for rule in base_rules:
+        rid = str(rule.get("id"))
+        if rid in cur_by_id:
+            if cur_by_id[rid] != rule:
+                failures.append(
+                    f"撤销规则 {rid!r} 的内容（含所属 plugin_id）相对 {args.base_ref} "
+                    "已变更；需要修改时请新增一条新 ID 的规则并解除旧 ID"
+                )
+        elif rid not in released:
+            failures.append(
+                f"撤销规则 {rid!r} 相对 {args.base_ref} 已被删除；解除撤销必须将其 ID "
+                "列入 revocation_releases"
+            )
+    for rid in sorted({str(r) for r in base_releases} - released):
         failures.append(
-            f"撤销规则 {rid!r} 相对 {args.base_ref} 已被删除；解除撤销必须将其 ID "
-            "列入 revocation_releases"
+            f"解除记录 {rid!r} 相对 {args.base_ref} 已被删除；"
+            "revocation_releases 中的历史 ID 必须保留且不得复用"
         )
     if cur_cat_rev < base_cat_rev:
         failures.append(

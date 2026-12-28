@@ -131,20 +131,54 @@ revocations: []
 
 ## 撤销规则格式
 
+按 `scope` 选用对应写法，不适用的字段**整行省略**（留空也会被拒绝）。
+
+撤销某插件的全部版本：
+
 ```yaml
 revocations:
-  - id: "rev-2026-001"           # 规则 ID，唯一；解除时由顶层 revocation_releases 显式引用
-    scope: version               # plugin = 全部版本 | version = 版本范围 | sha256 = 指定制品
-    version_range: ">=1.0.0,<1.0.3"   # scope=version 时填写
-    sha256: "…"                  # scope=sha256 时填写（按插件 ID + SHA-256 匹配）
-    reason: "…"                  # 公开原因
-
-# 解除已生效撤销规则时，从 revocations 移出并显式列入顶层 revocation_releases
-# （build_catalog.py 会将其写入 revocations.json 的 releases 数组）：
-revocation_releases:
-  - "rev-2026-001"
+  - id: "rev-2026-001"
+    scope: plugin
+    reason: "公开撤销原因"
 ```
 
-- CI 在 PR 阶段校验：`reason` 非空；`scope: plugin` 不填 `version_range` / `sha256`，`version` 只填 `version_range`，`sha256` 必填 64 位小写十六进制（`version_range` 可选）；`version_range` 为逗号分隔的严格 SemVer 比较子句；规则 ID 在全部登记文件中唯一。
+撤销版本范围：
+
+```yaml
+revocations:
+  - id: "rev-2026-002"
+    scope: version
+    version_range: ">=1.0.0,<1.0.3"   # 不得含任何空白
+    reason: "公开撤销原因"
+```
+
+撤销指定制品（按插件 ID + SHA-256 匹配；`version_range` 可选，填写时须非空）：
+
+```yaml
+revocations:
+  - id: "rev-2026-003"
+    scope: sha256
+    sha256: "<64 位小写十六进制>"
+    reason: "公开撤销原因"
+```
+
+解除或修改已生效规则时，从 `revocations` 移出原规则，并把原 ID 加入顶层 `revocation_releases`（`build_catalog.py` 会将其写入 `revocations.json` 的 `releases` 数组）：
+
+```yaml
+revocation_releases:
+  - "rev-2026-002"
+```
+
+字段要求与宿主的解析一致。任何一条规则不合法，宿主都会拒绝整份 `revocations.json` 并中止刷新：
+
+- 仅允许 `id`、`scope`、`version_range`、`sha256`、`reason`；`plugin_id` 取自登记文件，不在规则内填写。带撤销规则的登记，其 `plugin_id` 仅限 1–128 位字母、数字、`_`、`-`、`.`，且不含 `..`。
+- `id` 非空、无首尾空白，在全部登记文件中唯一；`reason` 非空。
+- `version_range` 为逗号分隔的严格 SemVer 比较子句（运算符 `>=`、`<=`、`>`、`<`、`==`、`=`，省略表示精确匹配），不得含空白，版本号数字段不得超过 $2^{63}-1$。
+
+已发布的规则只增不改（`check_revision.py` 强制）：
+
 - 撤销只通过 Registry PR 新增、由签名发布流程交付；普通目录刷新或规则缺项不解除已生效撤销。
-- 误判解除必须把对应规则 ID 写入登记文件顶层的 `revocation_releases` 列表（同时从 `revocations` 移出该规则），并在同一 PR 中递增 `registry/revision.yaml` 的 `revocations_revision` 后发布；不能直接删行了事（`check_revision.py` 会拒绝；规则条目内部不再使用 `lifts` 字段）。
+- 同一 ID 的规则内容（含所属插件）不得修改。扩大范围或更正原因时，新增一条使用新 ID 的规则，并在同一 PR 中解除旧 ID。
+- `revocation_releases` 中的历史 ID 必须保留，且不得用于新规则。
+- 解除撤销不能直接删行，须按上文列入 `revocation_releases`。
+- 上述改动都须在同一 PR 中递增 `registry/revision.yaml` 的 `revocations_revision`。

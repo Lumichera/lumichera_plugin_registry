@@ -683,17 +683,24 @@ def load_ignored_versions(path: Path) -> set[tuple[str, str]]:
     return {(e["plugin_id"], e["version"]) for e in entries}
 
 
-def open_repack_alerts(alerts: list[str], *, cwd: Path) -> None:
-    """按插件版本开换包告警 issue；同名未关闭 issue 存在时不重复创建。"""
-    listed = run(["gh", "issue", "list", "--state", "open", "--limit", "1000",
-                  "--json", "title", "--jq", ".[].title"], cwd=cwd, check=False)
-    titles = set()
-    if listed.returncode == 0:
-        titles = set(listed.stdout.splitlines())
-    else:
-        # 查重失败时仍然开告警：宁可重复也不漏报。
-        print(f"WARN cannot list open issues: {listed.stderr.strip()}",
-              file=sys.stderr)
+def open_repack_alerts(alerts: list[str], *, cwd: Path,
+                       app_slug: str | None = None) -> None:
+    """按插件版本开换包告警 issue；本 App 创建的同名未关闭 issue 存在时不重复创建。
+
+    公开仓库任何人都能开同名 issue，因此只认 ``app_slug`` 创建的；未提供时
+    不查重。
+    """
+    titles: set[str] = set()
+    if app_slug:
+        listed = run(["gh", "issue", "list", "--app", app_slug, "--state", "open",
+                      "--limit", "1000", "--json", "title", "--jq", ".[].title"],
+                     cwd=cwd, check=False)
+        if listed.returncode == 0:
+            titles = set(listed.stdout.splitlines())
+        else:
+            # 查重失败时仍然开告警：宁可重复也不漏报。
+            print(f"WARN cannot list open issues: {listed.stderr.strip()}",
+                  file=sys.stderr)
     for alert in alerts:
         _, plugin_id, version = alert.split()[:3]
         title = f"[discover] possible repack: {plugin_id} {version.rstrip(':')}"
@@ -1277,6 +1284,8 @@ def main(argv: list[str] | None = None) -> int:
                         help="branch prefix for candidate PRs")
     parser.add_argument("--alert-issues", action="store_true",
                         help="open an issue for repack alerts (default: only report)")
+    parser.add_argument("--alert-app", default=None,
+                        help="GitHub App slug whose open issues suppress duplicate alerts")
     args = parser.parse_args(argv)
     if args.write and args.dry_run:
         parser.error("--write and --dry-run are mutually exclusive")
@@ -1311,7 +1320,7 @@ def main(argv: list[str] | None = None) -> int:
     if repack_alerts:
         print("\n".join(repack_alerts), file=sys.stderr)
         if args.alert_issues and args.write:
-            open_repack_alerts(repack_alerts, cwd=root)
+            open_repack_alerts(repack_alerts, cwd=root, app_slug=args.alert_app)
     print(f"discover done: {len(notes)} note(s), "
           f"{len(repack_alerts)} repack alert(s), {len(errors)} error(s)")
     return 1 if (repack_alerts or errors) else 0

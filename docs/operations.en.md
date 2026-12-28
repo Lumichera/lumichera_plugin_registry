@@ -22,7 +22,22 @@ These settings live on GitHub and cannot be expressed in repository files; a rep
 | Environment `signing` | Required reviewers; deployment branches limited to `main`. Secrets: keys and passphrases for targets, snapshot, and timestamp. |
 | Environment `online-keys` | No approval; deployment branches limited to `main`. Secrets: keys and passphrases for snapshot and timestamp, `REGISTRY_APP_ID`, `REGISTRY_APP_PRIVATE_KEY`. |
 
-A job can bind only one environment, so the snapshot/timestamp keys are stored in both. Migration order: add the secrets to both environments and restrict the branch, run `Renew online roles` and `Discover releases` manually from `main` (a `Renew` run below the renewal threshold does not read the signing keys, so wait for a real renewal to succeed), then delete the repository-level secrets.
+A job can bind only one environment, so the snapshot/timestamp keys are stored in both.
+
+Two behaviors can make an incomplete migration look finished:
+
+- When a workflow references a missing environment, GitHub creates it with no protection, so create the environments and restrict the branch first.
+- When an environment lacks a secret, the job falls back to the repository secret of the same name; successful runs before you delete the repository secrets do not prove the environments are complete.
+
+Migration order:
+
+1. Create `online-keys`, and limit the deployment branches of it and `signing` to `main`.
+2. Make sure you hold the original value of every secret (GitHub cannot read them back), then add them to both environments:
+   - `signing`: `TUF_TARGETS_KEY`, `TUF_TARGETS_PASSPHRASE`, `TUF_SNAPSHOT_KEY`, `TUF_SNAPSHOT_PASSPHRASE`, `TUF_TIMESTAMP_KEY`, `TUF_TIMESTAMP_PASSPHRASE`
+   - `online-keys`: `TUF_SNAPSHOT_KEY`, `TUF_SNAPSHOT_PASSPHRASE`, `TUF_TIMESTAMP_KEY`, `TUF_TIMESTAMP_PASSPHRASE`, `REGISTRY_APP_ID`, `REGISTRY_APP_PRIVATE_KEY`
+3. Check the names one by one with `gh secret list --env signing` and `gh secret list --env online-keys`.
+4. Delete the repository secrets, then immediately run `Discover releases` and a full `Sign and publish` from `main` (it publishes and approves every merged version on `main`, so check them first), and confirm the next real renewal succeeds.
+5. If anything fails, restore the repository secret with `gh secret set <name> < <value-file>`. `timestamp` is valid for only 72 hours, so act quickly.
 
 ## Revocation
 
@@ -33,6 +48,7 @@ A job can bind only one environment, so the snapshot/timestamp keys are stored i
   2. Add that rule ID to the top-level `revocation_releases` list in the registration file;
   3. Increment `revocations_revision` in `registry/revision.yaml`.
   After publishing, verify that the `releases` array in the generated `revocations.json` includes that rule ID.
+- Published rules must not be edited, and release records must not be removed or reused: to change a range or reason, add a rule with a new ID and lift the old ID with the steps above in the same PR.
 - Routine refreshes or omitted rules do not lift active revocations; when restoring and republishing the previous working catalog, all active revocations are retained.
 
 ### Catalog and Revocation File Formats
@@ -146,6 +162,8 @@ Key requirements:
 ```
 
 #### Three Revocation Scopes and Field Requirements
+
+Rules allow only the fields below; “omit” means the field must not appear at all, even empty; `version_range` must contain no whitespace.
 
 All IDs in `rules[].id` and `releases[]` must be non-empty strings without leading or trailing whitespace, unique within their own list, and the same ID must not appear in both lists. Every rule must include `id`, `plugin_id`, `scope`, and a non-empty user-facing `reason`.
 

@@ -81,11 +81,12 @@ jobs:
         if: steps.app-token.outputs.token != ''
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           gh auth setup-git
-          python3 scripts/discover.py --write --alert-issues
+          python3 scripts/discover.py --write --alert-issues --alert-app "$APP_SLUG"
 
       - name: Discover new releases (read-only, no App token configured)
         if: steps.app-token.outputs.token == ''
