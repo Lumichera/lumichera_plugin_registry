@@ -12,7 +12,7 @@ This guide covers all plugin forms currently supported by Lumichera, taking you 
 
 - **Only want to develop a storage plugin (any language; code examples below use Go)**: Read [Chapters 1–3](#sec-1); consult [Appendix A](#sec-appendix-a) when you need the full protocol contract, cross-language implementation requirements, config schema, or OAuth writeback details.
 - **Developing or debugging the FFmpeg media processing plugin (`lumichera_media_ffmpeg`)**: Read [Chapters 1–3](#sec-1) for the common managed plugin rules, then see [Appendix B](#sec-appendix-b) for manifest, build, local integration, and troubleshooting steps.
-- **Only want to develop or integrate an external AI / Geo HTTP service**: Read [Chapters 1, 2, 4, 5, and 7](#sec-1); Appendix A can be skipped.
+- **Developing or integrating an external AI / Geo HTTP service**: Read [Chapters 1, 2, 4, 5, and 7](#sec-1); same-host GPU AI plugins should also read [Appendix C](#sec-appendix-c).
 - **Preparing to package and publish a plugin to the official catalog**: Read [Chapter 2](#sec-2), [Chapter 6](#sec-6), and [Chapter 8 (Release Acceptance)](#sec-8-sub5); for ops approval, revocation, and signed publishing, see the [Official Catalog Daily Operations Manual](./operations.en.md).
 
 ### Plain-Language Glossary
@@ -106,6 +106,10 @@ This guide covers all plugin forms currently supported by Lumichera, taking you 
   - [B.8 GPU Scheduling and Concurrency Configuration](#sec-app-b-8)
   - [B.9 Publishing Status](#sec-app-b-9)
   - [B.10 Common Troubleshooting](#sec-app-b-10)
+- [Appendix C: External AI Plugin GPU Scheduling and Acceptance](#sec-appendix-c)
+  - [C.1 Integration Boundary and Startup Arguments](#sec-app-c-1)
+  - [C.2 Lease Lifecycle and Device Binding](#sec-app-c-2)
+  - [C.3 Rollout, Acceptance, and Troubleshooting](#sec-app-c-3)
 
 <a id="sec-1"></a>
 ## 1. Plugin Forms Overview
@@ -201,7 +205,7 @@ The plugin root directory contains:
   expand/
     <manifest.id>/                 # Plugin package dir; folder name must exactly match id in manifest.json
       manifest.json                # Plugin manifest
-      config.schema.json           # Optional config schema for managed plugins (UTF-8 LF)
+      config.schema.json           # Required config schema for Storage plugins (UTF-8 LF)
       ...executables or static assets...
     icon/                          # Plugin icons stored centrally by the host
   data/
@@ -331,7 +335,7 @@ Key validations:
 - `mode` must be `managed`; declaring `external` returns `ErrStorageModeUnsupported`.
 - `storage_protocol_version` must equal `"1"`.
 - `storage_type` normalizes to exactly one type matching `^[a-z][a-z0-9_-]{0,63}$`; `local` is forbidden.
-- `config_schema` (optional, strongly recommended): relative path inside the package (e.g., `"config.schema.json"`) pointing to a JSON Schema describing user configuration fields (≤ 32 KiB, ≤ 64 fields, ≤ 16 groups, UTF-8 without BOM with LF line endings, no trailing content, duplicate keys, `NaN`/`Infinity`, or unknown top-level fields). Path traversal and symlinks are forbidden. Any `mode == "managed"` plugin type may declare it (only `external` plugins may not). Manifest parsing only recommends listing it in `runtime.required_files`, but **development and release acceptance require** listing it in `runtime.required_files` and keeping it byte-for-byte SHA-256 identical to the embedded bytes in the binary. The host validates both schema legality and raw-byte SHA-256 during install, local scan, and startup. See [Appendix A §2.3](#sec-app-a-2-3) for field, type, and location-role rules.
+- `config_schema` (required): relative path inside the package (e.g., `"config.schema.json"`) pointing to a JSON Schema describing user configuration fields (≤ 32 KiB, ≤ 64 fields, ≤ 16 groups, UTF-8 without BOM with LF line endings, no trailing content, duplicate keys, `NaN`/`Infinity`, or unknown top-level fields). Path traversal and symlinks are forbidden. Storage manifests must declare it (missing returns `ErrConfigSchemaRequired`); `external` plugins may not. Once declared, it must be listed in `runtime.required_files` and be byte-for-byte SHA-256 identical to the embedded bytes in the binary. The host validates both schema legality and raw-byte SHA-256 during install, local scan, and startup. See [Appendix A §2.3](#sec-app-a-2-3) for field, type, and location-role rules.
 - `transport` must be `grpc/1/mtls`.
 - `compatibility.min_service_version` must be valid SemVer `>= 1.5.0`; missing or lower returns `ErrManagedMinVersionRequired`.
 - `health.path` must be omitted (setting `health.path` on a managed `Storage` plugin declaring `transport` returns `ErrLegacyManagedArg`; do not even set an empty string).
@@ -389,7 +393,7 @@ func buildInstance(req storage.InstanceInitRequest) (storage.PluginBuiltInstance
 
 `ManagedPluginConfig` has no `HealthPath` field; process health is reported through standard gRPC `grpc.health.v1.Health`.
 
-When `config_schema` is declared in `manifest.json`, the runner in the example receives bytes identical to the packaged `config.schema.json` via `ManagedPluginConfig.ConfigSchemaRaw`. `RunManagedPlugin` validates the schema and reports its digest in `GetCapabilities` for host verification. See [Appendix A §2.3](#sec-app-a-2-3) for configuration requirements.
+A Storage plugin's `manifest.json` must declare `config_schema`, and the runner in the example receives bytes identical to the packaged `config.schema.json` via `ManagedPluginConfig.ConfigSchemaRaw`. `RunManagedPlugin` validates the schema and reports its digest in `GetCapabilities` for host verification. See [Appendix A §2.3](#sec-app-a-2-3) for configuration requirements.
 
 `Builders` selects a constructor by `driver_type`. `GRPCPluginServer` automatically performs type assertions on the built instance to detect these optional capability interfaces:
 
@@ -597,6 +601,12 @@ Using the two Python reference services in this repo as examples, startup script
 | `--plugin-version` / `LUMICHERA_PLUGIN_VERSION` | Version string, default `1.0.0` |
 | `--icon` / `LUMICHERA_PLUGIN_ICON` | Icon file path; uses built-in SVG when omitted |
 | `--allow-insecure-no-auth` | Allowed only for local debugging when `--service-url` is not configured |
+| `--gpu-ipc-endpoint` / `LUMICHERA_GPU_IPC_ENDPOINT` | Protected host GPU IPC endpoint on the same machine; must match the host configuration |
+| `--require-gpu-scheduler` | Require GPU use through the host scheduler; when not in CPU mode and the IPC endpoint is missing, refuse to use the GPU |
+| `LUMICHERA_GPU_SCHEDULER_MODE` / `LUMICHERA_GPU_REQUIRE_SCHEDULER` | Set to `enforce` or `1` respectively to enable the above requirements |
+| `--device-mode` / `LUMICHERA_AI_DEVICE_MODE` | `auto`, `gpu`, or `cpu`; set `cpu` explicitly for CPU-only deployments |
+
+GPU IPC integration and rollout requirements are in [Appendix C](#sec-appendix-c).
 
 Any launch method works as long as the auth token, host URL, plugin reachable URL (and optional model directory) are passed. Below are **cross-platform direct CLI examples (Linux / macOS / Windows)** (substitute `python3` if needed):
 
@@ -734,7 +744,7 @@ Registration / unregistration notes:
 ```
 
 - Re-registering an existing ID updates metadata, URL, or runtime state. For `local` or `store` plugins, the host verifies that `type` and `protocol_version` match the original manifest, rejecting mismatches with `ErrIdentityMismatch` or `ErrProtocolVersionMismatch`.
-- **Unregister route and method**: the current host exposes `POST /appstore/expand/register/delete` (form field `info`). In the repo, `unregister()` in [service_register.py](https://github.com/Maizer/lumichera_service/blob/main/plugins/ai/service_register.py) still uses the old `DELETE /appstore/expand/register` route, which fails against the current host and breaks URL/token rotation flows relying on unregistration; until that reference client is updated (separate code fix), callers must use `POST`.
+- **Unregister route and method**: the current host exposes `POST /appstore/expand/register/delete` (form field `info`). In the repo, `unregister()` in [service_register.py](https://github.com/Maizer/lumichera_service/blob/main/plugins/ai/service_register.py) still uses the old `DELETE /appstore/expand/register` route. The reference client's `unregister()` uses the same route; other callers likewise must use `POST`, and must not call the old `DELETE /appstore/expand/register`.
 - **Unregister behavior**: `manual` records are deleted completely (including icon and runtime state); `local` / `store` records keep the package directory, catalog entry, version, source, and enabled state, clearing only the active URL and setting runtime state to `stopped` so re-registering the same ID with a new URL resumes service.
 - Unregister payloads include `id`, `url`, `key`, and `time` (`protocol_version` is ignored); `url` and `key` must match the currently registered record or the host returns `401`.
 - `Storage` cannot be registered manually via `/appstore/expand/register`; managed gRPC plugins do not use HTTP register/unregister endpoints.
@@ -971,10 +981,11 @@ Managed process backoff and circuit breaker: involuntary exits restart with expo
 <a id="sec-6-1"></a>
 ### 6.1 Packaging and Versioning
 
-Two package types can currently be published to the Registry:
+Three package types can currently be published to the Registry:
 
-1. **Managed Storage program package**: ZIP root contains `manifest.json`, the executable referenced by `runtime.command`, and `config.schema.json` referenced by `config_schema` (when declared, it must also appear in `runtime.required_files` and match embedded binary bytes), meeting `grpc/1/mtls` manifest rules. Unix executables must keep executable permission bits.
+1. **Managed Storage program package**: ZIP root contains `manifest.json`, the executable referenced by `runtime.command`, and `config.schema.json` referenced by `config_schema` (required; it must also appear in `runtime.required_files` and match embedded binary bytes), meeting `grpc/1/mtls` manifest rules. Unix executables must keep executable permission bits.
 2. **External registration package**: ZIP root contains `manifest.json` (plus optional PNG icon and deployment docs) to register identity and version metadata; the host does not deploy or launch external services from this ZIP—deployers run and reverse-register them separately.
+3. **MediaProcessing managed media package**: ZIP root contains `manifest.json`, the executable referenced by `runtime.command`, and all FFmpeg runtime DLLs (all listed in `runtime.required_files`), declaring `media_protocol_version: "1"` and the `grpc/1/mtls` manifest rules; must not declare `storage_type` / `storage_protocol_version`, and `config_schema` is not accepted yet. For release status and artifact requirements see [Appendix B.9](#sec-app-b-9).
 
 ZIP structure and size limits:
 
@@ -1053,7 +1064,7 @@ For final `catalog.json` version records and field requirements, see [Appendix A
 
 Run static checks from the **corresponding repository root** (examples assume ZIPs and `release-assets.json` sit under `./dist`):
 
-1. **In the `lumichera_plugins_control` repo root**, run single-package and full-release validation. The example below uses the currently supported **External** package (matching §6.2 asset naming; change `--no-prerelease` to `--prerelease` for prereleases):
+1. **In the `lumichera_plugins_control` repo root**, run single-package and full-release validation. The example below uses an **External** package (matching §6.2 asset naming; change `--no-prerelease` to `--prerelease` for prereleases):
 
 ```powershell
 python -m app.cli inspect .\dist\acme_imgtext_vector-1.0.0-any-any.zip --os any
@@ -1062,7 +1073,7 @@ python -m app.cli verify-release --plugin-id acme_imgtext_vector --release-asset
 
    `inspect` validates a single ZIP layout and `manifest.json`; `verify-release` also checks Git tag, version, prerelease flag, `release-assets.json`, and multi-package consistency within the same Release. Both commands require `"protocol_version": "1"` explicitly.
 
-> **Storage publishing prerequisite (control tool & workflows unblocked, 2026-12-22)**: `lumichera_plugins_control` commit `34221bda67cca3add57b5dafe0b6e2ca7d696b0d` and all four Registry workflows (`validate.yml`, `panel-ci.yml`, `sign-publish.yml`, `renew.yml`) are now unified and support `Storage`, `protocol_version: "1"`, V1 artifact fields, and full panel builds (superseding the historical 2026-12-20 blocker against `29c323b`). Run static checks on `Storage` packages using the IDs and filenames matching §3.2–§3.3 and §6.1–§6.2:
+> **Storage / MediaProcessing publishing prerequisite**: `lumichera_plugins_control` pinned commit `b6bdad1d4b1a8bf831c2545ff65df60e994ebbf6` matches the pinned commit in all four Registry workflows (`validate.yml`, `panel-ci.yml`, `sign-publish.yml`, `renew.yml`), which support `Storage`, `MediaProcessing`, `protocol_version: "1"`, V1 artifact fields, and full panel builds. For upgrade history see the [official catalog operations manual](./operations.en.md). Run static checks on `Storage` packages using the IDs and filenames matching §3.2–§3.3 and §6.1–§6.2:
 > ```powershell
 > python -m app.cli inspect .\dist\acme_storage-1.0.0-windows-amd64.zip --os windows
 > python -m app.cli verify-release --plugin-id acme_storage --release-assets .\dist\release-assets.json --tag v1.0.0 --no-prerelease
@@ -1100,6 +1111,7 @@ Complete runtime acceptance by mode after install and enable:
 
 - **External plugins**: after confirming the host recorded the registration package, deploy and start the external service separately and reverse-register via `POST /appstore/expand/register` (same `id`); confirm `Source="store"`, `Url`, and `Activated=true` in `GET /appstore/expand/list`, verify `/model/status` returns `ready` and host business calls succeed; test unregistration separately for `manual` vs. `local`/`store` (see §4.5).
 - **Managed Storage plugins**: confirm the host launched the process, completed the stdin bootstrap handshake, passed mutual mTLS checks (valid client cert succeeds; missing/invalid cert rejected), and gRPC `Health.Check` returned `SERVING`; verify `GET /appstore/expand/status` is `ready`, and bind a storage instance per §3.5 to test reads/writes.
+- **MediaProcessing managed media plugins**: confirm process launch, stdin bootstrap handshake, and mTLS mutual authentication, `Health.Check` returns `SERVING`, and `GET /appstore/expand/status` is `ready`; verify `GetCapabilities` and HLS (`m3u8` / `ts`) requests per [Appendix B.6](#sec-app-b-6) and [B.7](#sec-app-b-7).
 
 For complete Registry admission, TUF signing, upgrade/rollback, and error code details, see [Appendix A](#sec-appendix-a) Chapter 12 and [service/app/expand](https://github.com/Maizer/lumichera_service/tree/main/src/service/app/expand).
 
@@ -1149,9 +1161,9 @@ For complete Registry admission, TUF signing, upgrade/rollback, and error code d
 <a id="sec-8-sub2"></a>
 ### Managed Storage
 
-- [ ] `--check` exits 0 and outputs `transport=grpc/1/mtls` (and `config_schema_version=1` when `ConfigSchemaRaw` is set)
+- [ ] `--check` exits 0 and outputs `transport=grpc/1/mtls` (includes `config_schema_version=1`)
 - [ ] Manifest includes `transport: grpc/1/mtls`, `--bootstrap-stdin`, and `${PORT}`, with no `health.path`, `--token`, `${TOKEN}`, or `--service-url`
-- [ ] When `config_schema` is declared, `config.schema.json` is UTF-8 LF, ≤ 32 KiB, listed in `runtime.required_files`, byte-for-byte SHA-256 identical to embedded binary bytes, and correctly sets `secret`/`managed` and `location_role`
+- [ ] `config.schema.json` is UTF-8 LF, ≤ 32 KiB, listed in `runtime.required_files`, byte-for-byte SHA-256 identical to embedded binary bytes, and correctly sets `secret`/`managed` and `location_role`
 - [ ] `runtime.env_type`, `command`, and `required_files` resolve cleanly in preflight
 - [ ] First frame read within 30s; subsequent rotation frames handled; process exit/pipe error triggers shutdown
 - [ ] Required gRPC services, `Describe` identity/version, and `GetCapabilities` `storage_type` match completely
@@ -1175,12 +1187,13 @@ For complete Registry admission, TUF signing, upgrade/rollback, and error code d
 
 - [ ] All 4 `/model/status` fields are strings, status enum valid, clear `error_code` on failure
 - [ ] Bearer token strictly enforced; registration key matches service token
-- [ ] Reverse registration encryption, timestamp, and icon follow spec; unregistration uses `POST /appstore/expand/register/delete`; reference client's legacy `DELETE` limitation noted; **verify unregistration by source**: `manual` deletes the entire record, `local`/`store` keeps install record, version, source, and enabled state while clearing URL and setting runtime state to `stopped`
+- [ ] Reverse registration encryption, timestamp, and icon follow spec; unregistration uses `POST /appstore/expand/register/delete`; **verify unregistration by source**: `manual` deletes the entire record, `local`/`store` keeps install record, version, source, and enabled state while clearing URL and setting runtime state to `stopped`
 - [ ] First manual registration defaults to disabled; verify `Id`, `Source`, `Url`, `Activated` in `GET /appstore/expand/list`, enable via `PATCH /appstore/expand/active`, and verify `ready` + `Online=true` in `GET /appstore/expand/status`
 - [ ] When using an `external` registration package, the `id` reverse-registered by the external service matches `manifest.json` in the package and no extra `manual` record is created
 - [ ] Business API shapes, dimensions/stream format, and timeouts pass host validation; actual host-side business call verified
 - [ ] Listen address, advertise address, and Service URL are all reachable in cross-host setups
 - [ ] Status endpoint exposes model-load failures and recovers to `ready` after fix
+- [ ] Same-host GPU AI plugins verify IPC, lease lifecycle, disconnect recovery, and actual device placement per [Appendix C](#sec-appendix-c); pure CPU plugins explicitly set `cpu` and check the compliance report
 
 <a id="sec-8-sub4"></a>
 ### Security
@@ -1208,7 +1221,6 @@ For complete Registry admission, TUF signing, upgrade/rollback, and error code d
 
 - [Storage Plugin Development and Integration Specification (Appendix A)](#sec-appendix-a)
 - [Storage Plugin Config Schema Specification](#sec-app-a-2-3)
-- [Storage OAuth Authorization Frontend Guide](https://github.com/Maizer/lumichera_service/blob/main/docs/storage-oauth-frontend-guide.md)
 - [Storage Config Schema Core Package and Built-in Sources](https://github.com/Maizer/lumichera_service/tree/main/src/core/storageschema)
 - [Managed Transport and Bootstrap Frames](https://github.com/Maizer/lumichera_service/tree/main/src/core/plugintransport)
 - [Managed Storage gRPC Client/Server](https://github.com/Maizer/lumichera_service/tree/main/src/core/storage)
@@ -1260,7 +1272,7 @@ This appendix defines the complete contract for developing, self-checking, packa
 Hard constraints:
 
 1. `type == "Storage"` extensions in v1 **allow only** `mode: "managed"`, and `runtime.auto_start` must be `true`.
-2. `storage_type` must declare **exactly one** driver type (lowercase, unique after deduplication), and **must not** be `"local"`; declaring multiple distinct types returns `ErrMultipleStorageDrivers`.
+2. `storage_type` must be a single string (normalized to lowercase), and **must not** be `"local"`; the legacy array field `storage_drivers` returns `ErrLegacyStorageDrivers`.
 3. New plugins **must declare** `transport: {"protocol":"grpc","version":"1","security":"mtls"}`, and `compatibility.min_service_version` must be present and `>= 1.5.0` (first host version supporting Managed gRPC).
 4. Manual registration of `Storage` via `POST /appstore/expand/register` is forbidden.
 5. Plugins listen only on `127.0.0.1:${PORT}` and must not expose a REST listener; the host no longer allocates HTTP endpoints or `--token` for managed plugins.
@@ -1390,25 +1402,25 @@ Implementation conventions:
 | `name` / `version` | Yes | `name` ≤32 UTF-8 bytes; `version` required and matches Registry version record |
 | `protocol_version` | Yes | Required string, trimmed and non-empty (omitted, `null`, empty, whitespace-only, or non-string rejected as invalid manifest); host supports only `"1"`, other values (e.g., `"1.0"`, `"2"`) return `ErrIncompatible` + `ErrUnsupportedProtocolVersion` |
 | `storage_protocol_version` | Yes | Exactly `"1"`; missing returns `ErrStorageProtocolVersionRequired`, unsupported returns `ErrIncompatible` + `ErrUnsupportedStorageProtocolVersion` |
-| `storage_type` | Yes | **Exactly one** normalized driver type (`^[a-z][a-z0-9_-]{0,63}$`, no `"local"`); missing `ErrStorageDriversRequired`, invalid `ErrInvalidStorageDriver`, multiple distinct `ErrMultipleStorageDrivers` |
-| `config_schema` | No (strongly recommended) | Relative in-package path (e.g., `"config.schema.json"`); allowed on any `mode == "managed"` plugin (not on `external`); `Storage` additionally requires schema `driver_type` to match `storage_type`; no `..`, absolute paths, or symlinks/reparse points; valid UTF-8 JSON (LF recommended) ≤ 32 KiB; see [§2.3](#sec-app-a-2-3) |
+| `storage_type` | Yes | A single normalized driver type (`^[a-z][a-z0-9_-]{0,63}$`, no `"local"`); missing returns `ErrStorageTypeRequired`, invalid value `ErrInvalidStorageType`; the legacy array field `storage_drivers` returns `ErrLegacyStorageDrivers` |
+| `config_schema` | Yes (Storage) | Relative in-package path (e.g., `"config.schema.json"`); Storage manifests must declare it (missing returns `ErrConfigSchemaRequired`); `external` manifests may not; `MediaProcessing` is accepted by the host but not yet by the official catalog (see [Appendix B.2](#sec-app-b-2)); `Storage` additionally requires schema `driver_type` to match `storage_type`; no `..`, absolute paths, or symlinks/reparse points; valid UTF-8 JSON (LF recommended) ≤ 32 KiB; see [§2.3](#sec-app-a-2-3) |
 | `mode` | Yes | `"managed"` only; `external` returns `ErrStorageModeUnsupported` |
-| `transport` | Yes (new plugins) | Fixed `{"protocol":"grpc","version":"1","security":"mtls"}` (trimmed/lowercased). Under strict admission: missing returns `ErrTransportRequired`, non-`grpc/1/mtls` returns `ErrUnsupportedTransport`, non-managed Storage returns `ErrTransportNotAllowed` (see note below for legacy transition) |
-| `compatibility.os` / `.arch` | No | Blank means any; official managed currently certifies `windows` / `amd64` only—test each platform before declaring |
+| `transport` | Yes | Fixed `{"protocol":"grpc","version":"1","security":"mtls"}` (trimmed/lowercased). Missing returns `ErrTransportRequired`, non-`grpc/1/mtls` returns `ErrUnsupportedTransport`; non-managed gRPC types (`external` or non-`managed` manifests) declaring `transport` return `ErrTransportNotAllowed` |
+| `compatibility.os` / `.arch` | No | Blank means any; defer to the artifacts each plugin registers in the Registry; cross-platform releases must be tested per platform before declaring |
 | `compatibility.min_service_version` | **Yes** (with `transport`) | Valid SemVer `>= 1.5.0` (`ManagedFirstGRPCHostVersion`), missing/lower returns `ErrManagedMinVersionRequired`; must also match catalog artifact `min_service_version` |
 | `compatibility.max_service_version` | No | Closed SemVer interval upper bound; must satisfy `min <= max` |
 | `health.path` | **Forbidden** | Setting `health.path` on a managed `Storage` package with `transport` returns `ErrLegacyManagedArg` (probing uses gRPC). **Must be omitted** |
 | `health.interval_sec` / `timeout_sec` / `ready_timeout_sec` | No | Defaults 15 / 5 / 120; caps 3600 / 300 / 3600. `timeout_sec` governs periodic gRPC probes, `ready_timeout_sec` governs startup handshake |
 | `runtime.env_type` | Yes | `"binary"` (recommended) / `"venv"` / `"system"`; `binary`/`venv` resolve only inside package dir, never falling back to `PATH` |
 | `runtime.command` | Yes | Resolved per `env_type`: `binary`/`venv` are relative to package dir (subdirs allowed, e.g., `bin/storage-plugin-<type>.exe`; no `PATH` fallback; Windows tries `PATHEXT` if extensionless, Unix checks exec bit); `system` is a bare name without `/` or `\` resolved via merged `PATH` |
-| `runtime.args` | Yes (functional) | Must contain `--bootstrap-stdin` and `${PORT}` (runtime must pass `--port ${PORT}`), recommended `["--port","${PORT}","--bootstrap-stdin"]`. Legacy REST args (`--token`, `-token`, `--token=…`, `-token=…`, anything containing `${TOKEN}`, `--service-url`, `${SERVICE_URL}`, `--register`) return `ErrLegacyManagedArg` |
+| `runtime.args` | Yes (functional) | Must contain `--bootstrap-stdin` and `${PORT}` (runtime must pass `--port ${PORT}`), recommended `["--port","${PORT}","--bootstrap-stdin"]`. Legacy REST args (`--token`, `-token`, `--token=…`, `-token=…`, anything containing `${TOKEN}`, `--service-url`, `${SERVICE_URL}`, `--register`) return `ErrLegacyManagedArg`; missing `--bootstrap-stdin` returns `ErrBootstrapStdinRequired`, missing `${PORT}` returns `ErrManagedPortRequired` |
 | `runtime.required_files` | Recommended | At least the executable; include `config.schema.json` when `config_schema` is declared; each entry must exist, be a non-dir, with no absolute paths or `..` |
 | `runtime.check_args` | Recommended | `["--check"]`; run during staging and every startup preflight, 5s timeout with process-tree isolation; no `${PORT}`/`${TOKEN}` substitution |
 | `runtime.auto_start` | No (default `true`) | Omit for `true`; `Storage` cannot set `false` (returns `ErrStorageAutoStartRequired`) |
 | `runtime.env` | No | Extra env vars; **never** put secrets here (persisted into config) |
 | `models` | No | Typically not needed for storage plugins |
 
-> `ParseManifest` keeps transitional parsing for legacy packages lacking `transport`. Install staging calls `ValidateManagedTransport()` strictly whenever **either the catalog or the package declares `transport`** (legacy REST prototype packages where neither declares it are still provisionally allowed during transition). New plugins must declare `transport` and `--bootstrap-stdin` completely and must not rely on this fallback.
+> Manifest validation calls `ValidateManagedTransport()`: managed gRPC manifests (Storage / MediaProcessing) that omit `transport` are rejected; there is no transitional fallback. All managed gRPC packages must declare `transport` and `--bootstrap-stdin` in full.
 
 <a id="sec-app-a-2-2"></a>
 #### 2.2 Recommended Manifest
@@ -1460,7 +1472,7 @@ Implementation conventions:
 <a id="sec-app-a-2-3"></a>
 #### 2.3 Config Schema Specification (`config.schema.json` · v1)
 
-Managed storage plugins ship a static `config.schema.json` (identical raw UTF-8 LF bytes embedded in the binary) to declare the user config form, front-end/pre-flight validation rules, secret/managed key classification, and backend location roles for rebinding. Legacy plugins without `config_schema` continue running with `version = 0`, `sha256 = ""`; new plugins are strongly encouraged to declare it.
+Managed storage plugins ship a static `config.schema.json` (identical raw UTF-8 LF bytes embedded in the binary) to declare the user config form, front-end/pre-flight validation rules, secret/managed key classification, and backend location roles for rebinding. Managed Storage plugins must declare `config_schema`; the no-schema compatibility path (`version = 0`, `sha256 = ""`) has been removed, and installation and startup are rejected when it is missing.
 
 ##### Full Example (Third-Party `acme` Plugin)
 
@@ -1579,18 +1591,18 @@ Exit codes of `RunManagedPlugin`:
 | Exit Code | Scenario |
 |---|---|
 | `0` | `--check` passed; or clean exit after `PluginControl.Shutdown` / `SIGINT` / `SIGTERM` |
-| `1` | `--check` failed (`PluginID` empty, `Builders` empty, or `ConfigSchemaRaw` invalid); failed/timed out reading first frame; `NewServerSession` failed; `NewGRPCPluginServer` failed; listen failed; abnormal `Serve` exit |
+| `1` | `--check` failed (`PluginID` empty, `Builders` empty, `ConfigSchemaRaw` empty, or invalid); failed/timed out reading first frame; `NewServerSession` failed; `NewGRPCPluginServer` failed; listen failed; abnormal `Serve` exit |
 | `2` | Flag parse error; missing `--port`; missing `--bootstrap-stdin` |
 
 > Passing `--port` without `--bootstrap-stdin` exits immediately with code `2` without attempting to read stdin. Only when both are provided does the process read the first frame, exiting with code `1` on read error, premature EOF, or 30-second timeout.
 
-Fixed `--check` success output (omits trailing `config_schema_version=1` when `ConfigSchemaRaw` is empty):
+`--check` success output (ends with `config_schema_version=1`):
 
 ```text
 ok plugin=<plugin_id> version=<version> storage_protocol=1 transport=grpc/1/mtls config_schema_version=1
 ```
 
-`--check` validates only non-empty `PluginID`, non-empty `Builders`, and valid `ConfigSchemaRaw` (if non-empty)—it does not instantiate drivers or read remote credentials.
+`--check` validates only non-empty `PluginID`, non-empty `Builders`, and non-empty, valid `ConfigSchemaRaw`—it does not instantiate drivers or read remote credentials.
 
 <a id="sec-app-a-3-2"></a>
 #### 3.2 Transport and Authentication (mTLS + Session Token)
@@ -1632,7 +1644,7 @@ After starting a session, the host executes these steps (any failure prevents pu
 4. Host opens **control and data connections** (two independent mTLS connections carrying the session token) and completes within `health.ready_timeout_sec` (default 120s):
    * `PluginControl.Describe`: verifies `plugin_id`, `session_id`, `plugin_type` (`Storage`), `package_version`, `protocol_version`, `storage_protocol_version`, `transport` (`grpc`/`1`/`mtls`), and required services (`StorageInstance`, `StorageObject`, `PluginControl`, `grpc.health.v1.Health`);
    * `grpc.health.v1.Health.Check`: service `""` returns `SERVING`;
-   * `StorageInstance.GetCapabilities`: `storage_protocol_version` matches manifest, normalized `storage_type` equals manifest `storage_type`; when `config_schema` is declared, `config_schema_version`/`config_schema_sha256` are cross-checked bidirectionally; when `oauth_provider=true` is declared, verify the session has the OAuth callback channel enabled.
+   * `StorageInstance.GetCapabilities`: `storage_protocol_version` matches manifest, normalized `storage_type` equals manifest `storage_type`; `config_schema_version`/`config_schema_sha256` are cross-checked bidirectionally; when `oauth_provider=true` is declared, verify the session has the OAuth callback channel enabled.
 5. On handshake success, publish `ready`; if process exits before handshake completes (e.g., port race), host retries up to 3 times (50ms backoff); other failures become `handshake_failed`.
 
 <a id="sec-app-a-3-5"></a>
@@ -1684,7 +1696,7 @@ The plugin process exposes these gRPC services (`package lumichera.plugin.storag
 
 | Service | RPC | Request → Response | Notes / Required Capability |
 |---|---|---|---|
-| `StorageInstance` | `GetCapabilities` | `GetCapabilitiesRequest` → `GetCapabilitiesResponse` | Plugin ID, version, `storage_protocol_version`, `storage_type`, `caps`, `oauth_provider`; `config_schema_version` / `config_schema_sha256` have bidirectional verification (`0` / `""` when undeclared) |
+| `StorageInstance` | `GetCapabilities` | `GetCapabilitiesRequest` → `GetCapabilitiesResponse` | Plugin ID, version, `storage_protocol_version`, `storage_type`, `caps`, `oauth_provider`; `config_schema_version` / `config_schema_sha256` are verified bidirectionally and must match the packaged schema (currently `1` and a 64-char lowercase SHA-256) |
 | `StorageInstance` | `CreateInstance` | `CreateInstanceRequest` → `CreateInstanceResponse` | Creates instance and returns capability snapshot and upload strategies |
 | `StorageInstance` | `CloseInstance` | `CloseInstanceRequest` → `CloseInstanceResponse` | Releases instance; unknown handle succeeds idempotently |
 | `StorageInstance` | `CheckInstance` | `CheckInstanceRequest` → `CheckInstanceResponse` | Calls driver `Health` to diagnose remote config errors independently |
@@ -1798,8 +1810,7 @@ config_schema_version=1, config_schema_sha256="<64-hex-sha256>"
 * `caps` is an **informational** static capability preview; the host does not replace runtime capabilities with it; runtime capabilities come from `CreateInstanceResponse.caps`.
 * When `oauth_provider` is `true`, the server must also register `StorageOAuthProvider` (`BuildAuthorizeURL` / `ExchangeCode` / `RefreshToken`), and the plugin schema must trigger the session OAuth callback channel (`auth_mode: "oauth"` or any field with `managed: "oauth"`), otherwise the handshake fails immediately.
 * `config_schema_version` / `config_schema_sha256` (strict bidirectional verification enabled):
-  * If manifest omits `config_schema` (legacy compatibility), both must return `0` and `""`;
-  * If manifest declares `config_schema`, return `config_schema_version` (currently `1`) and the 64-char lowercase hex `config_schema_sha256` of the raw UTF-8 LF `config.schema.json` bytes. The host verifies both sides during startup handshake and candidate validation; any mismatch or one-sided omission blocks `Ready`;
+  * Return `config_schema_version` (currently `1`) and the 64-char lowercase hex `config_schema_sha256` of the raw UTF-8 LF `config.schema.json` bytes. The host verifies both sides during startup handshake and candidate validation; any mismatch or one-sided omission blocks `Ready`;
   * Go plugins handle this automatically via `ManagedPluginConfig.ConfigSchemaRaw` (`//go:embed`); cross-language plugins must embed or bundle the same LF `config.schema.json` and compute its raw-byte SHA-256.
 
 <a id="sec-app-a-5-2"></a>
@@ -2118,7 +2129,7 @@ The host enables session callback credentials based on the plugin package's conf
 | `endpoint` | `commonv1.CallbackEndpoint`; must match the session's authenticated callback endpoint (address + server identity), else `CreateInstance` rejects with `InvalidArgument` (`INVALID_ARGUMENT`, `BEFORE_DRIVER`) |
 
 * **Ephemeral instances (`ephemeral=true`) never receive a lease**; rejected immediately by the server. Candidate probes also omit `refresh_token`.
-* Go SDK: construct `storage.NewPluginOAuthWriteback(pluginID, req, nil)` inside your builder (refer to `main.go` in the standalone OneDrive plugin repository `lumichera_storage_onedrive`; the host repository no longer bundles the OneDrive plugin entrypoint); `GRPCPluginServer` injects the session's mTLS callback channel into `req.CallbackWriter`. Bypassing the SDK with a bare loopback address and no `CallbackWriter` returns `ErrOAuthWritebackRequiresGRPC`—falling back to HTTP is **forbidden**.
+* Go SDK: construct `storage.NewPluginOAuthWriteback(pluginID, req, nil)` inside your builder (refer to `main.go` in the standalone OneDrive plugin repository `lumichera_storage_onedriver`; the host repository no longer bundles the OneDrive plugin entrypoint); `GRPCPluginServer` injects the session's mTLS callback channel into `req.CallbackWriter`. Bypassing the SDK with a bare loopback address and no `CallbackWriter` returns `ErrOAuthWritebackRequiresGRPC`—falling back to HTTP is **forbidden**.
 * Go plugins **do not hand-write** callback dialing, cert rotation, or trust updates; `plugintransport.ServerSession` handles `ROTATE_*` / `UPDATE_CALLBACK_TRUST` frames and runs read-only `VerifyCallback` probes (failures are logged as diagnostics for the host to act on).
 
 <a id="sec-app-a-10-2"></a>
@@ -2231,7 +2242,7 @@ go build -mod=vendor -trimpath -ldflags "-s -w" -o storage-plugin-acme.exe .
 .\storage-plugin-acme.exe --check
 ```
 
-* `--check` must exit `0` and output (with `config_schema_version=1` when `ConfigSchemaRaw` is set):
+* `--check` must exit `0` and output (including `config_schema_version=1`):
 
 ```text
 ok plugin=<id> version=<v> storage_protocol=1 transport=grpc/1/mtls config_schema_version=1
@@ -2244,16 +2255,16 @@ ok plugin=<id> version=<v> storage_protocol=1 transport=grpc/1/mtls config_schem
 <a id="sec-app-a-12-2"></a>
 #### 12.2 ZIP Package
 
-* Allows at most one top-level wrapper directory; must contain `manifest.json` and the executable matching `runtime.command` (relative to package root); if `config_schema` is declared, include the exact UTF-8 LF file at that relative path, 100% byte-identical to embedded binary bytes.
+* Allows at most one top-level wrapper directory; must contain `manifest.json` and the executable matching `runtime.command` (relative to package root); a Storage package must also include the exact UTF-8 LF file referenced by `config_schema` at that relative path, 100% byte-identical to embedded binary bytes.
 * Download and extracted total size cap: **512 MiB**; entry count cap: **10,000**; symlinks, absolute paths, and traversal are forbidden.
 * During install staging, the host runs strict `LoadManifestConfigSchema` validation (rejecting missing, escaped, symlinked, > 32 KiB, or invalid schemas before replacing the old version) and atomically backfills old schema protection snapshots onto existing bound instances before overwriting the old Catalog record.
 * Manifest `id` / `type` / `version` / `mode` / `storage_type` / `storage_protocol_version` / `transport` must match the Registry catalog version record (`storage_type` as normalized set, protocol versions trimmed, `transport` normalized), or installation fails with `IdentityMismatchError`.
-* Whenever **either the catalog or the package declares `transport`**, staging enforces strict rules: `grpc`/`1`/`mtls`, `runtime.args` includes `--bootstrap-stdin` and `${PORT}` with no legacy REST args, `compatibility.min_service_version >= 1.5.0`, empty `health.path`, and catalog artifact `min_service_version` matching manifest `compatibility.min_service_version`. Packages where neither declares `transport` (legacy REST prototypes) are provisionally allowed during transition, but new plugins must not rely on this.
+* Whenever **either the catalog or the package declares `transport`**, staging enforces strict rules: `grpc`/`1`/`mtls`, `runtime.args` includes `--bootstrap-stdin` and `${PORT}` with no legacy REST args, `compatibility.min_service_version >= 1.5.0`, empty `health.path`, and catalog artifact `min_service_version` matching manifest `compatibility.min_service_version`.
 
 <a id="sec-app-a-12-3"></a>
 #### 12.3 Registry Version Record
 
-In signed `catalog.json`, `type == "Storage"` versions must declare version-level metadata (`transport` is allowed to be omitted on historical versions during transition, mandatory for new releases, and becomes required once REST is retired):
+In signed `catalog.json`, `type == "Storage"` versions must declare version-level metadata (`transport` is required):
 
 ```json
 {
@@ -2294,7 +2305,7 @@ Key points:
 * `storage_type` must be exactly one normalized type (no `"local"`); `storage_protocol_version` is currently `"1"`; both appear only on `Storage` versions.
 * `transport` appears only on `managed` versions; all three fields must be non-empty (trimmed/lowercased), supported values are `grpc`/`1`/`mtls`. When `grpc/1/mtls` is declared, every artifact must explicitly set `min_service_version >= 1.5.0` (no `null`/`""`), matching manifest `compatibility.min_service_version`.
 * `Storage` and `MediaProcessing` `managed` plugins can both be published and installed via the Registry (for `MediaProcessing` publishing status see [Appendix B.9](#sec-app-b-9)); other types declaring `managed` return `ErrManagedNonStorage` and are marked un-installable.
-* Legacy Managed versions without `transport` parse as REST prototypes during transition (forbidden for new plugins); structurally valid future protocol versions remain forward-compatible in parsing but marked `Compatible: false`.
+* Structurally valid future protocol versions remain forward-compatible in parsing but marked `Compatible: false`.
 * Every artifact must explicitly include `min_service_version` and `max_service_version` (`null` or `""` for unbounded); `download_url` must be `https://github.com/{owner}/{repo}/releases/download/v{version}/{file}` with no query string; `file` must be a bare filename ending in `.zip`.
 * `managed` plugins **must not** generalize with `os: "any"` (`any` pairs only with `arch: "any"` on `external`); host version intervals for the same `version` + `os` + `arch` must not overlap; `size` must be `> 0` and `<= 512 MiB`.
 * After publishing, `catalog.json` / `revocations.json` (and optional `icons/...`) are signed per TUF spec.
@@ -2377,7 +2388,7 @@ plugin_id = 'lumichera_storage_<type>'
 
 | Item | Command / Approach |
 |---|---|
-| Self-check | `<bin> --check` exits 0 and outputs `ok plugin=<id> version=<v> storage_protocol=1 transport=grpc/1/mtls` (plus `config_schema_version=1` when `ConfigSchemaRaw` set) |
+| Self-check | `<bin> --check` exits 0 and outputs `ok plugin=<id> version=<v> storage_protocol=1 transport=grpc/1/mtls config_schema_version=1` |
 | Missing args | Omitting `--port` or `--bootstrap-stdin` exits with code 2 |
 | Won't start without bootstrap frame | Running `<bin> --port <p> --bootstrap-stdin` with no stdin frame times out within 30s and exits 1 without listening |
 | Real child handshake | Follow `TestManagedPluginProcessServesGRPCOverBootstrapPipe`: write INIT over pipe, mTLS Dial, `Describe`, `Health`, `GetCapabilities`, `CreateInstance`, `Shutdown(force=true)` |
@@ -2425,7 +2436,6 @@ plugin_id = 'lumichera_storage_<type>'
 | OAuth writeback rejected in `CreateInstance` (`InvalidArgument`) | Ephemeral instance has lease, `oauth_callback.endpoint` mismatches session endpoint/identity, or session lacks callback capability | Check the plugin schema's OAuth declaration, and confirm the instance is a formal instance and the endpoint comes from the current session |
 | OAuth writeback rejected `FailedPrecondition` / `PermissionDenied` / `Unauthenticated` | `stale_generation`/`stale_handle`/`stale_auth_generation`/`stale_token_version`; lease bound to another session; bad callback token | Follow persist-before-publish; never reuse client across handles/sessions; do not retry host rejection codes (§10.2) |
 | Plugin policy-blocked / upgrade failed | Hit `revocations.json`; new version omits bound driver type or breaks protocol/transport; drain timeout | Lift revocation and re-enable; ensure new package covers bound instances; check stuck open streams |
-| Windows tests fail with `0xc0000135` | Main program tests need FFmpeg DLLs not in `PATH` | Add `plugins\ffmpeg\n7.0.2\bin` to `PATH` (pure `CGO_ENABLED=0` plugin builds unaffected) |
 
 ---
 
@@ -2453,7 +2463,7 @@ plugin_id = 'lumichera_storage_<type>'
 <a id="sec-app-a-appendix-a"></a>
 ### Table A-1: Existing Managed Storage Plugins and Entrypoints
 
-All plugins below are maintained in standalone repositories. Each plugin's entrypoint, manifest, config schema, and build script reside at its respective repository root. See the [migration artifacts inventory](https://github.com/Maizer/lumichera_service/blob/main/docs/storage-plugin-only-architecture-implementation.md) to locate these projects.
+All plugins below are maintained in standalone repositories. Each plugin's entrypoint, manifest, config schema, and build script reside at its respective repository root.
 
 | Plugin ID | Driver Type | Driver Implementation Directory |
 | --- | --- | --- |
@@ -2483,15 +2493,15 @@ All plugins below are maintained in standalone repositories. Each plugin's entry
 5. **OAuth callbacks**: `CallbackPersistToken` / `CallbackVerifyRotation` / `PerformStagedCallbackVerification` / `PerformCallbackTrustVerification` in [server_session.go](https://github.com/Maizer/lumichera_service/blob/main/src/core/plugintransport/server_session.go), plus `HostOAuth.PersistToken` / `VerifyCallback` and `StorageOAuth.PushTokenUpdate` (§10).
 6. **ConfigValue**: preserve string/bool/int64/double/list/map/explicit null and 64-bit integer precision (§4.5).
 7. **Process & data dir**: `LUMICHERA_PLUGIN_DATA_DIR`, stdout/stderr logs, exit codes, 30s first-frame deadline, graceful/forced shutdown (§3).
-8. **Config Schema embedding & handshake digest**: when `config_schema` is declared, embed raw bytes identical to packaged UTF-8 LF `config.schema.json`, compute lowercase hex SHA-256, return `config_schema_version=1` and `config_schema_sha256` from `GetCapabilities` (`0` and `""` when undeclared); never read external disk files at runtime (§2.3, §5.1).
+8. **Config Schema embedding & handshake digest**: a Storage manifest must declare `config_schema`; embed raw bytes identical to packaged UTF-8 LF `config.schema.json`, compute lowercase hex SHA-256, return `config_schema_version=1` and `config_schema_sha256` from `GetCapabilities`; never read external disk files at runtime (§2.3, §5.1).
 
 <a id="sec-app-a-table2-3"></a>
 #### A-2.3 Go Plugin Review Checklist
 
 - [ ] Plugin builds in a standalone module, and the plugin ID and version reported in handshake match the manifest
 - [ ] Manifest includes `transport: grpc/1/mtls`, `min_service_version >= 1.5.0`, `args: ["--port","${PORT}","--bootstrap-stdin"]`, no `health.path`/`--token`/`${TOKEN}`, exactly one `storage_type`
-- [ ] If `config_schema` declared: UTF-8 LF, ≤ 32 KiB, listed in `runtime.required_files`, byte-identical to `ManagedPluginConfig.ConfigSchemaRaw` (`//go:embed`), proper `secret`/`managed`, `location_role`, and `ui.visible_when`
-- [ ] `CGO_ENABLED=0` build passes; `--check` outputs `transport=grpc/1/mtls` (and `config_schema_version=1` if schema set)
+- [ ] `config_schema` file is UTF-8 LF, ≤ 32 KiB, listed in `runtime.required_files`, byte-identical to `ManagedPluginConfig.ConfigSchemaRaw` (`//go:embed`), proper `secret`/`managed`, `location_role`, and `ui.visible_when`
+- [ ] `CGO_ENABLED=0` build passes; `--check` outputs `transport=grpc/1/mtls` (includes `config_schema_version=1`)
 - [ ] Driver builds isolated instances, `Get` honors `offset`/`length`, `ErrNotExist` is `os.ErrNotExist`, `Health` has no write side effects, `Caps().LocalPath=false`
 - [ ] Only actually implemented optional interfaces are exposed; sensible `MultipartStrategy`/`FragmentStrategy` values (considering `UploadRange` cap)
 - [ ] Errors wrap `storage` sentinels; streaming failures auto-tag `PostCommit`/`SideEffectUncertain`; no bare `status.Error`
@@ -2554,6 +2564,7 @@ lumichera_media_ffmpeg/
   "author": "Lumichera",
   "homepage": "https://github.com/Lumichera/lumichera_media_ffmpeg",
   "description": "Managed FFmpeg video probe, preview frame extraction, and HLS transcoding plugin for Lumichera.",
+  "icon": "icon.png",
   "protocol_version": "1",
   "media_protocol_version": "1",
   "mode": "managed",
@@ -2596,12 +2607,10 @@ Differences from the Storage manifest (§3.2):
 
 - `type` is fixed to `MediaProcessing`, and `mode` can only be `managed` (otherwise `ErrMediaModeUnsupported`).
 - `media_protocol_version: "1"` is required; missing returns `ErrMediaProtocolVersionRequired`, and other values return `ErrUnsupportedMediaProtocolVersion` at compatibility check.
-- Must not declare `storage_type` / `storage_protocol_version` (`non-storage manifest must not declare ...`); `config_schema` is optional, and the current plugin does not declare it and has no user configuration fields.
+- Must not declare `storage_type` / `storage_protocol_version` (`non-storage manifest must not declare ...`); the host's manifest validation accepts `config_schema`, but the official catalog does not accept it yet; published packages must not declare it (the current plugin also has no user configuration fields).
 - `transport`, `--bootstrap-stdin`, `${PORT}`, `min_service_version >= 1.5.0`, and the prohibition of `health.path` and legacy REST args follow the same rules as Storage (`ValidateManagedTransport`).
 - `runtime.auto_start` may be omitted (defaults to `true`); keeping it `true` is recommended, otherwise video capabilities require a manual `start` after host restart.
 - **FFmpeg DLLs must ship with the package**: the executable dynamically links the FFmpeg shared libraries; missing any DLL causes the OS to terminate the process before `main` with `0xC0000135` (`STATUS_DLL_NOT_FOUND`, decimal `-1073741515`), surfacing as `preflight_failed`. Listing the 7 DLLs in `runtime.required_files` as above is recommended so preflight reports the missing filename directly.
-
-> In the current repository, `manifest.json`'s `required_files` only lists `media-plugin-ffmpeg.exe`. When building a local distribution package, add the DLL entries, or at least ensure the DLLs sit next to the executable.
 
 <a id="sec-app-b-3"></a>
 ### B.3 Process Entrypoint and gRPC Services
@@ -2664,7 +2673,7 @@ sequenceDiagram
     loop Business requests
         S->>P: Probe / ExtractFrame / TranscodeSegment (SourceDescriptor + GPUDispatchHints)
         P->>S: Reverse mTLS MediaSource.ReadAt(source_handle, offset, length)
-        P->>S: Reverse mTLS HostGPU.Acquire / Renew / Release / ReportUsage (observe / enforce)
+        P->>S: observe: HostGPU.ReportUsage; enforce: HostGPU.Acquire / Renew / Release
     end
 ```
 
@@ -2678,7 +2687,7 @@ Key points:
 <a id="sec-app-b-5"></a>
 ### B.5 Build Environment and Self-Check
 
-Build dependencies (currently `windows/amd64` only):
+Build dependencies (supports `windows/amd64` and `linux/amd64`; for release packaging prefer `scripts/build.ps1` or `scripts/build-linux.sh`; the list below is for manual debug builds, and Linux dependencies are provided by `build-ffmpeg-linux.sh` and CI):
 
 | Dependency | Requirement |
 | --- | --- |
@@ -2812,6 +2821,10 @@ Plugin limiter semantics:
 
 `ConfigureSession` is dispatched only at handshake: restart the plugin to apply changed `[video]` concurrency; `[gpu_scheduler] mode` is a host scheduler setting that takes effect after a host restart in a maintenance window.
 
+`enforce`: the plugin should acquire a lease before hardware tasks, renew it while running, and release it after completion or cancellation; adjust leases as actual hardware decode/encode hits change. When the hardware path fails, fall back losslessly to the software path only if output has not started; the software path remains limited by the software semaphore. Never write `task_token`, lease credentials, or session credentials to logs.
+
+The host's video processing depends on a ready media plugin; when not ready, related requests return HTTP `503` (`video_plugin_unavailable`). The host does not link FFmpeg; FFmpeg and its runtime libraries are built and deployed separately by the media plugin. For the GPU scheduler's PostgreSQL dependency, rollout, and acceptance requirements, see [Appendix C](#sec-appendix-c).
+
 <a id="sec-app-b-9"></a>
 ### B.9 Publishing Status
 
@@ -2836,3 +2849,57 @@ Plugin limiter semantics:
 | Business requests report `callback source client unavailable` / `invalid source descriptor` | Is the reverse callback established (certificate rotation logs)? Has `source_handle` expired or been revoked? | Restart the plugin to rebuild the session; watch handle expiry for long tasks |
 | Always transcodes in software | Is `GetCapabilities` `hardware_types` empty? GPU drivers? Is GPU authorized in `enforce` mode? | Update graphics drivers / use an FFmpeg build with hardware acceleration; check `[gpu_scheduler]` device and mode |
 | Store installation returns `ErrManagedNonStorage` | Does the host version include the `MediaProcessing` store admission? Is the declared `managed` type `Storage` / `MediaProcessing`? | Upgrade the host, or confirm the type/mode pairing (B.2) |
+| GPU lease request or renewal fails | Scheduling mode, device quota, PostgreSQL connection, and `restricted` / `stale_host` in the compliance report | Restore ledger connectivity and check device budget and plugin logs; fall back to software or end the task according to actual capability; do not bypass authorization |
+
+<a id="sec-appendix-c"></a>
+## Appendix C: External AI Plugin GPU Scheduling and Acceptance
+
+This section applies to external AI plugins that run **on the same machine as the host** and use the GPU. HTTP business and status endpoints still follow [Chapter 4](#sec-4); GPU scheduling uses a separate protected local IPC. A cross-host HTTP deployment does not imply same-host GPU scheduling access; plan and verify them separately. Managed media plugins use `HostGPU` over reverse mTLS; see [Appendix B](#sec-appendix-b).
+
+<a id="sec-app-c-1"></a>
+### C.1 Integration Boundary and Startup Arguments
+
+- The host's `[gpu_scheduler] mode` defaults to `off`. `observe` records usage without enforcing hardware limits through leases; `enforce` requires participating GPU work to hold authorization.
+- Production scheduling ledgers for `observe` / `enforce` use the host-configured PostgreSQL. When the ledger is unavailable, the host enters `restricted` and does not silently switch to an in-memory ledger; after the connection is restored, the host attempts recovery automatically.
+- Local IPC uses a Windows Named Pipe or Unix Socket and verifies process and plugin identity; it is not an HTTP loopback interface. The instance must already be enabled on the host, and the plugin ID and instance key must match the host registration.
+- The reference Python AI service uses `--gpu-ipc-endpoint` (or `LUMICHERA_GPU_IPC_ENDPOINT`) to connect to the host's actual `ipc_endpoint`. `--require-gpu-scheduler`, `LUMICHERA_GPU_SCHEDULER_MODE=enforce`, or `LUMICHERA_GPU_REQUIRE_SCHEDULER=1` enable the mandatory requirement; when not in CPU mode and the endpoint is missing, the service refuses to use the GPU.
+- Pure CPU instances explicitly use `--device-mode cpu` (or `LUMICHERA_AI_DEVICE_MODE=cpu`). The host's compliance audit also checks the actual `using_gpu` in the status; configuration alone cannot claim a CPU exemption.
+
+After the reference startup command in [§4.3](#sec-4-3), append the following for same-host enforced scheduling:
+
+```text
+--gpu-ipc-endpoint <host's actual IPC endpoint> --require-gpu-scheduler
+```
+
+Complete plugin registration, enablement, and identity configuration first, then check the IPC handshake. Do not write the instance key to logs or publish it in examples. The endpoint comes from the deployment environment; do not copy a path from another machine.
+
+<a id="sec-app-c-2"></a>
+### C.2 Lease Lifecycle and Device Binding
+
+Same-host GPU AI plugins should follow the [GPU protocol](https://github.com/Maizer/lumichera_service/blob/main/src/proto/plugin/gpu/v1/gpu.proto) and the [Python reference runtime](https://github.com/Maizer/lumichera_service/blob/main/plugins/ai/ai_runtime.py), and verify:
+
+1. Before model loading, acquire a resident lease and a loading slot, and renew during loading. After the model is ready, settle and return the loading slot. Inference requests acquire task leases tied to the current model lease and load generation.
+2. Renew leases on a monotonic clock, and track in-flight tasks and release state. Release the task lease when the task ends. On model unload, stop new tasks and drain in-flight requests first, then notify unload, release model VRAM, and release the resident lease.
+3. On disconnect, renewal failure, or an uncertain release result, pause related admission, re-handshake, and hand over leases with `Reconcile`. For in-flight or uncertain-release leases, obtain a new handle or an explicit host release confirmation; if neither is available, keep a conservative state and do not report recovery as successful. Declare `InFlightDrained` only when in-flight work has actually drained.
+4. Bind execution to the physical device identity returned by the host. The reference CUDA implementation prefers `device_uuid`, then a non-negative `visible_index`; in strict mode, if both are missing, refuse the default card. Before loading, or when the actual execution device cannot be proven, observation records should mark `unknown`; a merely visible device must not be treated as the actual placement.
+
+An unconfirmed lease does not mean the resource has been released. The host may conservatively keep it as `pending_verify`, and a resident lease is not reclaimed automatically just because it was unclaimed on reconnect. When troubleshooting, combine host logs with process state and follow the administrator procedure; do not delete ledger records directly.
+
+<a id="sec-app-c-3"></a>
+### C.3 Rollout, Acceptance, and Troubleshooting
+
+1. **`off`**: deploy and enable the media plugin first; verify video probing, preview, and HLS; confirm that AI loads and infers normally.
+2. **`observe`**: configure host devices with their physical identifiers, budgets, and the IPC endpoint, then restart the host; connect the same-host AI plugin to IPC. Compare the actual GPU devices with the observation records and check the load, resident, and inference events for both media and AI.
+3. **Deployment acceptance**: in the target environment, test PostgreSQL table creation, fail-closed behavior on disconnect, recovery, and cross-restart handover; on real multi-GPU hardware, verify FFmpeg hardware decode/encode, actual AI placement, and resource contention; with a real AI subprocess, verify handshake, renewal, inference, and reclamation on abnormal exit. Per the implementation record, existing automated media integration tests use an in-memory ledger and cannot replace the live testing above.
+4. **Pre-switch audit**: as an administrator, call `GET /system/gpu/compliance` and check that the response data has `ready_for_enforce=true`, `restricted=false`, and `stale_host=false`, and that `unconnected_ai_plugins` is empty; pure CPU instances should appear in `cpu_only_ai_plugins`. Fix issues per `remediation` and re-check. Unauthenticated requests return 401; non-administrators receive 403.
+5. **`enforce`**: after the above acceptance, switch the host mode in a maintenance window and restart; enable mandatory scheduling for all same-host GPU AI instances and restart them, then check `compliant=true`, actual placement, video processing, and inference. Keep a fault-handling and rollback plan.
+
+| Symptom | Check and Fix |
+| --- | --- |
+| AI refuses the GPU in enforce mode | Check the IPC endpoint, plugin enablement, ID and instance key; check the host scheduling mode and logs |
+| `restricted=true` or requests are rejected | Check PostgreSQL, generation fencing, and device quotas; after the service recovers, wait for automatic recovery and re-check compliance |
+| `unconnected_ai_plugins` is non-empty | Connect to local IPC per `remediation`; pure CPU instances should explicitly configure CPU and confirm status reports do not use the GPU |
+| Model or inference does not recover after disconnect | Check reconnection and `Reconcile`, unfinished in-flight tasks, and uncertain releases; if leases cannot be confirmed, keep admission stopped |
+| Actual placement differs from configuration | Check `device_uuid` / `visible_index`, device visibility, and drivers; verify the actual device on the target machine rather than only checking environment variables |
+
+Implementation details and the current validation boundary are in the [media plugin and GPU scheduling implementation record](https://github.com/Maizer/lumichera_service/blob/main/docs/media-pluginization-and-gpu-scheduling-implementation.md).

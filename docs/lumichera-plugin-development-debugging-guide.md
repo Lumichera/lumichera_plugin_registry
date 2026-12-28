@@ -10,7 +10,7 @@
 
 - **只想开发一个存储插件（不限语言，下文代码以 Go 为例）**：看 [第 1–3 章](#sec-1)；需要查完整协议契约、跨语言实现要求、配置 Schema 与 OAuth 写回时再翻 [附录 A](#sec-appendix-a)。
 - **开发或调试 FFmpeg 媒体处理插件（`lumichera_media_ffmpeg`）**：看 [第 1–3 章](#sec-1) 了解托管插件通用规则，再看 [附录 B](#sec-appendix-b) 的清单、构建、本地联调与排查步骤。
-- **只想开发或接入一个外部 AI / 地理 HTTP 服务**：看 [第 1、2、4、5、7 章](#sec-1) 即可，附录 A 可跳过。
+- **开发或接入外部 AI / 地理 HTTP 服务**：看 [第 1、2、4、5、7 章](#sec-1)；同机 GPU AI 插件还需阅读[附录 C](#sec-appendix-c)。
 - **准备打包并发布插件到官方目录**：看 [第 2 章](#sec-2)、[第 6 章](#sec-6) 和 [第 8 章（发布验收）](#sec-8-sub5)；运维审批、撤销与签名发布见[官方目录日常运维手册](https://github.com/Lumichera/lumichera_plugin_registry/blob/main/docs/operations.md)。
 
 ### 高频术语大白话
@@ -104,6 +104,10 @@
   - [B.8 GPU 调度与并发配置](#sec-app-b-8)
   - [B.9 发布现状](#sec-app-b-9)
   - [B.10 常见故障排查](#sec-app-b-10)
+- [附录 C：外部 AI 插件 GPU 调度与验收](#sec-appendix-c)
+  - [C.1 接入边界与启动参数](#sec-app-c-1)
+  - [C.2 租约生命周期与设备绑定](#sec-app-c-2)
+  - [C.3 灰度、验收与排查](#sec-app-c-3)
 
 <a id="sec-1"></a>
 ## 1. 插件形式总览
@@ -199,7 +203,7 @@ app_dir = './app'
   expand/
     <manifest.id>/                 # 插件包目录，文件夹名必须与 manifest.json 里的 id 完全一致
       manifest.json                # 插件清单
-      config.schema.json           # 托管（managed）插件可选配置 Schema（UTF-8 LF）
+      config.schema.json           # Storage 插件必填的配置 Schema（UTF-8 LF）
       ...可执行文件或静态资源...
     icon/                          # 宿主统一保存的插件图标
   data/
@@ -329,7 +333,7 @@ app_dir = './app'
 - `mode` 只能是 `managed`；声明 `external` 返回 `ErrStorageModeUnsupported`。
 - `storage_protocol_version` 必须等于 `"1"`。
 - `storage_type` 规范化后恰好一个类型，匹配 `^[a-z][a-z0-9_-]{0,63}$`，禁止 `local`。
-- `config_schema`（可选，强烈推荐）：包内相对路径（例如 `"config.schema.json"`），指向描述用户配置项的 JSON Schema 文件（≤ 32 KiB、最多 64 个字段、最多 16 个分组、UTF-8 无 BOM 且统一使用 LF 换行，禁止尾随内容、重复键、`NaN`/`Infinity` 与未知顶层字段）。禁止路径穿越与符号链接，`mode == "managed"` 的任意插件类型均可声明（仅 `external` 插件不可声明）。清单解析阶段仅建议加入 `runtime.required_files`，但**开发与发布验收要求**同步列入 `runtime.required_files` 并确保与二进制编译期内嵌字节 SHA-256 一致。安装、本地扫描与启动前宿主均会校验文件合法性与原始字节 SHA-256。详细字段、类型与位置角色规范见[附录 A §2.3 配置 Schema 规范](#sec-app-a-2-3)。
+- `config_schema`（必填）：包内相对路径（例如 `"config.schema.json"`），指向描述用户配置项的 JSON Schema 文件（≤ 32 KiB、最多 64 个字段、最多 16 个分组、UTF-8 无 BOM 且统一使用 LF 换行，禁止尾随内容、重复键、`NaN`/`Infinity` 与未知顶层字段）。禁止路径穿越与符号链接，Storage 清单必须声明（缺失返回 `ErrConfigSchemaRequired`），`external` 插件不可声明。声明后必须同步列入 `runtime.required_files`，并与二进制编译期内嵌字节 SHA-256 一致。安装、本地扫描与启动前宿主均会校验文件合法性与原始字节 SHA-256。详细字段、类型与位置角色规范见[附录 A §2.3 配置 Schema 规范](#sec-app-a-2-3)。
 - `transport` 必须是 `grpc/1/mtls`。
 - `compatibility.min_service_version` 必须是合法 SemVer 且 `>= 1.5.0`；缺省或低于下界返回 `ErrManagedMinVersionRequired`。
 - `health.path` 必须省略（声明 `transport` 的托管 Storage 写 `health.path` 返回 `ErrLegacyManagedArg`；示例也不要写空字符串）。
@@ -387,7 +391,7 @@ func buildInstance(req storage.InstanceInitRequest) (storage.PluginBuiltInstance
 
 `ManagedPluginConfig` 没有 `HealthPath` 字段；进程健康通过标准 gRPC `grpc.health.v1.Health` 上报。
 
-当插件在 `manifest.json` 中声明了 `config_schema` 时，示例中的运行器通过 `ManagedPluginConfig.ConfigSchemaRaw` 接收与包内 `config.schema.json` 字节完全一致的内容。`RunManagedPlugin` 会校验 Schema，并在 `GetCapabilities` 中上报摘要供宿主核对。配置要求见[附录 A §2.3](#sec-app-a-2-3)。
+Storage 插件的 `manifest.json` 必须声明 `config_schema`，示例中的运行器通过 `ManagedPluginConfig.ConfigSchemaRaw` 接收与包内 `config.schema.json` 字节完全一致的内容。`RunManagedPlugin` 会校验 Schema，并在 `GetCapabilities` 中上报摘要供宿主核对。配置要求见[附录 A §2.3](#sec-app-a-2-3)。
 
 `Builders` 按 `driver_type` 选择构造函数。`GRPCPluginServer` 会自动对构造结果做类型断言，检测以下可选能力接口：
 
@@ -595,6 +599,12 @@ POST /storage/drivers/acme_demo/test
 | `--plugin-version` / `LUMICHERA_PLUGIN_VERSION` | 版本号，默认 `1.0.0` |
 | `--icon` / `LUMICHERA_PLUGIN_ICON` | 图标文件路径；不传时使用内置 SVG |
 | `--allow-insecure-no-auth` | 仅允许在未配置 `--service-url` 的本地调试场景显式关闭鉴权 |
+| `--gpu-ipc-endpoint` / `LUMICHERA_GPU_IPC_ENDPOINT` | 同机宿主受保护的 GPU IPC 端点，须与宿主配置一致 |
+| `--require-gpu-scheduler` | 要求 GPU 使用宿主调度器；非 CPU 模式缺少 IPC 端点时拒绝使用 GPU |
+| `LUMICHERA_GPU_SCHEDULER_MODE` / `LUMICHERA_GPU_REQUIRE_SCHEDULER` | 分别设为 `enforce` 或 `1` 可启用上述强制要求 |
+| `--device-mode` / `LUMICHERA_AI_DEVICE_MODE` | `auto`、`gpu` 或 `cpu`；纯 CPU 部署显式设置 `cpu` |
+
+GPU IPC 接入与灰度要求见[附录 C](#sec-appendix-c)。
 
 启动方式不限：只要把鉴权 Token、宿主地址、本插件可达地址（以及可选的模型目录）传给服务即可。下面给出**跨平台通用（Linux / macOS / Windows 均适用）的直接命令行启动方式**（若系统把 Python 命令命名为 `python3`，替换 `python` 即可）：
 
@@ -732,7 +742,7 @@ GET /config/rsa/publickey
 ```
 
 - 已存在同 ID 记录时，再次注册会更新元信息、访问地址或运行态；如果是通过本地目录导入（`local`）或商店安装（`store`）的插件，宿主会校验注册请求里的 `type` 和 `protocol_version` 与原插件清单一致，冲突时拒绝（返回 `ErrIdentityMismatch` 或 `ErrProtocolVersionMismatch`）。
-- **注销路由与方法**：当前宿主提供的注销接口为 `POST /appstore/expand/register/delete`（表单字段 `info`）。仓库内 [service_register.py](https://github.com/Maizer/lumichera_service/blob/main/plugins/ai/service_register.py) 的 `unregister()` 仍使用旧路由 `DELETE /appstore/expand/register`，直连当前宿主会注销失败，依赖注销完成的地址或令牌轮换也会中断；在该参考客户端完成适配（独立代码修复项）前，调用方需改发 `POST` 注销。
+- **注销路由与方法**：当前宿主提供的注销接口为 `POST /appstore/expand/register/delete`（表单字段 `info`）。仓库内 [service_register.py](https://github.com/Maizer/lumichera_service/blob/main/plugins/ai/service_register.py) 的 `unregister()` 仍使用旧路由 `DELETE /appstore/expand/register`。参考客户端的 `unregister()` 使用同一路由；其他调用方同样须使用 `POST`，不要再调用旧 `DELETE /appstore/expand/register`。
 - **注销行为**：直接反向注册（`manual`）的记录注销后会整条删除（含图标和运行态）；通过本地目录或商店安装（`local` / `store`）的记录注销时会保留插件包目录、登记记录、版本、来源和启用状态，只清空实际访问地址并把运行态置为 `stopped`，下次用新地址重新注册同一 ID 即可恢复业务。
 - 注销请求的载荷包含 `id`、`url`、`key`、`time` 等字段（会忽略 `protocol_version`）；`url` 和 `key` 必须与宿主当前登记的记录一致，否则返回 `401`。
 - `Storage` 类型不能通过 `/appstore/expand/register` 手工注册；托管 gRPC 插件也不走 HTTP 注册/注销接口。
@@ -944,6 +954,8 @@ python plugins/ai/test_ai_plugins.py
 - `invalid_manifest` / `incompatible_host` / `preflight_failed`
 - `start_failed` / `handshake_failed`
 - `process_exited` / `circuit_open`
+- `config_schema_invalid` / `config_schema_mismatch`（Storage 配置 Schema 缺失、非法或与 Catalog 摘要不一致）
+- `transport_unavailable`（托管插件 gRPC 传输不可用）
 - `unreachable` / `unauthorized` / `http_error` / `invalid_response`
 - `registry_blocked`
 
@@ -969,10 +981,11 @@ python plugins/ai/test_ai_plugins.py
 <a id="sec-6-1"></a>
 ### 6.1 打包与版本
 
-当前有两类包可发布到 Registry：
+当前有三类包可发布到 Registry：
 
-1. **Managed Storage 托管程序包**：ZIP 根目录放置 `manifest.json`、`runtime.command` 指向的可执行文件以及 `config_schema` 指向的 `config.schema.json`（若声明，须同时列入 `runtime.required_files` 并与二进制编译期内嵌字节一致），满足 `grpc/1/mtls` 清单规则。面向 Unix 的托管程序须保留可执行位。
+1. **Managed Storage 托管程序包**：ZIP 根目录放置 `manifest.json`、`runtime.command` 指向的可执行文件以及 `config_schema` 指向的 `config.schema.json`（必填，须同时列入 `runtime.required_files` 并与二进制编译期内嵌字节一致），满足 `grpc/1/mtls` 清单规则。面向 Unix 的托管程序须保留可执行位。
 2. **External 外部登记包**：ZIP 根目录放置 `manifest.json`（以及可选 PNG 图标和部署说明），用于登记插件身份与版本元信息；宿主不会用该 ZIP 部署或启动外部服务，部署方须另行部署并反向注册。
+3. **MediaProcessing 托管媒体包**：ZIP 根目录放置 `manifest.json`、`runtime.command` 指向的可执行文件及全部 FFmpeg 运行库（均须列入 `runtime.required_files`），声明 `media_protocol_version: "1"` 与 `grpc/1/mtls` 清单规则；不得声明 `storage_type` / `storage_protocol_version`，暂不接受 `config_schema`。发布状态与制品要求见[附录 B.9](#sec-app-b-9)。
 
 ZIP 层级与体积约束：
 
@@ -1051,7 +1064,7 @@ acme_storage-1.0.0-windows-amd64.zip
 
 静态检查命令需从**对应的仓库根目录**运行（以下示例假定 ZIP 和 `release-assets.json` 位于当前目录的 `dist` 下）：
 
-1. **在 `lumichera_plugins_control` 仓库根目录**运行单包与整版校验。以下示例使用当前控制工具已支持的 **External** 包（与 §6.2 示例附件名一致；预发布版本将 `--no-prerelease` 改为 `--prerelease`）：
+1. **在 `lumichera_plugins_control` 仓库根目录**运行单包与整版校验。以下示例使用 **External** 包（与 §6.2 示例附件名一致；预发布版本将 `--no-prerelease` 改为 `--prerelease`）：
 
 ```powershell
 python -m app.cli inspect .\dist\acme_imgtext_vector-1.0.0-any-any.zip --os any
@@ -1060,7 +1073,7 @@ python -m app.cli verify-release --plugin-id acme_imgtext_vector --release-asset
 
    `inspect` 检查单个 ZIP 结构和 `manifest.json`；`verify-release` 额外检查 Git 标签、版本、预发布标记、`release-assets.json` 及同一 Release 多包一致性。两条命令均要求包内显式写入 `"protocol_version": "1"`。
 
-> **Storage 发布前提（控制侧与工作流已解除阻塞，2026-12-22）**：`lumichera_plugins_control` 提交 `34221bda67cca3add57b5dafe0b6e2ca7d696b0d` 与本仓库全部 4 条工作流（`validate.yml`、`panel-ci.yml`、`sign-publish.yml`、`renew.yml`）已统一升级并支持 `Storage`、`protocol_version: "1"`、V1 制品字段及面板构建（替代 2026-12-20 对旧提交 `29c323b` 的历史阻塞记录）。Storage 包可使用与 §3.2–3.3、§6.1–6.2 一致的 ID 和文件名执行静态检查：
+> **Storage / MediaProcessing 发布前提**：`lumichera_plugins_control` 固定提交 `b6bdad1d4b1a8bf831c2545ff65df60e994ebbf6` 与本仓库全部 4 条工作流（`validate.yml`、`panel-ci.yml`、`sign-publish.yml`、`renew.yml`）的固定提交一致，支持 `Storage`、`MediaProcessing`、`protocol_version: "1"`、V1 制品字段及面板构建。升级历史见[官方目录日常运维手册](./operations.md)。Storage 包可使用与 §3.2–3.3、§6.1–6.2 一致的 ID 和文件名执行静态检查：
 > ```powershell
 > python -m app.cli inspect .\dist\acme_storage-1.0.0-windows-amd64.zip --os windows
 > python -m app.cli verify-release --plugin-id acme_storage --release-assets .\dist\release-assets.json --tag v1.0.0 --no-prerelease
@@ -1098,6 +1111,7 @@ GET  /appstore/expand/status?id=...      -> 确认 ready
 
 - **External 插件**：确认宿主已记录登记包信息后，另行部署并启动外部服务，通过 `POST /appstore/expand/register` 反向注册（`id` 与登记包一致）；核对 `GET /appstore/expand/list` 中的 `Source="store"`、`Url` 与 `Activated=true`，确认 `/model/status` 返回 `ready` 且宿主可调用业务接口；分别验收 `manual` 与 `local`/`store` 的注销结果（见 §4.5）。
 - **Managed Storage 插件**：验证宿主已成功拉起进程、完成 stdin 启动帧握手、`mTLS` 双向认证（有效证书通过、无效/缺失证书被拒）及 gRPC `Health.Check` 返回 `SERVING`；检查 `GET /appstore/expand/status` 为 `ready`，并按 §3.5 绑定存储实例测试读写。
+- **MediaProcessing 托管媒体插件**：验证进程拉起、stdin 启动帧握手与 mTLS 双向认证，`Health.Check` 返回 `SERVING`，`GET /appstore/expand/status` 为 `ready`；并按[附录 B.6](#sec-app-b-6)、[B.7](#sec-app-b-7) 验证 `GetCapabilities` 与 HLS（`m3u8` / `ts`）请求。
 
 Registry 准入、TUF 签名、升级回滚和错误码的完整细节见[附录 A](#sec-appendix-a) 第 12 章及 [service/app/expand](https://github.com/Maizer/lumichera_service/tree/main/src/service/app/expand) 源码。
 
@@ -1147,9 +1161,9 @@ Registry 准入、TUF 签名、升级回滚和错误码的完整细节见[附录
 <a id="sec-8-sub2"></a>
 ### Managed Storage
 
-- [ ] `--check` 退出码 0 且输出 `transport=grpc/1/mtls`（声明 `ConfigSchemaRaw` 时含 `config_schema_version=1`）
+- [ ] `--check` 退出码 0 且输出 `transport=grpc/1/mtls`（包含 `config_schema_version=1`）
 - [ ] 插件清单包含 `transport: grpc/1/mtls`、`--bootstrap-stdin`、`${PORT}`，无 `health.path`、`--token`、`${TOKEN}`、`--service-url`
-- [ ] 声明 `config_schema` 时，`config.schema.json` 使用 UTF-8 LF 编码、体积 ≤ 32 KiB、已列入 `runtime.required_files`，与二进制编译期内嵌字节 SHA-256 一致，且正确声明 `secret` / `managed` 与 `location_role`
+- [ ] `config.schema.json` 使用 UTF-8 LF 编码、体积 ≤ 32 KiB、已列入 `runtime.required_files`，与二进制编译期内嵌字节 SHA-256 一致，且正确声明 `secret` / `managed` 与 `location_role`
 - [ ] `runtime.env_type`、`command`、`required_files` 可被预检解析
 - [ ] 首帧 30 秒内读取，后续启动帧轮换可处理；进程退出/管道异常触发停机
 - [ ] gRPC 必需服务、`Describe` 身份/版本与 `GetCapabilities` 的 `storage_type` 全部匹配
@@ -1173,12 +1187,13 @@ Registry 准入、TUF 签名、升级回滚和错误码的完整细节见[附录
 
 - [ ] `/model/status` 四字段均为字符串，状态取值合法，失败时返回明确 `error_code`
 - [ ] Bearer Token 强制校验，注册 key 与服务 token 一致
-- [ ] 反向注册加密格式、时间戳、图标符合约定；使用 `POST /appstore/expand/register/delete` 注销；参考客户端旧 `DELETE` 限制已标明；**按来源分别验收注销结果**：`manual` 记录整条删除，`local`/`store` 记录保留安装记录、版本、来源及启用状态，清空访问地址且运行态变为 `stopped`
+- [ ] 反向注册加密格式、时间戳、图标符合约定；使用 `POST /appstore/expand/register/delete` 注销；**按来源分别验收注销结果**：`manual` 记录整条删除，`local`/`store` 记录保留安装记录、版本、来源及启用状态，清空访问地址且运行态变为 `stopped`
 - [ ] 首次手工注册默认未启用；在宿主 `GET /appstore/expand/list` 核对 `Id`、`Source`、`Url`、`Activated`，若未启用则 `PATCH /appstore/expand/active`，再核对 `GET /appstore/expand/status` 为 `ready` 且 `Online=true`
 - [ ] 使用 `external` 登记包时，外部服务反向注册的 `id` 与包内 `manifest.json` 一致，未额外生成多余的 `manual` 记录
 - [ ] 业务接口响应结构、维度/流格式和超时满足宿主校验；已从宿主侧发起实际业务请求验证调度成功
 - [ ] 跨主机部署时监听地址、广告地址、Service 地址三者可达
 - [ ] 状态接口可在模型加载失败时暴露失败信息，并在修复后恢复到 `ready`
+- [ ] 同机 GPU AI 插件按[附录 C](#sec-appendix-c)验证 IPC、租约生命周期、断线恢复与实际落卡；纯 CPU 插件显式配置 `cpu` 并核对合规报告
 
 <a id="sec-8-sub4"></a>
 ### 安全
@@ -1206,7 +1221,6 @@ Registry 准入、TUF 签名、升级回滚和错误码的完整细节见[附录
 
 - [存储插件开发与接入规范（附录 A）](#sec-appendix-a)
 - [存储插件配置 Schema 规范](#sec-app-a-2-3)
-- [存储 OAuth 授权前端接入说明](https://github.com/Maizer/lumichera_service/blob/main/docs/storage-oauth-frontend-guide.md)
 - [存储配置 Schema 核心包与内置源](https://github.com/Maizer/lumichera_service/tree/main/src/core/storageschema)
 - [托管传输与启动帧](https://github.com/Maizer/lumichera_service/tree/main/src/core/plugintransport)
 - [托管 Storage gRPC 客户端/服务端](https://github.com/Maizer/lumichera_service/tree/main/src/core/storage)
@@ -1258,7 +1272,7 @@ Registry 准入、TUF 签名、升级回滚和错误码的完整细节见[附录
 硬性约束：
 
 1. `type == "Storage"` 的扩展 v1 **只允许** `mode: "managed"`，`runtime.auto_start` 必须为 `true`。
-2. `storage_type` 必须恰好声明**一个**驱动类型（小写、去重后唯一），且**禁止**包含 `"local"`；声明多个不同类型返回 `ErrMultipleStorageDrivers`。
+2. `storage_type` 必须为单个字符串（规范化后小写），且**禁止**为 `"local"`；旧数组字段 `storage_drivers` 返回 `ErrLegacyStorageDrivers`。
 3. 新插件**必须声明** `transport: {"protocol":"grpc","version":"1","security":"mtls"}`，且 `compatibility.min_service_version` 必须存在且不低于 `1.5.0`（首个支持 Managed gRPC 的宿主版本）。
 4. 禁止通过 `POST /appstore/expand/register` 手工注册 `Storage` 类型。
 5. 插件只监听 `127.0.0.1:${PORT}`，不提供也不能提供 REST 监听器；宿主对托管插件也不会再分配 HTTP 端点或 `--token`。
@@ -1388,25 +1402,25 @@ type Storage interface {
 | `name` / `version` | 是 | `name` ≤32 UTF-8 字节；`version` 必填且与 Registry 版本记录一致 |
 | `protocol_version` | 是 | 必填字符串，解析阶段去首尾空白并要求非空（省略、`null`、空串、纯空白或非字符串按无效 Manifest 拒绝）；当前宿主仅支持 `"1"`，其余值（如 `"1.0"`、`"2"`）在兼容性校验阶段返回 `ErrIncompatible` + `ErrUnsupportedProtocolVersion` |
 | `storage_protocol_version` | 是 | 精确等于 `"1"`；缺失 `ErrStorageProtocolVersionRequired`，不支持版本 `ErrIncompatible` + `ErrUnsupportedStorageProtocolVersion` |
-| `storage_type` | 是 | 恰好**一个**规范化驱动类型（首字符 `a-z`，其余 `a-z0-9_-`，≤64，禁止 `"local"`）；缺失 `ErrStorageDriversRequired`，非法项 `ErrInvalidStorageDriver`，多个不同项 `ErrMultipleStorageDrivers` |
-| `config_schema` | 否（强烈推荐） | 包内相对路径（如 `"config.schema.json"`）；所有 `mode == "managed"` 托管插件均可声明（不限插件 `type`），`external` 清单不可声明；`Storage` 插件额外要求 Schema 中 `driver_type` 与 `storage_type` 一致；禁止 `..`、绝对路径与符号链接/重解析点；文件须为合法 UTF-8 JSON（推荐 LF 换行）且 ≤ 32 KiB；详情见 [§2.3](#sec-app-a-2-3) |
+| `storage_type` | 是 | 单个规范化驱动类型（首字符 `a-z`，其余 `a-z0-9_-`，≤64，禁止 `"local"`）；缺失 `ErrStorageTypeRequired`，非法值 `ErrInvalidStorageType`；使用旧数组字段 `storage_drivers` 返回 `ErrLegacyStorageDrivers` |
+| `config_schema` | 是（Storage） | 包内相对路径（如 `"config.schema.json"`）；Storage 清单必须声明（缺失返回 `ErrConfigSchemaRequired`），`external` 清单不可声明；`MediaProcessing` 宿主可解析但官方目录暂不接受（见[附录 B.2](#sec-app-b-2)）；`Storage` 插件额外要求 Schema 中 `driver_type` 与 `storage_type` 一致；禁止 `..`、绝对路径与符号链接/重解析点；文件须为合法 UTF-8 JSON（推荐 LF 换行）且 ≤ 32 KiB；详情见 [§2.3](#sec-app-a-2-3) |
 | `mode` | 是 | 仅 `"managed"`；声明 `external` 返回 `ErrStorageModeUnsupported` |
-| `transport` | 是（新插件） | 固定填 `{"protocol":"grpc","version":"1","security":"mtls"}`（规范化去空白/小写）。严格准入校验下：缺失返回 `ErrTransportRequired`，非 `grpc/1/mtls` 返回 `ErrUnsupportedTransport`，非托管 Storage 声明返回 `ErrTransportNotAllowed`（历史过渡兼容说明见表下方） |
-| `compatibility.os` / `.arch` | 否 | 留空表示任意；官方托管当前只认证 `windows` / `amd64`，跨平台发布须逐平台实测后再声明 |
+| `transport` | 是 | 固定填 `{"protocol":"grpc","version":"1","security":"mtls"}`（规范化去空白/小写）。缺失返回 `ErrTransportRequired`，非 `grpc/1/mtls` 返回 `ErrUnsupportedTransport`；非托管 gRPC 类型（`external` 或非 `managed` 清单）声明 `transport` 返回 `ErrTransportNotAllowed` |
+| `compatibility.os` / `.arch` | 否 | 留空表示任意；以各插件在 Registry 登记的制品为准，跨平台发布须逐平台实测后再声明 |
 | `compatibility.min_service_version` | **是**（声明 transport 时） | 必须为合法 SemVer 且 `>= 1.5.0`（`ManagedFirstGRPCHostVersion`），缺失或低于下界返回 `ErrManagedMinVersionRequired`；亦应与目录制品 `min_service_version` 保持一致 |
 | `compatibility.max_service_version` | 否 | 受限 SemVer 闭区间；需满足 `min <= max` |
 | `health.path` | **禁止** | 声明 `transport` 的托管 Storage 包若填写 `health.path` 返回 `ErrLegacyManagedArg`（探活已改为 gRPC）。**必须省略** |
 | `health.interval_sec` / `timeout_sec` / `ready_timeout_sec` | 否 | 缺省 15 / 5 / 120；上限 3600 / 300 / 3600。`timeout_sec` 用于周期 gRPC 探活，`ready_timeout_sec` 为启动握手总期限 |
 | `runtime.env_type` | 是 | `"binary"`（推荐）/ `"venv"` / `"system"`；`binary`/`venv` 只能在包目录内解析命令，不回退 `PATH` |
 | `runtime.command` | 是 | 按 `runtime.env_type` 解析：`binary` / `venv` 为相对包目录的路径（允许子目录，如 `bin/storage-plugin-<type>.exe`；不回退 `PATH`，Windows 无后缀按 `PATHEXT` 尝试、Unix 检查可执行位）；`system` 为不含 `/` 或 `\` 的裸命令名（禁止绝对路径），从合并后的环境 `PATH` 查找 |
-| `runtime.args` | 是（功能必需） | 必须包含 `--bootstrap-stdin` 与 `${PORT}`（清单校验检查存在 `${PORT}` 占位符；运行时必须以 `--port ${PORT}` 传入端口），即推荐 `["--port","${PORT}","--bootstrap-stdin"]`。禁止声明旧 REST 原型参数：`--token`/`-token`/`--token=…`/`-token=…`、任何包含 `${TOKEN}` 的项、`--service-url`/`${SERVICE_URL}`、`--register`；违反任一项返回 `ErrLegacyManagedArg` |
+| `runtime.args` | 是（功能必需） | 必须包含 `--bootstrap-stdin` 与 `${PORT}`（清单校验检查存在 `${PORT}` 占位符；运行时必须以 `--port ${PORT}` 传入端口），即推荐 `["--port","${PORT}","--bootstrap-stdin"]`。禁止声明旧 REST 原型参数：`--token`/`-token`/`--token=…`/`-token=…`、任何包含 `${TOKEN}` 的项、`--service-url`/`${SERVICE_URL}`、`--register`；违反任一项返回 `ErrLegacyManagedArg`；缺少 `--bootstrap-stdin` 返回 `ErrBootstrapStdinRequired`，缺少 `${PORT}` 返回 `ErrManagedPortRequired` |
 | `runtime.required_files` | 建议 | 至少包含可执行文件；声明 `config_schema` 时应同步列入（如 `["storage-plugin-<type>.exe","config.schema.json"]`）；每项必须存在且非目录，禁止绝对路径与 `..` |
 | `runtime.check_args` | 建议 | `["--check"]`；安装暂存期与每次启动预检执行，5 秒超时，依赖进程树隔离；不做 `${PORT}`/`${TOKEN}` 占位替换 |
 | `runtime.auto_start` | 否（缺省 `true`） | 可省略（缺省视为 `true`）；Storage 要求不能为 `false`，仅显式设为 `false` 时返回 `ErrStorageAutoStartRequired` |
 | `runtime.env` | 否 | 追加环境变量；**不要**在此写入密钥（会被持久化到配置） |
 | `models` | 否 | 存储插件通常不需要 |
 
-> `ParseManifest` 对缺失 `transport` 的历史包保持过渡解析。安装暂存期仅在**目录或包内任一方声明 `transport`** 时才调用 `ValidateManagedTransport()` 做严格校验（双方均未声明的历史 REST 原型包在过渡期仍暂放行）。因此新插件必须完整声明 `transport` 与 `--bootstrap-stdin`，不得依赖该过渡期放行。
+> 清单校验会调用 `ValidateManagedTransport()`：托管 gRPC 清单（Storage / MediaProcessing）缺失 `transport` 即被拒绝，不存在过渡期放行。所有托管 gRPC 包均须完整声明 `transport` 与 `--bootstrap-stdin`。
 
 <a id="sec-app-a-2-2"></a>
 #### 2.2 推荐清单
@@ -1458,7 +1472,7 @@ type Storage interface {
 <a id="sec-app-a-2-3"></a>
 #### 2.3 配置 Schema 规范（`config.schema.json` · v1）
 
-托管存储插件通过随包静态交付的 `config.schema.json`（与二进制编译期内嵌同一份原始 UTF-8 LF 字节）向宿主及前端声明用户配置表单、前置校验规则、脱敏/托管键分类以及换绑后端位置角色。未声明 `config_schema` 的历史插件继续以 `version = 0`、`sha256 = ""` 兼容运行；新插件强烈建议声明。
+托管存储插件通过随包静态交付的 `config.schema.json`（与二进制编译期内嵌同一份原始 UTF-8 LF 字节）向宿主及前端声明用户配置表单、前置校验规则、脱敏/托管键分类以及换绑后端位置角色。托管 Storage 插件必须声明 `config_schema`；`version = 0`、`sha256 = ""` 的无 Schema 兼容路径已移除，缺失时安装与启动均会被拒绝。
 
 ##### 完整示例（第三方 `acme` 插件）
 
@@ -1577,18 +1591,18 @@ type Storage interface {
 | 退出码 | 场景 |
 |---|---|
 | `0` | `--check` 通过；或运行期收到 `PluginControl.Shutdown` / `SIGINT` / `SIGTERM` 后正常退出 |
-| `1` | `--check` 时 `PluginID` 为空、`Builders` 为空或 `ConfigSchemaRaw` 解析校验失败；读取首帧失败/超时；`NewServerSession` 失败；`NewGRPCPluginServer` 失败；监听失败；`Serve` 异常退出 |
+| `1` | `--check` 时 `PluginID` 为空、`Builders` 为空、`ConfigSchemaRaw` 为空或解析校验失败；读取首帧失败/超时；`NewServerSession` 失败；`NewGRPCPluginServer` 失败；监听失败；`Serve` 异常退出 |
 | `2` | 参数解析失败；缺少 `--port`；缺少 `--bootstrap-stdin` |
 
 > 仅传 `--port` 而未提供 `--bootstrap-stdin` 属于缺参，进程会立即以退出码 `2` 退出，不会进入首帧读取；只有同时提供 `--port` 与 `--bootstrap-stdin` 后才会读取 stdin 首帧，首帧读取失败、管道提前关闭或等待超过 30 秒时以退出码 `1` 退出。
 
-`--check` 成功输出固定格式并退出（未声明 `ConfigSchemaRaw` 时不含尾部 `config_schema_version=1`）：
+`--check` 成功输出固定格式并退出（输出尾部包含 `config_schema_version=1`）：
 
 ```text
 ok plugin=<plugin_id> version=<version> storage_protocol=1 transport=grpc/1/mtls config_schema_version=1
 ```
 
-`--check` 只校验 `PluginID` 非空、`Builders` 非空以及 `ConfigSchemaRaw`（若非空）合法性，不实例化驱动、不读取远端凭据。
+`--check` 只校验 `PluginID` 非空、`Builders` 非空以及 `ConfigSchemaRaw` 非空且合法，不实例化驱动、不读取远端凭据。
 
 <a id="sec-app-a-3-2"></a>
 #### 3.2 传输与鉴权（mTLS + 会话令牌）
@@ -1682,7 +1696,7 @@ ok plugin=<plugin_id> version=<version> storage_protocol=1 transport=grpc/1/mtls
 
 | 服务 | RPC | 请求 → 响应 | 说明 / 依赖能力 |
 |---|---|---|---|
-| `StorageInstance` | `GetCapabilities` | `GetCapabilitiesRequest` → `GetCapabilitiesResponse` | 插件 ID、版本、`storage_protocol_version`、`storage_type`、`caps`、`oauth_provider`；`config_schema_version` / `config_schema_sha256` 已启用双向一致性校验，未声明 Schema 的插件分别返回 `0` / 空字符串 |
+| `StorageInstance` | `GetCapabilities` | `GetCapabilitiesRequest` → `GetCapabilitiesResponse` | 插件 ID、版本、`storage_protocol_version`、`storage_type`、`caps`、`oauth_provider`；`config_schema_version` / `config_schema_sha256` 已启用双向一致性校验，须与包内 Schema 一致（当前为 `1` 与 64 位小写 SHA-256） |
 | `StorageInstance` | `CreateInstance` | `CreateInstanceRequest` → `CreateInstanceResponse` | 创建实例并返回握手能力快照与分片策略 |
 | `StorageInstance` | `CloseInstance` | `CloseInstanceRequest` → `CloseInstanceResponse` | 释放实例；未知句柄幂等成功 |
 | `StorageInstance` | `CheckInstance` | `CheckInstanceRequest` → `CheckInstanceResponse` | 调用驱动 `Health`，可单独定位远端配置错误 |
@@ -1796,8 +1810,7 @@ config_schema_version=1, config_schema_sha256="<64-hex-sha256>"
 * `caps` 为**信息性**静态能力预览，宿主不会用它替换运行期能力；运行期能力以 `CreateInstanceResponse.caps` 为准。
 * `oauth_provider` 为 `true` 时，服务端必须同步注册 `StorageOAuthProvider`（`BuildAuthorizeURL` / `ExchangeCode` / `RefreshToken`），且插件 Schema 必须触发会话 OAuth 回调通道（`auth_mode: "oauth"` 或任一字段 `managed: "oauth"`），否则握手直接失败。
 * `config_schema_version` / `config_schema_sha256`（已启用双向强校验）：
-  * 若清单未声明 `config_schema`（兼容旧版插件），二者必须返回 `0` 与 `""`；
-  * 若清单声明了 `config_schema`，插件必须返回与包内 `config.schema.json` 原始字节（UTF-8、LF）一致的 `config_schema_version`（当前为 `1`）与 64 位小写十六进制 `config_schema_sha256`。宿主在启动握手与候选插件校验时会进行双向一致性比对，任一不一致或单边缺失均拒绝发布 `Ready`；
+  * 插件必须返回与包内 `config.schema.json` 原始字节（UTF-8、LF）一致的 `config_schema_version`（当前为 `1`）与 64 位小写十六进制 `config_schema_sha256`。宿主在启动握手与候选插件校验时会进行双向一致性比对，任一不一致或单边缺失均拒绝发布 `Ready`；
   * Go 插件通过 `ManagedPluginConfig.ConfigSchemaRaw`（`//go:embed`）自动完成校验与上报；跨语言插件应将同一份 LF 编码的 `config.schema.json` 嵌入或随包打包，并对其原始字节计算 SHA-256 填入响应。
 
 <a id="sec-app-a-5-2"></a>
@@ -2116,7 +2129,7 @@ Go 插件通常只需返回包装了 `storage` 哨兵的错误；`GRPCPluginServ
 | `endpoint` | `commonv1.CallbackEndpoint`，必须与会话已认证的回调端点一致（地址 + 服务端身份），否则 `CreateInstance` 以 `InvalidArgument`（`INVALID_ARGUMENT`，`BEFORE_DRIVER`）拒绝 |
 
 * **临时实例（`ephemeral=true`）永不下发租约**；服务端收到即拒绝。候选探测也不下发 `refresh_token`。
-* 插件侧 Go SDK：构建函数中使用 `storage.NewPluginOAuthWriteback(pluginID, req, nil)`（参考独立 OneDrive 插件仓库 `lumichera_storage_onedrive` 的 `main.go`；宿主仓库不再内置 OneDrive 插件入口），`GRPCPluginServer` 会把会话的 mTLS 回调通道注入 `req.CallbackWriter`。若绕过 SDK 且仅有裸回环地址（无 scheme）而没有 `CallbackWriter`，写回会返回 `ErrOAuthWritebackRequiresGRPC`，**禁止**回落到 HTTP。
+* 插件侧 Go SDK：构建函数中使用 `storage.NewPluginOAuthWriteback(pluginID, req, nil)`（参考独立 OneDrive 插件仓库 `lumichera_storage_onedriver` 的 `main.go`；宿主仓库不再内置 OneDrive 插件入口），`GRPCPluginServer` 会把会话的 mTLS 回调通道注入 `req.CallbackWriter`。若绕过 SDK 且仅有裸回环地址（无 scheme）而没有 `CallbackWriter`，写回会返回 `ErrOAuthWritebackRequiresGRPC`，**禁止**回落到 HTTP。
 * Go 插件**无需手写**回调客户端拨号、证书轮换或信任集更新；`plugintransport.ServerSession` 已处理 `ROTATE_*` / `UPDATE_CALLBACK_TRUST` 帧并在收到后执行只读 `VerifyCallback` 探测（探测失败只记录诊断，宿主依据记录决定是否继续切换）。
 
 <a id="sec-app-a-10-2"></a>
@@ -2229,7 +2242,7 @@ go build -mod=vendor -trimpath -ldflags "-s -w" -o storage-plugin-acme.exe .
 .\storage-plugin-acme.exe --check
 ```
 
-* `--check` 必须退出码为 `0` 且输出（声明 `ConfigSchemaRaw` 时带 `config_schema_version=1`）：
+* `--check` 必须退出码为 `0` 且输出（含 `config_schema_version=1`）：
 
 ```text
 ok plugin=<id> version=<v> storage_protocol=1 transport=grpc/1/mtls config_schema_version=1
@@ -2242,16 +2255,16 @@ ok plugin=<id> version=<v> storage_protocol=1 transport=grpc/1/mtls config_schem
 <a id="sec-app-a-12-2"></a>
 #### 12.2 ZIP 包
 
-* 允许顶层带一层目录；包内必须包含 `manifest.json`，且可执行文件路径与 `runtime.command` 一致（相对包根解析）；声明了 `config_schema` 的包必须一并将对应的 UTF-8 LF 文件打入包内相对路径，且与二进制编译期内嵌字节 100% 一致。
+* 允许顶层带一层目录；包内必须包含 `manifest.json`，且可执行文件路径与 `runtime.command` 一致（相对包根解析）；Storage 包必须一并将 `config_schema` 指向的 UTF-8 LF 文件打入包内相对路径，且与二进制编译期内嵌字节 100% 一致。
 * 下载与解压总量上限 **512 MiB**，条目上限 **10,000**；禁止符号链接、绝对路径与目录穿越。
 * 安装暂存阶段宿主会执行 `LoadManifestConfigSchema` 强校验（缺失、越界、符号链接、超 32 KiB 或非法 Schema 均在替换旧版本前拒绝）；升级覆盖旧 Catalog 记录前，宿主会自动将旧版 Schema 保护快照原子回填至存量绑定实例。
 * 包内 `manifest.json` 的 `id` / `type` / `version` / `mode` / `storage_type` / `storage_protocol_version` / `transport` 必须与 Registry 目录版本记录一致（`storage_type` 按规范化集合比较，协议版本按去空白字符串比较，`transport` 按规范化字段比较），否则安装以 `IdentityMismatchError` 拒绝。
-* 当目录或包内任一方声明 `transport` 时，安装暂存阶段执行严格校验：必须为 `grpc`/`1`/`mtls`，`runtime.args` 必须含 `--bootstrap-stdin` 与 `${PORT}` 且无旧 REST 参数，`compatibility.min_service_version` 必须 `>= 1.5.0`，`health.path` 必须为空；并且目录制品 `min_service_version` 必须与包内 `compatibility.min_service_version` 一致。若目录与包内**双方都未声明** `transport`（历史 REST 原型包），过渡期暂放行，但新插件禁止依赖此路径。
+* 当目录或包内任一方声明 `transport` 时，安装暂存阶段执行严格校验：必须为 `grpc`/`1`/`mtls`，`runtime.args` 必须含 `--bootstrap-stdin` 与 `${PORT}` 且无旧 REST 参数，`compatibility.min_service_version` 必须 `>= 1.5.0`，`health.path` 必须为空；并且目录制品 `min_service_version` 必须与包内 `compatibility.min_service_version` 一致。
 
 <a id="sec-app-a-12-3"></a>
 #### 12.3 Registry 版本记录
 
-在签名 `catalog.json` 中，`type == "Storage"` 的版本必须声明版本级元数据（当前 `transport` 在过渡期允许历史版本缺失，新发布版本必须声明；REST 下线后转必填）：
+在签名 `catalog.json` 中，`type == "Storage"` 的版本必须声明版本级元数据（`transport` 必填）：
 
 ```json
 {
@@ -2292,7 +2305,7 @@ ok plugin=<id> version=<v> storage_protocol=1 transport=grpc/1/mtls config_schem
 * `storage_type` 必须恰好一个规范化类型，禁止 `"local"`；`storage_protocol_version` 当前仅为 `"1"`；二者只能出现在 Storage 版本上。
 * `transport` 仅允许出现在 `managed` 版本上，三者必须非空（规范化去空白/小写），支持的值为 `grpc`/`1`/`mtls`；声明当前支持的 `grpc/1/mtls` 时，每条制品必须显式声明 `min_service_version >= 1.5.0`（`null`/`""` 不接受），且与包内 `compatibility.min_service_version` 一致。
 * `Storage` 与 `MediaProcessing` 两种 `managed` 插件均可经 Registry 发布与安装（`MediaProcessing` 的发布状态见[附录 B.9](#sec-app-b-9)）；其他声明 `managed` 的类型会返回 `ErrManagedNonStorage` 并标记不可安装。
-* 未声明 `transport` 的历史 Managed 版本在过渡期按 REST 原型解析（新插件禁止沿用）；目录解析对结构合法的未来协议版本保持前向兼容，但运行时标记 `Compatible: false` 不可安装。
+* 目录解析对结构合法的未来协议版本保持前向兼容，但运行时标记 `Compatible: false` 不可安装。
 * 每条制品必须显式声明 `min_service_version` 与 `max_service_version`（无界写 `null` 或 `""`）；`download_url` 使用 `https://github.com/{owner}/{repo}/releases/download/v{version}/{file}` 且查询串为空；`file` 必须是纯文件名且以 `.zip` 结尾。
 * `managed` 插件**禁止**用 `os: "any"` 泛化（`any` 只能搭配 `arch: "any"` 且仅适用于 `external`）；同一 `version` 下同一 `os`/`arch` 的制品主机版本区间不得重叠；`size` 必须 `> 0` 且不超过 512 MiB。
 * 发布后按 TUF 规范签名 `catalog.json` / `revocations.json`（可选 `icons/...`）。
@@ -2375,7 +2388,7 @@ plugin_id = 'lumichera_storage_<type>'
 
 | 项 | 命令/做法 |
 |---|---|
-| 自检 | `<bin> --check` 退出码 0 且输出 `ok plugin=<id> version=<v> storage_protocol=1 transport=grpc/1/mtls`（声明 `ConfigSchemaRaw` 时尾部附 `config_schema_version=1`） |
+| 自检 | `<bin> --check` 退出码 0 且输出 `ok plugin=<id> version=<v> storage_protocol=1 transport=grpc/1/mtls config_schema_version=1` |
 | 缺参 | 不带 `--port` 或 `--bootstrap-stdin` 时退出码 2 |
 | 无启动帧无法启动 | 直接运行 `<bin> --port <p> --bootstrap-stdin` 且 stdin 无首帧，应在 30 秒内超时并以退出码 1 退出；进程不会监听端口对外服务 |
 | 真实子进程握手 | 参考 `TestManagedPluginProcessServesGRPCOverBootstrapPipe`：经匿名管道写入 INIT 帧、mTLS Dial、`Describe`、`Health`、`GetCapabilities`、`CreateInstance`、`Shutdown(force=true)` 后进程退出 |
@@ -2423,7 +2436,6 @@ plugin_id = 'lumichera_storage_<type>'
 | OAuth 写回在 `CreateInstance` 阶段被拒（`InvalidArgument` / `INVALID_ARGUMENT`） | 临时实例带了租约；或 `oauth_callback.endpoint` 与会话回调端点地址/身份不一致；或会话无回调能力 | 检查插件 Schema 的 OAuth 声明，确认实例为正式实例且端点来自当前会话 |
 | OAuth 写回被拒 `FailedPrecondition` / `PermissionDenied` / `Unauthenticated` | `stale_generation`/`stale_handle`/`stale_auth_generation`/`stale_token_version`；租约被其它会话使用；回调令牌无效 | 严格 persist-before-publish；不跨句柄/会话复用写回客户端；宿主明确拒绝类 gRPC 状态码（见 §10.2）不要重试 |
 | 插件被策略阻断/升级失败 | `revocations.json` 命中；新版本未覆盖已绑定驱动类型或协议/传输不兼容；排空超时 | 解除撤销后由管理员显式重新启用；确认新包覆盖已绑定实例；检查长时间未关闭的流后重试 |
-| Windows 测试启动返回 `0xc0000135` | 主程序测试依赖 FFmpeg DLL，当前进程 `PATH` 未包含 | 将 `plugins\ffmpeg\n7.0.2\bin` 等加入当前测试会话 `PATH`（纯插件 `CGO_ENABLED=0` 构建不受影响） |
 
 ---
 
@@ -2451,7 +2463,7 @@ plugin_id = 'lumichera_storage_<type>'
 <a id="sec-app-a-appendix-a"></a>
 ### 附表 A-1：现有托管存储插件与入口对照
 
-下列插件均在独立仓库维护。每个插件的入口、清单、配置 Schema 和构建脚本都位于各自仓库根目录。查阅[迁移产物清单](https://github.com/Maizer/lumichera_service/blob/main/docs/storage-plugin-only-architecture-implementation.md)可定位这些项目。
+下列插件均在独立仓库维护。每个插件的入口、清单、配置 Schema 和构建脚本都位于各自仓库根目录。
 
 | 插件 ID | 驱动类型 | 驱动实现目录 |
 | --- | --- | --- |
@@ -2481,15 +2493,15 @@ plugin_id = 'lumichera_storage_<type>'
 5. **OAuth 回调**：[server_session.go](https://github.com/Maizer/lumichera_service/blob/main/src/core/plugintransport/server_session.go) 的 `CallbackPersistToken` / `CallbackVerifyRotation` / `PerformStagedCallbackVerification` / `PerformCallbackTrustVerification`，以及 `HostOAuth.PersistToken` / `VerifyCallback` 与 `StorageOAuth.PushTokenUpdate`（§10）。
 6. **ConfigValue**：`settings` 解码保持字符串/布尔/int64/双精度/列表/字典/显式 null 类型与 64 位整数精度（§4.5）。
 7. **进程与数据目录**：`LUMICHERA_PLUGIN_DATA_DIR`、stdout/stderr 日志、退出码与 30 秒首帧期限、优雅/强制停机时序（§3）。
-8. **配置 Schema 嵌入与握手摘要**：清单声明 `config_schema` 时，必须在二进制内嵌入与包内 UTF-8 LF `config.schema.json` 完全一致的原始字节，计算 lowercase hex SHA-256 并在 `GetCapabilities` 返回 `config_schema_version=1` 与 `config_schema_sha256`（未声明时返回 `0` 与 `""`）；禁止运行期偷读外部磁盘文件（§2.3、§5.1）。
+8. **配置 Schema 嵌入与握手摘要**：Storage 清单必须声明 `config_schema`，二进制必须内嵌入与包内 UTF-8 LF `config.schema.json` 完全一致的原始字节，计算 lowercase hex SHA-256 并在 `GetCapabilities` 返回 `config_schema_version=1` 与 `config_schema_sha256`；禁止运行期偷读外部磁盘文件（§2.3、§5.1）。
 
 <a id="sec-app-a-table2-3"></a>
 #### A-2.3 Go 插件复查清单
 
 - [ ] 插件在独立模块构建，握手报告的插件 ID 和版本与清单一致
 - [ ] Manifest 含 `transport: grpc/1/mtls`、`min_service_version >= 1.5.0`、`args: ["--port","${PORT}","--bootstrap-stdin"]`、无 `health.path`/`--token`/`${TOKEN}`，`storage_type` 恰好一项
-- [ ] 若声明 `config_schema`：包内文件为 UTF-8 LF、体积 ≤ 32 KiB、已列入 `runtime.required_files`，与 `ManagedPluginConfig.ConfigSchemaRaw`（`//go:embed`）逐字节一致，且正确声明 `secret`/`managed`、`location_role` 与 `ui.visible_when`
-- [ ] `CGO_ENABLED=0` 构建成功，`--check` 输出包含 `transport=grpc/1/mtls`（声明 `ConfigSchemaRaw` 时含 `config_schema_version=1`）
+- [ ] `config_schema` 包内文件为 UTF-8 LF、体积 ≤ 32 KiB、已列入 `runtime.required_files`，与 `ManagedPluginConfig.ConfigSchemaRaw`（`//go:embed`）逐字节一致，且正确声明 `secret`/`managed`、`location_role` 与 `ui.visible_when`
+- [ ] `CGO_ENABLED=0` 构建成功，`--check` 输出包含 `transport=grpc/1/mtls`（含 `config_schema_version=1`）
 - [ ] 驱动每次独立构造、`Get` 遵守 `offset`/`length`、`ErrNotExist` 为 `os.ErrNotExist`、`Health` 无写副作用、`Caps().LocalPath=false`
 - [ ] 只声明确实实现的可选接口；未实现时不暴露对应能力；`MultipartStrategy`/`FragmentStrategy` 数值合理（考虑 `UploadRange` 区间上限）
 - [ ] 错误经 `storage` 哨兵包装，流式写入失败时自动带 `PostCommit`/`SideEffectUncertain`；未直接返回裸 `status.Error`
@@ -2552,6 +2564,7 @@ lumichera_media_ffmpeg/
   "author": "Lumichera",
   "homepage": "https://github.com/Lumichera/lumichera_media_ffmpeg",
   "description": "Managed FFmpeg video probe, preview frame extraction, and HLS transcoding plugin for Lumichera.",
+  "icon": "icon.png",
   "protocol_version": "1",
   "media_protocol_version": "1",
   "mode": "managed",
@@ -2594,12 +2607,11 @@ lumichera_media_ffmpeg/
 
 - `type` 固定 `MediaProcessing`，`mode` 只能 `managed`（否则 `ErrMediaModeUnsupported`）。
 - 必须声明 `media_protocol_version: "1"`；缺失返回 `ErrMediaProtocolVersionRequired`，其他值兼容性检查返回 `ErrUnsupportedMediaProtocolVersion`。
-- 不得声明 `storage_type` / `storage_protocol_version`（`non-storage manifest must not declare ...`）；`config_schema` 可选，当前插件不声明，也没有用户配置项。
+- 不得声明 `storage_type` / `storage_protocol_version`（`non-storage manifest must not declare ...`）；宿主清单校验允许该字段，但官方目录暂不接受，发布包不得声明（当前插件也没有用户配置项）。
 - `transport`、`--bootstrap-stdin`、`${PORT}`、`min_service_version >= 1.5.0`、禁止 `health.path` 与旧 REST 参数等规则与 Storage 相同（`ValidateManagedTransport`）。
 - `runtime.auto_start` 允许省略（默认 `true`）；建议保持 `true`，否则宿主重启后视频能力需手动 `start`。
 - **FFmpeg DLL 必须随包分发**：可执行文件动态链接 FFmpeg 共享库，缺任何一个 DLL 时进程在 `main` 之前就会被系统以 `0xC0000135`（`STATUS_DLL_NOT_FOUND`，十进制 `-1073741515`）终止，表现为 `preflight_failed`。建议如上把 7 个 DLL 列入 `runtime.required_files`，让预检直接报出缺失文件名。
 
-> 当前仓库内 `manifest.json` 的 `required_files` 只列出了 `media-plugin-ffmpeg.exe`。打本地分发包时请同步补齐 DLL 条目，或至少确保 DLL 与可执行文件放在同一目录。
 
 <a id="sec-app-b-3"></a>
 ### B.3 进程入口与 gRPC 服务
@@ -2662,7 +2674,7 @@ sequenceDiagram
     loop 业务请求
         S->>P: Probe / ExtractFrame / TranscodeSegment（SourceDescriptor + GPUDispatchHints）
         P->>S: 反向 mTLS MediaSource.ReadAt(source_handle, offset, length)
-        P->>S: 反向 mTLS HostGPU.Acquire / Renew / Release / ReportUsage（observe / enforce）
+        P->>S: observe：HostGPU.ReportUsage；enforce：HostGPU.Acquire / Renew / Release
     end
 ```
 
@@ -2676,7 +2688,7 @@ sequenceDiagram
 <a id="sec-app-b-5"></a>
 ### B.5 构建环境与自检
 
-构建依赖（当前仅 `windows/amd64`）：
+构建依赖（支持 `windows/amd64` 与 `linux/amd64`；发布打包优先使用 `scripts/build.ps1` 或 `scripts/build-linux.sh`，下列为手工构建调试所需依赖，Linux 依赖由 `build-ffmpeg-linux.sh` 与 CI 提供）：
 
 | 依赖 | 要求 |
 | --- | --- |
@@ -2810,6 +2822,10 @@ GET /media/ts/<video-md5>?token=<播放列表中的分段 token>  # 触发 Trans
 
 `ConfigureSession` 只在握手时下发：修改 `[video]` 并发后重启插件即可生效；`[gpu_scheduler] mode` 属于宿主调度器配置，按维护窗口重启宿主生效。
 
+`enforce` 下，插件应在硬件任务前取得租约，运行期间续期，结束或取消后释放；硬解与硬编实际命中情况变化时按需调整租约。硬件路径失败时，只有输出尚未开始才能无损重试软件路径；软件路径仍受软件信号量限制。不要把 `task_token`、租约凭据或会话凭据写入日志。
+
+宿主视频处理依赖就绪的媒体插件，未就绪时相关请求返回 HTTP `503`（`video_plugin_unavailable`）。宿主无需链接 FFmpeg；FFmpeg 及其运行库由媒体插件单独构建和部署。GPU 调度器的 PostgreSQL 依赖、灰度与验收要求见[附录 C](#sec-appendix-c)。
+
 <a id="sec-app-b-9"></a>
 ### B.9 发布现状
 
@@ -2834,3 +2850,57 @@ GET /media/ts/<video-md5>?token=<播放列表中的分段 token>  # 触发 Trans
 | 业务请求报 `callback source client unavailable` / `invalid source descriptor` | 反向回调是否建立（证书轮换日志）；`source_handle` 是否已过期或被撤销 | 重启插件重建会话；长任务关注句柄过期时间 |
 | 始终走软件转码 | `GetCapabilities` 的 `hardware_types` 是否为空；GPU 驱动；`enforce` 模式下是否获得 GPU 授权 | 更新显卡驱动 / 使用带硬件加速的 FFmpeg 构建；检查 `[gpu_scheduler]` 设备与模式 |
 | 从商店安装报 `ErrManagedNonStorage` | 宿主版本是否已包含 `MediaProcessing` 的商店放行；声明的 `managed` 类型是否为 `Storage` / `MediaProcessing` | 升级宿主；或确认类型与模式配对（B.2） |
+| GPU 租约申请或续期失败 | 调度模式、设备配额、PostgreSQL 连接和合规报告中的 `restricted` / `stale_host` | 恢复账本连接并检查设备预算及插件日志；按实际能力回退软件或终止任务，勿绕过授权 |
+
+<a id="sec-appendix-c"></a>
+## 附录 C：外部 AI 插件 GPU 调度与验收
+
+本节针对与宿主**同机运行**、使用 GPU 的外部 AI 插件。HTTP 业务与状态接口仍遵循[第 4 章](#sec-4)；GPU 调度使用独立的受保护本机 IPC。跨主机 HTTP 部署不等于接入本机 GPU 调度，应分别规划和验证。托管媒体插件通过反向 mTLS 使用 `HostGPU`，见[附录 B](#sec-appendix-b)。
+
+<a id="sec-app-c-1"></a>
+### C.1 接入边界与启动参数
+
+- 宿主 `[gpu_scheduler] mode` 默认为 `off`。`observe` 记录占用，不以租约强制限制硬件；`enforce` 要求参与调度的 GPU 工作获得授权。
+- `observe` / `enforce` 的生产调度账本使用宿主配置的 PostgreSQL。账本不可用时进入 `restricted`，不会静默切换内存账本；恢复连接后宿主自动尝试恢复。
+- 本机 IPC 使用 Windows Named Pipe 或 Unix Socket，并验证进程及插件身份；不是 HTTP 回环接口。实例必须已在宿主启用，插件 ID 和实例密钥须与宿主登记一致。
+- 参考 Python AI 服务使用 `--gpu-ipc-endpoint`（或 `LUMICHERA_GPU_IPC_ENDPOINT`）连接宿主实际 `ipc_endpoint`。`--require-gpu-scheduler`、`LUMICHERA_GPU_SCHEDULER_MODE=enforce` 或 `LUMICHERA_GPU_REQUIRE_SCHEDULER=1` 启用强制要求；非 CPU 模式缺少端点时拒绝使用 GPU。
+- 纯 CPU 实例显式使用 `--device-mode cpu`（或 `LUMICHERA_AI_DEVICE_MODE=cpu`）。宿主合规审计还会检查状态中实际 `using_gpu`，不能只凭配置声称 CPU 豁免。
+
+在[第 4.3 节](#sec-4-3)的参考启动命令后，针对同机强制调度追加：
+
+```text
+--gpu-ipc-endpoint <宿主实际 IPC 端点> --require-gpu-scheduler
+```
+
+先完成插件注册、启用和身份配置，再检查 IPC 握手；不要把实例密钥写入日志或公开示例。具体端点由部署环境提供，不能把其他机器的路径直接照搬。
+
+<a id="sec-app-c-2"></a>
+### C.2 租约生命周期与设备绑定
+
+自研同机 GPU AI 插件应对照 [GPU 协议](https://github.com/Maizer/lumichera_service/blob/main/src/proto/plugin/gpu/v1/gpu.proto)和 [Python 参考运行时](https://github.com/Maizer/lumichera_service/blob/main/plugins/ai/ai_runtime.py)实现并验证：
+
+1. 模型加载前申请常驻租约及加载槽，加载期间续期；模型就绪后结算并归还加载槽。推理申请关联当前模型租约和加载代次的任务租约。
+2. 维护单调时钟续期、在途任务和释放状态；任务结束释放任务租约。模型卸载先停止新任务并排空在途请求，再通知卸载、释放模型显存及常驻租约。
+3. 断线、续期失败或释放结果不确定时暂停相关准入，重新握手并使用 `Reconcile` 交接租约。对在途或释放结果不确定的租约，须取得新句柄或宿主明确的释放确认；无法确认时保持保守状态，不报告恢复成功。只有在途工作确已排空时才能声明 `InFlightDrained`。
+4. 按宿主返回的物理设备身份绑定执行设备。参考 CUDA 实现优先使用 `device_uuid`，其次使用非负 `visible_index`；严格模式两者均缺失时拒绝使用默认卡。加载前或无法证明实际执行设备时，观察记录应标记 `unknown`，不要把仅可见的设备当作实际落卡。
+
+租约未确认不代表资源已释放。宿主可能将其保守保留为 `pending_verify`；常驻租约不会仅因为重连时未认领就自动回收。排查时结合宿主日志和进程状态，按管理员流程处理，勿直接删除账本记录。
+
+<a id="sec-app-c-3"></a>
+### C.3 灰度、验收与排查
+
+1. **`off`**：先部署并启用媒体插件，验证视频探测、预览和 HLS；确认 AI 正常加载与推理。
+2. **`observe`**：配置宿主设备及其物理标识、预算和 IPC 端点，重启宿主；同机 AI 插件连接 IPC。对照实际 GPU 设备和观察记录，检查媒体与 AI 的加载、常驻和推理事件。
+3. **部署验收**：在目标环境实测 PostgreSQL 建表、断连 fail-closed、恢复和跨重启交接；在真实多卡上验证 FFmpeg 硬解/硬编、AI 实际落卡和资源竞争；使用真实 AI 子进程验证握手、续期、推理和异常退出回收。依据实施记录，既有自动化媒体联调使用内存账本，不能替代上述实测。
+4. **切换前审计**：使用管理员身份调用 `GET /system/gpu/compliance`，检查响应数据中的 `ready_for_enforce=true`、`restricted=false`、`stale_host=false` 且 `unconnected_ai_plugins` 为空；纯 CPU 实例应出现在 `cpu_only_ai_plugins`。按 `remediation` 修复问题并复查。未登录返回 401，非管理员返回 403。
+5. **`enforce`**：完成上述验收后在维护窗口切换宿主模式并重启；为所有同机 GPU AI 实例启用强制调度并重启，再检查 `compliant=true`、实际落卡、视频处理和推理。保留故障处理与回退方案。
+
+| 现象 | 检查与处理 |
+| --- | --- |
+| 强制模式下 AI 拒绝使用 GPU | 检查 IPC 端点、插件启用状态、ID 与实例密钥；检查宿主调度模式和日志 |
+| `restricted=true` 或申请被拒绝 | 检查 PostgreSQL、代次栅栏及设备配额；恢复服务后等待自动恢复并复查合规状态 |
+| `unconnected_ai_plugins` 非空 | 按 `remediation` 接入本机 IPC；纯 CPU 实例显式配置 CPU 并确认状态报告没有使用 GPU |
+| 断线后模型或推理未恢复 | 检查重连与 `Reconcile`、未完成的在途任务和不确定释放；无法确认租约时保持停止准入 |
+| 实际落卡与配置不一致 | 检查 `device_uuid` / `visible_index`、设备可见性和驱动；在目标机器验证实际设备，而非只检查环境变量 |
+
+实施详情和当前验证边界见[媒体插件化与 GPU 资源调度实施记录](https://github.com/Maizer/lumichera_service/blob/main/docs/media-pluginization-and-gpu-scheduling-implementation.md)。

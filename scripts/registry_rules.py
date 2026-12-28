@@ -952,6 +952,8 @@ def validate_manifest(
                                 storage_meta.get("storage_type") or "",
                                 problems,
                             )
+        if is_storage and not manifest.get("config_schema"):
+            problems.append("Storage 插件必须声明 config_schema")
 
     # icon 路径与图标校验
     icon_name = None

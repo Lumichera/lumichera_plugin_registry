@@ -76,6 +76,7 @@ def _storage_manifest(**overrides):
         },
         "health": {"path": "", "interval_sec": 15, "timeout_sec": 5, "ready_timeout_sec": 120},
         "compatibility": {"min_service_version": "1.5.0", "max_service_version": "2.0.0"},
+        "config_schema": "config.schema.json",
     }
     manifest.update(overrides)
     return manifest
@@ -83,9 +84,21 @@ def _storage_manifest(**overrides):
 
 def _storage_zip(manifest=None, files=None, icon=None):
     m = manifest if manifest is not None else _storage_manifest()
+    # 默认 Schema 的 driver_type 与清单 storage_type 一致（规范化后）。
+    schema = {
+        "schema_version": 1,
+        "driver_type": str(m.get("storage_type", "")).strip().lower(),
+        "auth_mode": "static",
+        "location_contract_version": 1,
+        "location_guards": [],
+        "root": {"supported": True, "required": False},
+        "fields": [{"name": "bucket"}],
+        "groups": [{"name": "basic"}],
+    }
     all_files = {
         "manifest.json": json.dumps(m, ensure_ascii=False),
         "bin/worker.exe": b"binary",
+        "config.schema.json": json.dumps(schema, ensure_ascii=False).encode("utf-8"),
     }
     all_files.update(files or {})
     if icon is not None:
@@ -597,6 +610,12 @@ class ManifestValidationTests(unittest.TestCase):
                                      {"config.schema.json": raw}),
                         plugin_id="s3-plugin", version="1.0.0",
                     )
+        missing_declaration = _storage_manifest()
+        missing_declaration.pop("config_schema")
+        with self.assertRaisesRegex(rules.RegistryRuleError, "config_schema"):
+            rules.validate_package_zip(
+                _storage_zip(missing_declaration), plugin_id="s3-plugin", version="1.0.0",
+            )
         for path in ("/abs.json", "../schema.json"):
             with self.assertRaises(rules.RegistryRuleError):
                 rules.validate_package_zip(
