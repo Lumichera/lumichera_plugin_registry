@@ -1,0 +1,10 @@
+plugin_id: lumichera_media_ffmpeg
+repo: Lumichera/lumichera_media_ffmpeg
+schema_version: 1
+type: MediaProcessing
+name: FFmpeg Media Processing Plugin
+description: "Managed FFmpeg video probe, preview frame extraction, and HLS transcoding plugin for Lumichera."
+author: Lumichera
+homepage: "https://github.com/Lumichera/lumichera_media_ffmpeg"
+versions: []
+revocations: []
