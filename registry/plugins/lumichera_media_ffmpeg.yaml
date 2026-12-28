@@ -13,7 +13,7 @@ versions:
     commit_sha: "8e48cf542a0c3cfbecaabf10af0f3819c0f125d1"
     release_id: 500834808
     prerelease: false
-    approved: false
+    approved: true
     media_protocol_version: "1"
     transport:
       protocol: grpc
