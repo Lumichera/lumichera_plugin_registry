@@ -41,14 +41,14 @@ Migration order:
 
 ### Trust-root replacement (rebootstrap)
 
-When the existing trust chain can no longer be rotated and must be replaced wholesale with keys and a root from a fresh ceremony, complete the following steps within a single window. Do not delete any repository-level secrets before the cutover is verified; the old chain stays runnable until then:
+When the existing trust chain can no longer be rotated and must be replaced wholesale with keys and a root from a fresh ceremony, complete the following steps within a single window. Matching the migration order above, back up original values and delete repository-level secrets after verifying both environments' secret names and before running the publishing/verification workflows, so verification runs cannot silently fall back to old repository-level values:
 
 1. Run a fresh ceremony per [tuf/KEY-CEREMONY.md](../tuf/KEY-CEREMONY.md); store every passphrase in the password manager and verify each one can be retrieved.
-2. Write the new keys and passphrases into both the `online-keys` and `signing` environments, overwriting the old values. Note: once the targets pair in `signing` is overwritten, the old chain can no longer sign releases, so the remaining steps must follow immediately.
-3. Replace `tuf/1.root.json` in the repository with the new root (version must be 1) via PR, update the SHA-256 and expiry recorded in `tuf/README.md`, and merge to `main`.
+2. Write the new keys and passphrases into both the `online-keys` and `signing` environments (overwriting the old values), verify every secret name with `gh secret list --env signing` and `gh secret list --env online-keys`, and delete any remaining repository-level secrets (the new root replaces all TUF keys, so old repository-level TUF secrets cannot sign the new chain; if an environment secret is missing, restore it to the environment from backup). Note: once the targets pair in `signing` is overwritten, the old chain can no longer sign releases, so the remaining steps must follow immediately.
+3. Replace `tuf/1.root.json` in the repository with the new root (version must be 1) via PR, update the SHA-256, expiry, and rotation-window dates in `tuf/README.md`, `tuf/KEY-CEREMONY.md`, and the operations manuals, and merge to `main`.
 4. Run `Sign and publish` manually from `main` with `bootstrap=true` and approve the `signing` environment. When a release is already live, the publish script only allows reseeding if the in-repo root differs from the live `1.root.json` (an accidental bootstrap with the same root is refused), and the baseline state records the replaced root's SHA-256. TUF metadata versions restart from 1 on the new chain; catalog content revisions are unaffected.
-5. Update the host's trust anchor to the new `1.root.json`, clear the client metadata cache, and verify catalog refresh and plugin installation.
-6. Run `Discover releases` and `Renew online roles` manually to confirm the new keys work (Renew needs one real renewal to succeed). Only after everything passes, delete the old repository-level secrets and any retired GitHub App private key.
+5. Update the host's trust anchor to the new `1.root.json` (clearing the client metadata cache if needed), and verify catalog refresh and plugin installation.
+6. Run `Discover releases` manually and confirm the next real `Renew online roles` renewal succeeds; once everything passes, revoke any retired GitHub App private key in the App settings.
 
 ## Revocation
 
@@ -257,7 +257,7 @@ python -m unittest discover -s tests -p "test_registry_rules.py" -v
 Latest verification baseline:
 - CI (2026-12-19): [panel-ci run #10](https://github.com/Lumichera/lumichera_plugin_registry/actions/runs/50499391619) passed full regression on `ubuntu-latest` (including POSIX symlink checks).
 - Online & local review (2026-12-21 / 2026-12-22): [renewal run #20](https://github.com/Lumichera/lumichera_plugin_registry/actions/runs/50722797365) and [sign-publish run #7](https://github.com/Lumichera/lumichera_plugin_registry/actions/runs/50929938891) passed post-deployment verification; the new interrupted-deployment recovery test `test_12_interrupted_deployment_and_persist_approved_recovery`, rule unit tests (23/23), local control-side `sync-preview`, `tuf_publish.py verify --panel-mode required`, and browser panel inspection all passed.
-- Server integration & unit test review (2026-12-22, `lumichera_service`): all Registry, revocation, 1→2→3 root rotation, and local offline install regressions in `core/app`, `controllers/appstore/expand`, and `service/app/expand` passed; local server cache `metadata/root.json` matches `tuf/1.root.json` SHA-256 (`736c2698...`), `browse/snapshot.json` and `policy.json` verified, and the revocation drill with explicit `rev-drill-001` release (PR #25) plus `POST /appstore/registry/refresh` confirmation are complete.
+- Server integration & unit test review (2026-12-22, `lumichera_service`): all Registry, revocation, 1→2→3 root rotation, and local offline install regressions in `core/app`, `controllers/appstore/expand`, and `service/app/expand` passed; local server cache `metadata/root.json` matches `tuf/1.root.json` SHA-256 (`736c2698...`, previous trust root), `browse/snapshot.json` and `policy.json` verified, and the revocation drill with explicit `rev-drill-001` release (PR #25) plus `POST /appstore/registry/refresh` confirmation are complete.
 - Control-side `MediaProcessing` support (2026-12-28): all 4 workflows upgraded from `34221bda` to `lumichera_plugins_control` commit `b6bdad1d4b1a8bf831c2545ff65df60e994ebbf6` (remote `main`, supporting `MediaProcessing` in inspect / verify-release). Control repo offline regression passed 42/42; the workflow pin contract case `test_06` in this repository's `tests/test_panel_tuf_integration.py` now uses the new commit.
 - Control-side `Storage` upgrade regression (2026-12-22): all 4 workflows unified on `lumichera_plugins_control` commit `34221bda67cca3add57b5dafe0b6e2ca7d696b0d`, `scripts/registry_rules.py` aligned, and the legacy translation layer in `scripts/fetch_candidate_assets.py` removed; full offline regression passed 36/36 (12 existing panel/TUF tests + new `test_13_storage_plugin_verify_release_publish_panel_and_sync_preview` + 23 rule unit tests), along with `check_registration.py`, `check_revision.py`, and workflow YAML checks.
 
@@ -282,7 +282,7 @@ Preparation (T-1 day):
 
   ```bash
   sha256sum 1.root.json
-  # Expected: 736c2698753a5acf417ca3ff1a0d6582c671e4b48f693853b3bc8782c51519a2
+  # Expected: b5d32de5b2e798c21b2097a63de92d7806120d6d52393b707f58cbb4e5093c7f
   mkdir root-rotation-drill && cd root-rotation-drill
   mkdir -p repository keys staged
   cp ../1.root.json repository/root.json
@@ -295,7 +295,7 @@ Preparation (T-1 day):
 
 - Verify the `1→2` chain with the `python-tuf` script in [tuf/KEY-CEREMONY.md](../tuf/KEY-CEREMONY.md#6-生产根轮换演练运维窗口不发布候选根) and confirm it prints `root 1->2 OK`; fill the record table, then delete the entire `root-rotation-drill/` directory.
 - Acceptance: use 2 of the 3 real offline root media to produce a `1.root.json → candidate 2.root.json` signature meeting the 2/3 threshold; `python-tuf` verifies the `1→2` chain; the candidate root has version 2, threshold 2, and an expiry about one year out; neither Pages nor `tuf/` in the repository changes; the candidate root and temporary key copies are destroyed after the drill.
-- **Blocker before formal rotation**: workflows still hardcode `tuf/1.root.json`, and there is no path yet to publish a new `N.root.json` to Pages; resolve and regress this before the 90-day window starting 2027-09-03.
+- **Blocker before formal rotation**: workflows still hardcode `tuf/1.root.json`, and there is no path yet to publish a new `N.root.json` to Pages; resolve and regress this before the 90-day window starting 2027-09-29.
 
 ### 2. Plugin Center Disconnected-Host Independent Installation Verification
 

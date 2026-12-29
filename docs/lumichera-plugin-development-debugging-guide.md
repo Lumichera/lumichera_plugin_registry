@@ -1,5 +1,7 @@
 # Lumichera 插件开发与调试指南
 
+**语言**: 中文 | [English](./lumichera-plugin-development-debugging-guide.en.md)
+
 本指南覆盖 Lumichera 当前支持的全部插件形式，帮助你从选型、开发、本地接入、调试一路走到排查上线。目前宿主支持三类公开插件：
 
 - **存储插件（`Storage` · `managed`）**：由宿主自动拉起、监控和关闭的本地子进程，通过加密 gRPC（HTTP/2 + mTLS）通信，用于接入远端存储后端。
@@ -11,7 +13,7 @@
 - **只想开发一个存储插件（不限语言，下文代码以 Go 为例）**：看 [第 1–3 章](#sec-1)；需要查完整协议契约、跨语言实现要求、配置 Schema 与 OAuth 写回时再翻 [附录 A](#sec-appendix-a)。
 - **开发或调试 FFmpeg 媒体处理插件（`lumichera_media_ffmpeg`）**：看 [第 1–3 章](#sec-1) 了解托管插件通用规则，再看 [附录 B](#sec-appendix-b) 的清单、构建、本地联调与排查步骤。
 - **开发或接入外部 AI / 地理 HTTP 服务**：看 [第 1、2、4、5、7 章](#sec-1)；同机 GPU AI 插件还需阅读[附录 C](#sec-appendix-c)。
-- **准备打包并发布插件到官方目录**：看 [第 2 章](#sec-2)、[第 6 章](#sec-6) 和 [第 8 章（发布验收）](#sec-8-sub5)；运维审批、撤销与签名发布见[官方目录日常运维手册](https://github.com/Lumichera/lumichera_plugin_registry/blob/main/docs/operations.md)。
+- **准备打包并发布插件到官方目录**：看 [第 2 章](#sec-2)、[第 6 章](#sec-6) 和 [第 8 章（发布验收）](#sec-8-sub5)；运维审批、撤销与签名发布见[官方目录日常运维手册](./operations.md)。
 
 ### 高频术语大白话
 
@@ -974,9 +976,9 @@ python plugins/ai/test_ai_plugins.py
 <a id="sec-6"></a>
 ## 6. Registry 发布与安装
 
-> **适用阶段说明**：本节描述插件作者将插件打包、检查、发布到官方目录（`lumichera_plugin_registry`）并完成安装验收的完整流程。官方目录维护者的日常审批、目录与撤销文件格式、TUF 签名发布、续签及异常恢复见[日常运维手册](https://github.com/Lumichera/lumichera_plugin_registry/blob/main/docs/operations.md)。宿主支持 `Storage` 不代表官方目录已具备正式发布条件；控制仓库固定提交的升级状态与阻塞项以运维手册的核验记录为准。
+> **适用阶段说明**：本节描述插件作者将插件打包、检查、发布到官方目录（`lumichera_plugin_registry`）并完成安装验收的完整流程。官方目录维护者的日常审批、目录与撤销文件格式、TUF 签名发布、续签及异常恢复见[日常运维手册](./operations.md)。宿主支持 `Storage` 不代表官方目录已具备正式发布条件；控制仓库固定提交的升级状态与阻塞项以运维手册的核验记录为准。
 >
-> **`MediaProcessing` 发布**：宿主商店与控制仓库固定提交（`b6bdad1`）均已支持该类型，本仓库登记规则与校验脚本亦已支持（版本级 `media_protocol_version` / `transport`，见[登记格式](https://github.com/Lumichera/lumichera_plugin_registry/blob/main/registry/plugins/README.md)）。发布流程与 `Storage` 相同。在 `lumichera_media_ffmpeg` 完成本地联调（[附录 B.7](#sec-app-b-7)）并通过发布验收之前，请勿提交登记 PR 或上传 Release 候选包。
+> **`MediaProcessing` 发布**：宿主商店与控制仓库固定提交（`b6bdad1`）均已支持该类型，本仓库登记规则与校验脚本亦已支持（版本级 `media_protocol_version` / `transport`，见[登记格式](../registry/plugins/README.md)）。发布流程与 `Storage` 相同。在 `lumichera_media_ffmpeg` 完成本地联调（[附录 B.7](#sec-app-b-7)）并通过发布验收之前，请勿提交登记 PR 或上传 Release 候选包。
 
 <a id="sec-6-1"></a>
 ### 6.1 打包与版本
@@ -1057,7 +1059,7 @@ acme_storage-1.0.0-windows-amd64.zip
 - **区间不重叠**：同一版本、同一 `(os, arch)` 的宿主兼容闭区间不得重叠（一个范围的上限等于另一个范围的下限也算重叠）。附件声明的平台与宿主版本范围不得超出包内 `manifest.json` 的 `compatibility`。
 - **Storage 额外约束**：`min_service_version` 必填、不低于 `1.5.0`，且与包内 `compatibility.min_service_version` 按 SemVer 语义一致。
 
-最终 `catalog.json` 的版本记录与字段要求见[附录 A §12.3](#sec-app-a-12-3) 与[日常运维手册](https://github.com/Lumichera/lumichera_plugin_registry/blob/main/docs/operations.md)。
+最终 `catalog.json` 的版本记录与字段要求见[附录 A §12.3](#sec-app-a-12-3) 与[日常运维手册](./operations.md)。
 
 <a id="sec-6-3"></a>
 ### 6.3 本地检查与 Release
@@ -1080,7 +1082,7 @@ python -m app.cli verify-release --plugin-id acme_imgtext_vector --release-asset
 > ```
 > 注意：静态检查通过仅代表打包与目录契约合规，仍须按 §8 完成目标宿主环境的 mTLS/gRPC 与运行验收。
 
-2. **在 `lumichera_plugin_registry` 仓库根目录**运行登记与修订本地检查：见 [Registry README 的本地校验](https://github.com/Lumichera/lumichera_plugin_registry/blob/main/README.md#本地校验)（`scripts/check_registration.py`、`scripts/check_revision.py` 及单测，需先更新 `origin/main` 基线）。
+2. **在 `lumichera_plugin_registry` 仓库根目录**运行登记与修订本地检查：见 [Registry README 的本地校验](../README.md#本地校验)（`scripts/check_registration.py`、`scripts/check_revision.py` 及单测，需先更新 `origin/main` 基线）。
 
 3. **静态检查与运行验收的区别**：上述 CLI 只检查文件结构、清单与发布元数据，**不会启动插件**。`runtime.check_args` 的实际运行、mTLS 握手、gRPC `Health.Check`、配置 Schema 摘要比对以及 `external` 的 `/model/status` 与业务接口，仍须在目标宿主环境中完成真实运行验收。
 
@@ -1092,7 +1094,7 @@ python -m app.cli verify-release --plugin-id acme_imgtext_vector --release-asset
 1. **首次登记**：每个插件对应一个 GitHub 代码仓库。首次接入时在 `lumichera_plugin_registry` 提交 PR，新增 `registry/plugins/<plugin-id>.yaml` 将插件 ID 与代码仓库绑定（初始可填 `versions: []` 并递增 `catalog_revision`）。
 2. **自动发现**：合并登记 PR 后，插件发布新 GitHub Release 无需手动登记；Registry 的 `discover` 工作流会定时（或手动）发现新版本、下载附件初验并创建/更新候选 PR，记录 `commit_sha`、`release_id`、`asset_id`、文件大小与 `sha256`。
 3. **审核与附件身份核验**：只有校验日志明确显示真实 Release 的 `asset_id` 和 `download_url` 核验通过时，维护者才可批准合并；若因查询失败或 `gh` 不可用导致降级为警告、跳过身份核验，**不得批准**。
-4. **批准后可见性与撤销**：候选 PR 合并并经维护者在受保护环境完成签名发布（`sign-publish`）后，新版本才会出现在签名 `catalog.json` 与公开面板中，未批准版本不会对宿主可见。若某版本存在问题，维护者会通过 `revocations.json` 发布撤销规则阻止宿主安装或启用；撤销的登记、解除与签名恢复流程见[日常运维手册](https://github.com/Lumichera/lumichera_plugin_registry/blob/main/docs/operations.md)。
+4. **批准后可见性与撤销**：候选 PR 合并并经维护者在受保护环境完成签名发布（`sign-publish`）后，新版本才会出现在签名 `catalog.json` 与公开面板中，未批准版本不会对宿主可见。若某版本存在问题，维护者会通过 `revocations.json` 发布撤销规则阻止宿主安装或启用；撤销的登记、解除与签名恢复流程见[日常运维手册](./operations.md)。
 
 <a id="sec-6-5"></a>
 ### 6.5 安装与运行验收
@@ -1232,8 +1234,8 @@ Registry 准入、TUF 签名、升级回滚和错误码的完整细节见[附录
 - [插件管理 API 路由](https://github.com/Maizer/lumichera_service/tree/main/src/api/appstore/expand)
 - [AI 外部插件示例](https://github.com/Maizer/lumichera_service/tree/main/plugins/ai)
 - [AI 外部插件测试](https://github.com/Maizer/lumichera_service/blob/main/plugins/ai/test_ai_plugins.py)
-- [官方插件目录日常运维手册（`lumichera_plugin_registry`）](https://github.com/Lumichera/lumichera_plugin_registry/blob/main/docs/operations.md)
-- [官方插件目录本地校验说明（`lumichera_plugin_registry`）](https://github.com/Lumichera/lumichera_plugin_registry/blob/main/README.md#本地校验)
+- [官方插件目录日常运维手册（`lumichera_plugin_registry`）](./operations.md)
+- [官方插件目录本地校验说明（`lumichera_plugin_registry`）](../README.md#本地校验)
 
 ---
 

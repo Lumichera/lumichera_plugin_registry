@@ -89,7 +89,7 @@ snapshot 14 天、timestamp 3 天；`tuf get-threshold root` 应为 2。
 
 ### 6.1 演练前核对
 
-- 确认仓库与线上信任根仍为 `tuf/1.root.json`，记录其 SHA-256（当前基线：`736c2698753a5acf417ca3ff1a0d6582c671e4b48f693853b3bc8782c51519a2`）。
+- 确认仓库与线上信任根仍为 `tuf/1.root.json`，记录其 SHA-256（当前基线：`b5d32de5b2e798c21b2097a63de92d7806120d6d52393b707f58cbb4e5093c7f`）。
 - 记录演练日期、操作人、离线机标识、3 份根介质编号与校验值；确认 3 个口令可从密码管理器取得。
 - 离线机全程不联网；工具为联网机提前下载并拷入的 `github.com/theupdateframework/go-tuf/cmd/tuf@v0.7.0`。
 - 演练目录与生产介质分离：只把需要的 2 份根密钥复制到演练机临时目录，演练结束彻底清空。

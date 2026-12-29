@@ -41,14 +41,14 @@
 
 ### 信任根整体重做（rebootstrap）
 
-当旧信任链无法继续轮换、需要以全新仪式生成的密钥与信任根整体替换时，按以下顺序在同一个窗口内完成；切换验证通过之前不要删除任何仓库级 Secrets，旧链保持可运行：
+当旧信任链无法继续轮换、需要以全新仪式生成的密钥与信任根整体替换时，按以下顺序在同一个窗口内完成；与上一节保持一致，先备份原值并在核对完两个环境的 Secret 名称后删除仓库级 Secrets，再执行后续发布与验证工作流，避免验证静默回退到仓库级旧值：
 
 1. 按 [tuf/KEY-CEREMONY.md](../tuf/KEY-CEREMONY.md) 完成新仪式，口令存入密码管理器并逐个验证可取回。
-2. 把新密钥与口令写入 `online-keys` 与 `signing` 两个环境（覆盖同名旧值）。注意：`signing` 中的 targets 一对一旦覆盖，旧链即不能再签名发布，后续步骤必须连续完成。
-3. 通过 PR 把仓库内 `tuf/1.root.json` 替换为新根（version 必须为 1），同步更新 `tuf/README.md` 中的 SHA-256 与有效期，合并到 `main`。
+2. 把新密钥与口令写入 `online-keys` 与 `signing` 两个环境（覆盖同名旧值），用 `gh secret list --env signing` 和 `gh secret list --env online-keys` 逐项核对名称后，删除残留的仓库级 Secrets（新根已更换全部 TUF 密钥，旧仓库级 TUF 值无法为新链签名；若环境配置遗漏，从备份补写入对应环境）。注意：`signing` 中的 targets 一对一旦覆盖，旧链即不能再签名发布，后续步骤必须连续完成。
+3. 通过 PR 把仓库内 `tuf/1.root.json` 替换为新根（version 必须为 1），同步更新 `tuf/README.md`、`tuf/KEY-CEREMONY.md` 与运维手册中的 SHA-256、有效期和轮换窗口日期，合并到 `main`。
 4. 从 `main` 手动运行 `Sign and publish`，设置 `bootstrap=true` 并在 `signing` 环境审批。线上已有发布时，发布脚本仅在仓库内根与线上 `1.root.json` 不同时才允许重播种（同根误勾会被拒绝），基线状态会记录被替换旧根的 SHA-256；新链的 TUF 元数据版本从 1 重新开始，目录内容 revision 不受影响。
-5. 更新服务端的信任锚为新 `1.root.json` 并清理客户端元数据缓存，触发刷新验证目录与插件安装路径。
-6. 手动运行 `Discover releases` 与 `Renew online roles` 确认新密钥工作（Renew 需等一次实际续签成功）；全部通过后，再删除仓库级旧 Secrets 与已停用的 GitHub App 旧私钥。
+5. 更新服务端的信任锚为新 `1.root.json` 并按需清理客户端元数据缓存，触发刷新验证目录与插件安装路径。
+6. 手动运行 `Discover releases` 并确认下一次 `Renew online roles` 实际续签成功；全部通过后，在 GitHub App 设置中吊销已停用的旧私钥。
 
 ## 撤销
 
@@ -257,7 +257,7 @@ python -m unittest discover -s tests -p "test_registry_rules.py" -v
 最新验证基线：
 - CI（2026-12-19）：[panel-ci run #10](https://github.com/Lumichera/lumichera_plugin_registry/actions/runs/50499391619) 在 `ubuntu-latest` 通过全量回归（含 POSIX 符号链接检查）。
 - 线上与本地复核（2026-12-21 / 2026-12-22）：[续签 run #20](https://github.com/Lumichera/lumichera_plugin_registry/actions/runs/50722797365) 与 [签名发布 run #7](https://github.com/Lumichera/lumichera_plugin_registry/actions/runs/50929938891) 通过部署后线上验签；新增部署中断恢复回归 `test_12_interrupted_deployment_and_persist_approved_recovery`、规则单测（23/23）、本地控制侧 `sync-preview`、`tuf_publish.py verify --panel-mode required` 与浏览器面板核对均通过。
-- 服务端联调与单测复核（2026-12-22，`lumichera_service`）：`core/app`、`controllers/appstore/expand`、`service/app/expand` 全部 Registry/撤销/1→2→3 根轮换/本地离线安装回归通过；本机服务端缓存 `metadata/root.json` 与 `tuf/1.root.json` SHA-256 一致（`736c2698...`），`browse/snapshot.json` 与 `policy.json` 验证通过，撤销演练与 `rev-drill-001` 显式解除（PR #25）及 `POST /appstore/registry/refresh` 联调闭环完成。
+- 服务端联调与单测复核（2026-12-22，`lumichera_service`）：`core/app`、`controllers/appstore/expand`、`service/app/expand` 全部 Registry/撤销/1→2→3 根轮换/本地离线安装回归通过；本机服务端缓存 `metadata/root.json` 与 `tuf/1.root.json` SHA-256 一致（`736c2698...`，上一代信任根），`browse/snapshot.json` 与 `policy.json` 验证通过，撤销演练与 `rev-drill-001` 显式解除（PR #25）及 `POST /appstore/registry/refresh` 联调闭环完成。
 - 控制侧 MediaProcessing 适配（2026-12-28）：全部 4 条工作流固定提交由 `34221bda` 升级至 `lumichera_plugins_control` 提交 `b6bdad1d4b1a8bf831c2545ff65df60e994ebbf6`（远端 `main`，支持 `MediaProcessing` 的 inspect / verify-release）。控制仓库离线回归 42/42 通过；本仓库 `tests/test_panel_tuf_integration.py` 的工作流固定提交契约用例已同步新提交。
 - 控制侧 Storage 升级回归（2026-12-22）：全部 4 条工作流统一升级至 `lumichera_plugins_control` 提交 `34221bda67cca3add57b5dafe0b6e2ca7d696b0d`，同步对齐 `scripts/registry_rules.py` 并移除 `scripts/fetch_candidate_assets.py` 旧格式兼容层；全量离线回归 36/36 通过（12 项既有面板/TUF 回归 + 新增 `test_13_storage_plugin_verify_release_publish_panel_and_sync_preview` + 23 项规则单测），`check_registration.py`、`check_revision.py` 与工作流 YAML 校验全部通过。
 
@@ -282,7 +282,7 @@ python -m unittest discover -s tests -p "test_registry_rules.py" -v
 
   ```bash
   sha256sum 1.root.json
-  # 期望 736c2698753a5acf417ca3ff1a0d6582c671e4b48f693853b3bc8782c51519a2
+  # 期望 b5d32de5b2e798c21b2097a63de92d7806120d6d52393b707f58cbb4e5093c7f
   mkdir root-rotation-drill && cd root-rotation-drill
   mkdir -p repository keys staged
   cp ../1.root.json repository/root.json
@@ -295,7 +295,7 @@ python -m unittest discover -s tests -p "test_registry_rules.py" -v
 
 - 验签：使用 [tuf/KEY-CEREMONY.md](../tuf/KEY-CEREMONY.md#6-生产根轮换演练运维窗口不发布候选根) 中的 `python-tuf` 脚本验证 `1→2`，确认输出 `root 1->2 OK`；记录表格后删除整个 `root-rotation-drill/` 目录。
 - 验收标准：使用 2 份真实离线根介质完成 `1.root.json → 候选 2.root.json` 的 2/3 阈值签名；`python-tuf` 验签 `1→2` 通过；候选根版本号为 2、阈值 2、有效期约 1 年；线上 Pages 与仓库 `tuf/` 均无变化；演练后候选根与临时密钥副本已销毁。
-- **正式轮换前阻塞项**：当前工作流仍硬编码 `tuf/1.root.json`，且尚无将新 `N.root.json` 发布到 Pages 的链路；须在 2027-09-03 提前 90 天窗口开始前补齐并回归。
+- **正式轮换前阻塞项**：当前工作流仍硬编码 `tuf/1.root.json`，且尚无将新 `N.root.json` 发布到 Pages 的链路；须在 2027-09-29 提前 90 天窗口开始前补齐并回归。
 
 ### 2. 插件中心断网真机独立安装验证
 

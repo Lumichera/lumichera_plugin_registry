@@ -976,7 +976,7 @@ Managed process backoff and circuit breaker: involuntary exits restart with expo
 
 > **Scope note**: This section covers the full flow for plugin authors to package, validate, publish to the official catalog (`lumichera_plugin_registry`), and complete installation acceptance. For maintainer approval, catalog/revocation file formats, TUF signing/publishing, renewal, and recovery, see the [Daily Operations Manual](./operations.en.md). Host support for `Storage` does not mean the official catalog is ready for production `Storage` publishing; check the operations manual for control-repo pinned commit upgrade status and blockers.
 >
-> **`MediaProcessing` publishing**: the host store and the pinned commit of the control tooling (`lumichera_plugins_control`, `b6bdad1`) both support this type, and this repository's registration rules and validation scripts do too (version-level `media_protocol_version` / `transport`, see the [registration format](https://github.com/Lumichera/lumichera_plugin_registry/blob/main/registry/plugins/README.md)). The release flow is the same as for `Storage`. Before `lumichera_media_ffmpeg` completes local integration ([Appendix B.7](#sec-app-b-7)) and passes release acceptance, do not submit registration PRs or upload Release candidate packages for it.
+> **`MediaProcessing` publishing**: the host store and the pinned commit of the control tooling (`lumichera_plugins_control`, `b6bdad1`) both support this type, and this repository's registration rules and validation scripts do too (version-level `media_protocol_version` / `transport`, see the [registration format](../registry/plugins/README.md)). The release flow is the same as for `Storage`. Before `lumichera_media_ffmpeg` completes local integration ([Appendix B.7](#sec-app-b-7)) and passes release acceptance, do not submit registration PRs or upload Release candidate packages for it.
 
 <a id="sec-6-1"></a>
 ### 6.1 Packaging and Versioning
@@ -1080,7 +1080,7 @@ python -m app.cli verify-release --plugin-id acme_imgtext_vector --release-asset
 > ```
 > Note: passing static checks verifies archive and catalog contracts only; target-host mTLS/gRPC and runtime acceptance under §8 are still required.
 
-2. **In the `lumichera_plugin_registry` repo root**, run local registration and revision checks: see [Registry README Local Validation](https://github.com/Lumichera/lumichera_plugin_registry/blob/main/README.md#本地校验) (`scripts/check_registration.py`, `scripts/check_revision.py`, and unit tests; fetch `origin/main` first).
+2. **In the `lumichera_plugin_registry` repo root**, run local registration and revision checks: see [Registry README Local Validation](../README.en.md#local-validation) (`scripts/check_registration.py`, `scripts/check_revision.py`, and unit tests; fetch `origin/main` first).
 
 3. **Static checks vs. runtime acceptance**: the CLIs above validate only file layout, manifests, and release metadata—they **never start the plugin**. Real execution of `runtime.check_args`, mTLS handshake, gRPC `Health.Check`, config schema digest verification, and `external` `/model/status` + business APIs must still be verified on the target host environment.
 
@@ -1233,7 +1233,7 @@ For complete Registry admission, TUF signing, upgrade/rollback, and error code d
 - [AI External Plugin Examples](https://github.com/Maizer/lumichera_service/tree/main/plugins/ai)
 - [AI External Plugin Tests](https://github.com/Maizer/lumichera_service/blob/main/plugins/ai/test_ai_plugins.py)
 - [Official Plugin Registry Daily Operations Manual (`lumichera_plugin_registry`)](./operations.en.md)
-- [Official Plugin Registry Local Validation (`lumichera_plugin_registry`)](https://github.com/Lumichera/lumichera_plugin_registry/blob/main/README.md#本地校验)
+- [Official Plugin Registry Local Validation (`lumichera_plugin_registry`)](../README.en.md#local-validation)
 
 ---
 

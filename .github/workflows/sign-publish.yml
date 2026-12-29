@@ -412,7 +412,7 @@ jobs:
           fi
           git commit -m "registry: mark published versions approved (sign-publish run ${GITHUB_RUN_ID})"
           git push -u origin "$branch"
-          existing=$(gh pr list --head "$branch" --state open --json url --jq '.[0].url // ""')
+          existing=$(gh pr list --base main --head "$branch" --state open --limit 1000 --json url,isCrossRepository --jq '[.[] | select(.isCrossRepository == false)][0].url // ""')
           if [ -n "$existing" ]; then
             echo "approved 持久化 PR 已存在：$existing"
             exit 0

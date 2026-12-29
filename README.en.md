@@ -15,8 +15,8 @@ Browse registered plugins, versions, and revocation records: [Public Plugin Pane
 
 ## Related Documentation
 
-- [Lumichera Plugin Development and Debugging Guide (Chinese)](docs/lumichera-plugin-development-debugging-guide.md) — For plugin developers: Manifest, runtime modes, packaging, publishing, installation, and debugging.
-- [Registry Publishing and Operations Guide (Chinese)](docs/operations.md) — For maintainers: candidate review, signing and publishing, revocation, renewal, and verification.
+- [Lumichera Plugin Development and Debugging Guide](docs/lumichera-plugin-development-debugging-guide.en.md) — For plugin developers: Manifest, runtime modes, packaging, publishing, installation, and debugging.
+- [Registry Publishing and Operations Guide](docs/operations.en.md) — For maintainers: candidate review, signing and publishing, revocation, renewal, and verification.
 
 ## Registering and Publishing Plugins
 
@@ -27,7 +27,7 @@ Browse registered plugins, versions, and revocation records: [Public Plugin Pane
    - First-time setup on an empty site: set `bootstrap=true`. Trust-root replacement also uses `bootstrap=true` (the in-repo root must differ from the live root); see the rebootstrap section of the [Operations Guide](docs/operations.en.md) for the order of steps.
    - First full-panel upgrade on an existing legacy site: keep `bootstrap=false` and `persist_approved_only=false`.
    - If deployment fails: start a new run from `main` to re-fetch the live baseline. [Sign and Publish Workflow](.github/workflows/sign-publish.yml)
-5. **Write back approval status**: After live verification passes, if any versions need their status updated, the workflow opens an `approved` status write-back PR for maintainers to merge. If a release is already live and you only need to re-open the write-back PR, set `persist_approved_only=true` (mutually exclusive with `bootstrap`); the workflow uses the verified live catalog as the source of truth. [Operations Guide](docs/operations.md)
+5. **Write back approval status**: After live verification passes, if any versions need their status updated, the workflow opens an `approved` status write-back PR for maintainers to merge. If a release is already live and you only need to re-open the write-back PR, set `persist_approved_only=true` (mutually exclusive with `bootstrap`); the workflow uses the verified live catalog as the source of truth. [Operations Guide](docs/operations.en.md)
 
 ### Release Manifest and Constraints
 
@@ -42,7 +42,7 @@ Browse registered plugins, versions, and revocation records: [Public Plugin Pane
 
 - **Verify asset checks passed**: Before approving and merging a candidate PR, confirm the logs explicitly show GitHub asset identity verification (`asset_id` and `download_url` against the actual Release assets) ran and passed. CI fails when asset identities cannot be fetched; `verify_control.py --allow-missing-identities` is for local debugging only and its result is not grounds for approval.
 - **Legacy exemptions**: Previously approved versions are not retroactively changed. `example-plugin` 1.0.0 (`FaceDetect` + `managed`) is kept via file-fingerprint exemption in `scripts/registry_rules.py`, and `lumichera_plugin_imgtext_to_vector` 1.0.0 remains unchanged.
-- **Pinned control repo version**: All workflows (`validate.yml`, `panel-ci.yml`, `sign-publish.yml`, `renew.yml`) are now unified on `lumichera_plugins_control` commit `b6bdad1`, supporting `Storage`, `MediaProcessing`, `protocol_version: "1"`, V1 artifact fields, and full panel builds (see the [Development and Debugging Guide (Chinese)](docs/lumichera-plugin-development-debugging-guide.md) and [Registry Operations Guide (Chinese)](docs/operations.md)).
+- **Pinned control repo version**: All workflows (`validate.yml`, `panel-ci.yml`, `sign-publish.yml`, `renew.yml`) are now unified on `lumichera_plugins_control` commit `b6bdad1`, supporting `Storage`, `MediaProcessing`, `protocol_version: "1"`, V1 artifact fields, and full panel builds (see the [Development and Debugging Guide](docs/lumichera-plugin-development-debugging-guide.en.md) and [Registry Operations Guide](docs/operations.en.md)).
 
 ### Automated Discovery
 
@@ -75,7 +75,7 @@ Browse registered plugins, versions, and revocation records: [Public Plugin Pane
 | `snapshot` | 14 days | Auto-renewed when < 3 days remain (also re-signs `timestamp`). |
 | `timestamp` | 72 hours | Auto-renewed when < 2 days remain. |
 
-**Renew online roles** checks expiration daily at `03:00 UTC` and can also be triggered manually. It shares a concurrency lock with publishing and only deploys when a renewal is needed. Renewal keeps un-resigned role files and the full panel intact file-by-file, aborts deployment if any required file is missing or fails hash verification, and re-verifies live after deployment. For trust root setup, key rotation, and recovery details, see: [Renewal Workflow](.github/workflows/renew.yml) · [TUF Trust Root & Key Management](tuf/README.md) · [Operations & Verification](docs/operations.md)
+**Renew online roles** checks expiration daily at `03:00 UTC` and can also be triggered manually. It shares a concurrency lock with publishing and only deploys when a renewal is needed. Renewal keeps un-resigned role files and the full panel intact file-by-file, aborts deployment if any required file is missing or fails hash verification, and re-verifies live after deployment. For trust root setup, key rotation, and recovery details, see: [Renewal Workflow](.github/workflows/renew.yml) · [TUF Trust Root & Key Management](tuf/README.md) · [Operations & Verification](docs/operations.en.md)
 
 ## Local Validation
 

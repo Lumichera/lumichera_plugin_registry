@@ -683,6 +683,33 @@ def load_ignored_versions(path: Path) -> set[tuple[str, str]]:
     return {(e["plugin_id"], e["version"]) for e in entries}
 
 
+def find_open_same_repo_pr(branch: str, *, cwd: Path,
+                           base: str = "main") -> dict | None:
+    """查找同仓库内从 ``branch`` 到 ``base`` 的未关闭 PR，忽略 fork 的同名分支 PR。"""
+    pr_list = run(
+        [
+            "gh", "pr", "list",
+            "--base", base,
+            "--state", "open",
+            "--head", branch,
+            "--limit", "1000",
+            "--json", "number,url,isCrossRepository,headRefName",
+        ],
+        cwd=cwd,
+    )
+    items = json.loads(pr_list.stdout or "[]")
+    if not isinstance(items, list):
+        raise RuntimeError(f"unexpected gh pr list output for {branch}: {items!r}")
+    for pr in items:
+        if (
+            isinstance(pr, dict)
+            and pr.get("isCrossRepository") is False
+            and pr.get("headRefName") == branch
+        ):
+            return pr
+    return None
+
+
 def open_repack_alerts(alerts: list[str], *, cwd: Path,
                        app_slug: str | None = None) -> None:
     """按插件版本开换包告警 issue；本 App 创建的同名未关闭 issue 存在时不重复创建。
@@ -1220,12 +1247,12 @@ def _discover_release(
                     cwd=wt_path)
                 run(["git", "push", "origin", f"HEAD:refs/heads/{branch}"],
                     cwd=wt_path)
-            pr_list = run(["gh", "pr", "list", "--base", "main",
-                           "--state", "open", "--head", branch,
-                           "--json", "number,url", "--jq", ".[0]"],
-                          cwd=repo_root)
-            if pr_list.stdout.strip() and pr_list.stdout.strip() != "null":
-                print(f"PR already exists for {branch}: {pr_list.stdout.strip()}")
+            existing_pr = find_open_same_repo_pr(branch, cwd=repo_root)
+            if existing_pr is not None:
+                print(
+                    f"PR already exists for {branch}: "
+                    f"#{existing_pr.get('number')} {existing_pr.get('url', '')}".rstrip()
+                )
             else:
                 body = (
                     f"## Version candidate: {plugin_id} {version}\n\n"

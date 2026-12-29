@@ -1366,6 +1366,59 @@ class DiscoverHardeningTests(unittest.TestCase):
             discover.open_repack_alerts(alerts[:1], cwd=REPO_ROOT)
         self.assertEqual([c[2] for c in calls], ["create"])
 
+    def test_find_open_same_repo_pr_ignores_forks(self):
+        calls = []
+
+        def make_run(payload):
+            def fake_run(cmd, **_kwargs):
+                calls.append(cmd)
+                return subprocess.CompletedProcess(cmd, 0, json.dumps(payload), "")
+            return fake_run
+
+        branch = "discover/demo-1.0.0"
+        # 仅存在来自 fork 的同名分支 PR 时，不应视为已创建候选 PR
+        fork_only = [
+            {
+                "number": 101,
+                "url": "https://github.com/o/r/pull/101",
+                "isCrossRepository": True,
+                "headRefName": branch,
+            },
+            {
+                "number": 102,
+                "url": "https://github.com/o/r/pull/102",
+                "headRefName": branch,
+            },
+        ]
+        with mock.patch.object(discover, "run", make_run(fork_only)):
+            self.assertIsNone(discover.find_open_same_repo_pr(branch, cwd=REPO_ROOT))
+        cmd = calls[-1]
+        self.assertEqual(cmd[:3], ["gh", "pr", "list"])
+        self.assertEqual(cmd[cmd.index("--base") + 1], "main")
+        self.assertEqual(cmd[cmd.index("--head") + 1], branch)
+        self.assertIn("isCrossRepository", cmd[cmd.index("--json") + 1].split(","))
+
+        # 同时存在 fork PR 与同仓库 PR 时，返回同仓库 PR
+        mixed = [
+            *fork_only,
+            {
+                "number": 103,
+                "url": "https://github.com/o/r/pull/103",
+                "isCrossRepository": False,
+                "headRefName": "discover/other-1.0.0",
+            },
+            {
+                "number": 104,
+                "url": "https://github.com/o/r/pull/104",
+                "isCrossRepository": False,
+                "headRefName": branch,
+            },
+        ]
+        with mock.patch.object(discover, "run", make_run(mixed)):
+            found = discover.find_open_same_repo_pr(branch, cwd=REPO_ROOT)
+        self.assertIsNotNone(found)
+        self.assertEqual(found["number"], 104)
+
     def test_ignored_version_is_not_processed(self):
         # 仓库内的清单必须始终可解析
         discover.load_ignored_versions(REPO_ROOT / discover.IGNORE_FILE)
@@ -1399,6 +1452,10 @@ class WorkflowHardeningTests(unittest.TestCase):
                             step.get("run", ""), r"pip install (?!--require-hashes)")
                     if "secrets." in json.dumps(job):
                         self.assertIn("environment", job)
+        sign_publish = (REPO_ROOT / ".github" / "workflows" / "sign-publish.yml").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("select(.isCrossRepository == false)", sign_publish)
 
 
 if __name__ == "__main__":
