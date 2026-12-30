@@ -976,7 +976,7 @@ Managed process backoff and circuit breaker: involuntary exits restart with expo
 
 > **Scope note**: This section covers the full flow for plugin authors to package, validate, publish to the official catalog (`lumichera_plugin_registry`), and complete installation acceptance. For maintainer approval, catalog/revocation file formats, TUF signing/publishing, renewal, and recovery, see the [Daily Operations Manual](./operations.en.md). Host support for `Storage` does not mean the official catalog is ready for production `Storage` publishing; check the operations manual for control-repo pinned commit upgrade status and blockers.
 >
-> **`MediaProcessing` publishing**: the host store and the pinned commit of the control tooling (`lumichera_plugins_control`, `b6bdad1`) both support this type, and this repository's registration rules and validation scripts do too (version-level `media_protocol_version` / `transport`, see the [registration format](../registry/plugins/README.md)). The release flow is the same as for `Storage`. Before `lumichera_media_ffmpeg` completes local integration ([Appendix B.7](#sec-app-b-7)) and passes release acceptance, do not submit registration PRs or upload Release candidate packages for it.
+> **`MediaProcessing` publishing**: the host store and the pinned commit of the control tooling (`lumichera_plugins_control`, `623392f`) both support this type, and this repository's registration rules and validation scripts do too (version-level `media_protocol_version` / `transport`, see the [registration format](../registry/plugins/README.md)). The release flow is the same as for `Storage`. Before `lumichera_media_ffmpeg` completes local integration ([Appendix B.7](#sec-app-b-7)) and passes release acceptance, do not submit registration PRs or upload Release candidate packages for it.
 
 <a id="sec-6-1"></a>
 ### 6.1 Packaging and Versioning
@@ -1073,7 +1073,7 @@ python -m app.cli verify-release --plugin-id acme_imgtext_vector --release-asset
 
    `inspect` validates a single ZIP layout and `manifest.json`; `verify-release` also checks Git tag, version, prerelease flag, `release-assets.json`, and multi-package consistency within the same Release. Both commands require `"protocol_version": "1"` explicitly.
 
-> **Storage / MediaProcessing publishing prerequisite**: `lumichera_plugins_control` pinned commit `b6bdad1d4b1a8bf831c2545ff65df60e994ebbf6` matches the pinned commit in all four Registry workflows (`validate.yml`, `panel-ci.yml`, `sign-publish.yml`, `renew.yml`), which support `Storage`, `MediaProcessing`, `protocol_version: "1"`, V1 artifact fields, and full panel builds. For upgrade history see the [official catalog operations manual](./operations.en.md). Run static checks on `Storage` packages using the IDs and filenames matching §3.2–§3.3 and §6.1–§6.2:
+> **Storage / MediaProcessing publishing prerequisite**: `lumichera_plugins_control` pinned commit `623392fe5b50d52fdf5ee86721c314b90a8b8294` matches the pinned commit in all four Registry workflows (`validate.yml`, `panel-ci.yml`, `sign-publish.yml`, `renew.yml`), which support `Storage`, `MediaProcessing`, `protocol_version: "1"`, V1 artifact fields, and full panel builds. For upgrade history see the [official catalog operations manual](./operations.en.md). Run static checks on `Storage` packages using the IDs and filenames matching §3.2–§3.3 and §6.1–§6.2:
 > ```powershell
 > python -m app.cli inspect .\dist\acme_storage-1.0.0-windows-amd64.zip --os windows
 > python -m app.cli verify-release --plugin-id acme_storage --release-assets .\dist\release-assets.json --tag v1.0.0 --no-prerelease
@@ -1207,7 +1207,7 @@ For complete Registry admission, TUF signing, upgrade/rollback, and error code d
 ### Release Acceptance
 
 - [ ] Record target host version, OS/arch platform, plugin version, and asset SHA-256 for this acceptance run
-- [ ] `manifest.json` sits at ZIP root; static checks (`inspect` / `verify-release` at pinned `lumichera_plugins_control` commit `b6bdad1` and local checks in `lumichera_plugin_registry`) all pass, together with target-host runtime acceptance for the plugin's mode
+- [ ] `manifest.json` sits at ZIP root; static checks (`inspect` / `verify-release` at pinned `lumichera_plugins_control` commit `623392f` and local checks in `lumichera_plugin_registry`) all pass, together with target-host runtime acceptance for the plugin's mode
 - [ ] `Storage` plugin passes positive and negative mTLS acceptance: valid client cert connects and passes gRPC `Health.Check`; missing or invalid/untrusted certs are rejected on both connection and health check
 - [ ] `External` plugin unregistration verified by source: `manual` deletes record completely; `local`/`store` preserves record/version/source/enabled state, clears URL, sets `stopped`
 - [ ] After upgrade and rollback on target host version/platform, existing business data (`LUMICHERA_PLUGIN_DATA_DIR` or remote storage) remains readable
@@ -2829,8 +2829,8 @@ The host's video processing depends on a ready media plugin; when not ready, rel
 ### B.9 Publishing Status
 
 - Host store installation admits `managed` `Storage` and `MediaProcessing`; other `managed` types return `ErrManagedNonStorage`.
-- `lumichera_plugins_control`'s `inspect` / `verify-release` (pinned commit `b6bdad1` in this repository's workflows) support `MediaProcessing` and `media_protocol_version`.
-- This repository's registration rules and validation scripts (`registry_rules.py`, `check_registration.py`, `verify_package.py`, `discover.py`, `build_catalog.py`) already support the type: `MediaProcessing` must be `managed`, version entries must declare `media_protocol_version: "1"` and `transport` (`grpc/1/mtls`), must not declare Storage-only fields, do not support `config_schema` yet, and artifacts must specify a concrete `os` / `arch` with `min_service_version >= 1.5.0`. These two version-level catalog fields are aligned with the host store's catalog parsing and the control repository at `b6bdad1`.
+- `lumichera_plugins_control`'s `inspect` / `verify-release` (pinned commit `623392f` in this repository's workflows) support `MediaProcessing` and `media_protocol_version`.
+- This repository's registration rules and validation scripts (`registry_rules.py`, `check_registration.py`, `verify_package.py`, `discover.py`, `build_catalog.py`) already support the type: `MediaProcessing` must be `managed`, version entries must declare `media_protocol_version: "1"` and `transport` (`grpc/1/mtls`), must not declare Storage-only fields, do not support `config_schema` yet, and artifacts must specify a concrete `os` / `arch` with `min_service_version >= 1.5.0`. These two version-level catalog fields are aligned with the host store's catalog parsing and the control repository at `623392f`.
 - Release acceptance still follows [Chapter 6](#sec-6) (`release-assets.json` V1 and the acceptance checklist); local package directory distribution (B.7) remains available for integration testing before release.
 
 <a id="sec-app-b-10"></a>

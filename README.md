@@ -36,13 +36,13 @@ Lumichera 服务端会使用内置信任根校验本仓库发布的目录和撤�
 - **版本区间**：同一版本、同一平台下，兼容的宿主版本区间不能重叠（含边界版本）。
 - **`Storage` 专属要求**：版本配置中须声明 `storage_type`、`storage_protocol_version: "1"` 以及对象格式的 `transport`（`grpc`/`1`/`mtls`）；每个插件包的 `min_service_version` 须 `>= 1.5.0`，且与包内 Manifest 一致；包内 Manifest 必须声明 `config_schema`（指向包内配置 JSON Schema 的相对路径）。
 - **`MediaProcessing` 专属要求**：版本配置中须声明 `media_protocol_version: "1"` 以及对象格式的 `transport`（`grpc`/`1`/`mtls`），不得声明 `storage_type`、`storage_protocol_version`；包内 Manifest 须满足与 `Storage` 相同的托管 gRPC 约束（`runtime`、`--bootstrap-stdin`、`${PORT}`、`health.path` 为空、`min_service_version >= 1.5.0`），且暂不支持 `config_schema`。
-- **`MediaProcessing` 发布前提**：宿主商店与工作流固定的控制仓库提交（`b6bdad1`）均已支持该类型。候选版本与 `Storage` 走相同的审批与签名发布流程；若尚未完成本地联调，请先按[指南附录 B](docs/lumichera-plugin-development-debugging-guide.md#sec-appendix-b)通过本地包目录接入。
+- **`MediaProcessing` 发布前提**：宿主商店与工作流固定的控制仓库提交（`623392f`）均已支持该类型。候选版本与 `Storage` 走相同的审批与签名发布流程；若尚未完成本地联调，请先按[指南附录 B](docs/lumichera-plugin-development-debugging-guide.md#sec-appendix-b)通过本地包目录接入。
 
 ### 审批注意与历史兼容
 
 - **确认附件校验通过**：合并候选 PR 前，日志必须明确显示 GitHub 附件身份校验（核对 `asset_id` 和 `download_url` 与真实 Release 附件一致）已实际执行并通过。CI 取不到附件身份时直接失败；`verify_control.py --allow-missing-identities` 仅供本地调试，其结果不能作为批准依据。
 - **历史版本豁免**：已获批的历史版本不追溯修改。`example-plugin` 1.0.0（`FaceDetect` + `managed`）按 `scripts/registry_rules.py` 中的文件指纹豁免保留，`lumichera_plugin_imgtext_to_vector` 1.0.0 保持不变。
-- **控制仓库固定版本**：工作流（`validate.yml`、`panel-ci.yml`、`sign-publish.yml`、`renew.yml`）已统一锁定至 `lumichera_plugins_control` 提交 `b6bdad1`，完整支持 `Storage`、`MediaProcessing`、`protocol_version: "1"` 与 V1 制品字段及面板构建（详见[插件开发与调试指南](docs/lumichera-plugin-development-debugging-guide.md)与[Registry 发布与日常运维手册](docs/operations.md)）。
+- **控制仓库固定版本**：工作流（`validate.yml`、`panel-ci.yml`、`sign-publish.yml`、`renew.yml`）已统一锁定至 `lumichera_plugins_control` 提交 `623392f`，完整支持 `Storage`、`MediaProcessing`、`protocol_version: "1"` 与 V1 制品字段及面板构建（详见[插件开发与调试指南](docs/lumichera-plugin-development-debugging-guide.md)与[Registry 发布与日常运维手册](docs/operations.md)）。
 
 ### 自动发现
 

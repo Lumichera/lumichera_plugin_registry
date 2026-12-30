@@ -50,6 +50,17 @@ When the existing trust chain can no longer be rotated and must be replaced whol
 5. Update the host's trust anchor to the new `1.root.json` (clearing the client metadata cache if needed), and verify catalog refresh and plugin installation.
 6. Run `Discover releases` manually and confirm the next real `Renew online roles` renewal succeeds; once everything passes, revoke any retired GitHub App private key in the App settings.
 
+## Upgrading the pinned control repository commit
+
+Renewal re-verifies the live panel with the pinned control repository commit. If a new commit tightens the panel format while the live panel was built by the old one, the next real renewal fails at the `preserve-panel` step, and `timestamp` is valid for only 72 hours. The offline regression tests do not cover this cross-version case, so follow this order:
+
+1. Before merging, run `tuf_publish.py verify --panel-mode required --control-dir <checkout of the new commit>` against the live site. An error means you must republish right after merging; if it passes, publish on the normal schedule.
+2. Update the commit in all 4 workflows, `tests/test_panel_tuf_integration.py`, and the docs in one PR. Do not merge while `Renew online roles` may be running (daily from `03:00 UTC`; GitHub can delay it by an hour or two), and make sure a `signing` reviewer is available.
+3. Immediately after merging, run `Sign and publish` from `main` (`bootstrap=false`, `persist_approved_only=false`) to rebuild the panel with the new commit. Revisions stay the same when the catalog and revocations are unchanged.
+4. Repeat the check from step 1 with the new commit, and confirm the next real renewal succeeds.
+
+If republishing fails and cannot be fixed quickly, restore the old pin via PR so renewal works again. If the new panel is already live, first run the step 1 check with the old commit to confirm it still passes.
+
 ## Revocation
 
 - Problematic versions are revoked by adding a revocation rule via a Registry PR (format in [registry/plugins/README.md](../registry/plugins/README.md#撤销规则格式)), which is delivered to the server through the signing and publishing pipeline.
@@ -258,6 +269,7 @@ Latest verification baseline:
 - CI (2026-12-19): [panel-ci run #10](https://github.com/Lumichera/lumichera_plugin_registry/actions/runs/50499391619) passed full regression on `ubuntu-latest` (including POSIX symlink checks).
 - Online & local review (2026-12-21 / 2026-12-22): [renewal run #20](https://github.com/Lumichera/lumichera_plugin_registry/actions/runs/50722797365) and [sign-publish run #7](https://github.com/Lumichera/lumichera_plugin_registry/actions/runs/50929938891) passed post-deployment verification; the new interrupted-deployment recovery test `test_12_interrupted_deployment_and_persist_approved_recovery`, rule unit tests (23/23), local control-side `sync-preview`, `tuf_publish.py verify --panel-mode required`, and browser panel inspection all passed.
 - Server integration & unit test review (2026-12-22, `lumichera_service`): all Registry, revocation, 1→2→3 root rotation, and local offline install regressions in `core/app`, `controllers/appstore/expand`, and `service/app/expand` passed; local server cache `metadata/root.json` matches `tuf/1.root.json` SHA-256 (`736c2698...`, previous trust root), `browse/snapshot.json` and `policy.json` verified, and the revocation drill with explicit `rev-drill-001` release (PR #25) plus `POST /appstore/registry/refresh` confirmation are complete.
+- Control-side revocation and panel checks tightened (2026-12-30): all 4 workflows upgraded from `b6bdad1` to `lumichera_plugins_control` commit `623392fe5b50d52fdf5ee86721c314b90a8b8294` (revocation rules aligned with the host parser; panel static files covered by `integrity.assets`). Offline regression passed 78/78 in the control repo and 57/57 in this repository; republish immediately after merging per [Upgrading the pinned control repository commit](#upgrading-the-pinned-control-repository-commit).
 - Control-side `MediaProcessing` support (2026-12-28): all 4 workflows upgraded from `34221bda` to `lumichera_plugins_control` commit `b6bdad1d4b1a8bf831c2545ff65df60e994ebbf6` (remote `main`, supporting `MediaProcessing` in inspect / verify-release). Control repo offline regression passed 42/42; the workflow pin contract case `test_06` in this repository's `tests/test_panel_tuf_integration.py` now uses the new commit.
 - Control-side `Storage` upgrade regression (2026-12-22): all 4 workflows unified on `lumichera_plugins_control` commit `34221bda67cca3add57b5dafe0b6e2ca7d696b0d`, `scripts/registry_rules.py` aligned, and the legacy translation layer in `scripts/fetch_candidate_assets.py` removed; full offline regression passed 36/36 (12 existing panel/TUF tests + new `test_13_storage_plugin_verify_release_publish_panel_and_sync_preview` + 23 rule unit tests), along with `check_registration.py`, `check_revision.py`, and workflow YAML checks.
 

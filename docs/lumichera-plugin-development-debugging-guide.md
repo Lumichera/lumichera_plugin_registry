@@ -978,7 +978,7 @@ python plugins/ai/test_ai_plugins.py
 
 > **适用阶段说明**：本节描述插件作者将插件打包、检查、发布到官方目录（`lumichera_plugin_registry`）并完成安装验收的完整流程。官方目录维护者的日常审批、目录与撤销文件格式、TUF 签名发布、续签及异常恢复见[日常运维手册](./operations.md)。宿主支持 `Storage` 不代表官方目录已具备正式发布条件；控制仓库固定提交的升级状态与阻塞项以运维手册的核验记录为准。
 >
-> **`MediaProcessing` 发布**：宿主商店与控制仓库固定提交（`b6bdad1`）均已支持该类型，本仓库登记规则与校验脚本亦已支持（版本级 `media_protocol_version` / `transport`，见[登记格式](../registry/plugins/README.md)）。发布流程与 `Storage` 相同。在 `lumichera_media_ffmpeg` 完成本地联调（[附录 B.7](#sec-app-b-7)）并通过发布验收之前，请勿提交登记 PR 或上传 Release 候选包。
+> **`MediaProcessing` 发布**：宿主商店与控制仓库固定提交（`623392f`）均已支持该类型，本仓库登记规则与校验脚本亦已支持（版本级 `media_protocol_version` / `transport`，见[登记格式](../registry/plugins/README.md)）。发布流程与 `Storage` 相同。在 `lumichera_media_ffmpeg` 完成本地联调（[附录 B.7](#sec-app-b-7)）并通过发布验收之前，请勿提交登记 PR 或上传 Release 候选包。
 
 <a id="sec-6-1"></a>
 ### 6.1 打包与版本
@@ -1075,7 +1075,7 @@ python -m app.cli verify-release --plugin-id acme_imgtext_vector --release-asset
 
    `inspect` 检查单个 ZIP 结构和 `manifest.json`；`verify-release` 额外检查 Git 标签、版本、预发布标记、`release-assets.json` 及同一 Release 多包一致性。两条命令均要求包内显式写入 `"protocol_version": "1"`。
 
-> **Storage / MediaProcessing 发布前提**：`lumichera_plugins_control` 固定提交 `b6bdad1d4b1a8bf831c2545ff65df60e994ebbf6` 与本仓库全部 4 条工作流（`validate.yml`、`panel-ci.yml`、`sign-publish.yml`、`renew.yml`）的固定提交一致，支持 `Storage`、`MediaProcessing`、`protocol_version: "1"`、V1 制品字段及面板构建。升级历史见[官方目录日常运维手册](./operations.md)。Storage 包可使用与 §3.2–3.3、§6.1–6.2 一致的 ID 和文件名执行静态检查：
+> **Storage / MediaProcessing 发布前提**：`lumichera_plugins_control` 固定提交 `623392fe5b50d52fdf5ee86721c314b90a8b8294` 与本仓库全部 4 条工作流（`validate.yml`、`panel-ci.yml`、`sign-publish.yml`、`renew.yml`）的固定提交一致，支持 `Storage`、`MediaProcessing`、`protocol_version: "1"`、V1 制品字段及面板构建。升级历史见[官方目录日常运维手册](./operations.md)。Storage 包可使用与 §3.2–3.3、§6.1–6.2 一致的 ID 和文件名执行静态检查：
 > ```powershell
 > python -m app.cli inspect .\dist\acme_storage-1.0.0-windows-amd64.zip --os windows
 > python -m app.cli verify-release --plugin-id acme_storage --release-assets .\dist\release-assets.json --tag v1.0.0 --no-prerelease
@@ -1209,7 +1209,7 @@ Registry 准入、TUF 签名、升级回滚和错误码的完整细节见[附录
 ### 发布验收
 
 - [ ] 记录本次验收的目标宿主版本号、操作系统和架构平台，以及所验收的插件版本与附件 SHA-256
-- [ ] `manifest.json` 位于 ZIP 根目录，静态检查（`lumichera_plugins_control` 固定提交 `b6bdad1` 下的 `inspect` / `verify-release` 与 `lumichera_plugin_registry` 本地检查）全部通过，并按目标模式完成宿主侧运行验收
+- [ ] `manifest.json` 位于 ZIP 根目录，静态检查（`lumichera_plugins_control` 固定提交 `623392f` 下的 `inspect` / `verify-release` 与 `lumichera_plugin_registry` 本地检查）全部通过，并按目标模式完成宿主侧运行验收
 - [ ] `Storage` 插件完成 mTLS 正反向验收：有效客户端证书可连接并通过 gRPC `Health.Check`；缺少证书或使用无效/不受信证书时连接与健康检查必须被拒绝
 - [ ] `External` 插件按来源分别验收注销：`manual` 注销后整条记录被删除，`local`/`store` 注销后保留安装记录、版本、来源和启用状态，清空访问地址且运行态变为 `stopped`
 - [ ] 在目标宿主版本和平台上验证插件升级与回退后，原有业务数据（`LUMICHERA_PLUGIN_DATA_DIR` 或远端存储数据）仍可正常读取
@@ -2832,8 +2832,8 @@ GET /media/ts/<video-md5>?token=<播放列表中的分段 token>  # 触发 Trans
 ### B.9 发布现状
 
 - 宿主商店安装放行 `Storage` 与 `MediaProcessing` 两种 `managed` 类型；其他 `managed` 类型返回 `ErrManagedNonStorage`。
-- `lumichera_plugins_control` 的 `inspect` / `verify-release`（本仓库工作流固定的提交 `b6bdad1`）已支持 `MediaProcessing` 与 `media_protocol_version`。
-- 本仓库的登记规则与校验脚本（`registry_rules.py`、`check_registration.py`、`verify_package.py`、`discover.py`、`build_catalog.py`）已支持该类型：`MediaProcessing` 只能 `managed`，版本级必须声明 `media_protocol_version: "1"` 与 `transport`（`grpc/1/mtls`），不得声明 Storage 专属字段，暂不支持 `config_schema`，制品必须指定具体 `os` / `arch` 且 `min_service_version >= 1.5.0`。目录中的这两个版本级字段已与宿主商店的目录解析及控制仓库 `b6bdad1` 对齐。
+- `lumichera_plugins_control` 的 `inspect` / `verify-release`（本仓库工作流固定的提交 `623392f`）已支持 `MediaProcessing` 与 `media_protocol_version`。
+- 本仓库的登记规则与校验脚本（`registry_rules.py`、`check_registration.py`、`verify_package.py`、`discover.py`、`build_catalog.py`）已支持该类型：`MediaProcessing` 只能 `managed`，版本级必须声明 `media_protocol_version: "1"` 与 `transport`（`grpc/1/mtls`），不得声明 Storage 专属字段，暂不支持 `config_schema`，制品必须指定具体 `os` / `arch` 且 `min_service_version >= 1.5.0`。目录中的这两个版本级字段已与宿主商店的目录解析及控制仓库 `623392f` 对齐。
 - 发布前仍需按[第 6 章](#sec-6)准备 `release-assets.json`（V1）与发布验收材料；本地包目录分发（B.7）可在发布前用于联调。
 
 <a id="sec-app-b-10"></a>

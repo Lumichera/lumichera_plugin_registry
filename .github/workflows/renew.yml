@@ -84,7 +84,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           repository: Lumichera/lumichera_plugins_control
-          ref: b6bdad1d4b1a8bf831c2545ff65df60e994ebbf6
+          ref: 623392fe5b50d52fdf5ee86721c314b90a8b8294
           path: plugins-control
           persist-credentials: false
 
@@ -257,7 +257,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           repository: Lumichera/lumichera_plugins_control
-          ref: b6bdad1d4b1a8bf831c2545ff65df60e994ebbf6
+          ref: 623392fe5b50d52fdf5ee86721c314b90a8b8294
           path: plugins-control
           persist-credentials: false
 
