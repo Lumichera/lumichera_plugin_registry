@@ -6,7 +6,7 @@
 
 合法组合（新版本）：`Storage` + `managed`；`MediaProcessing` + `managed`；`FaceDetect` / `ImageTextToVector` / `GeoDetect` + `external`。`Backup` 已收回内置；非 Storage / MediaProcessing 的类型声明 `managed` 会被拒绝（`ErrManagedNonStorage`）。公开类型与模式见[插件开发与调试指南](../../docs/lumichera-plugin-development-debugging-guide.md)。
 
-> **`MediaProcessing` 的上线状态**：宿主商店与工作流固定的控制仓库提交（`b6bdad1`）均已支持该类型；登记方式与 `Storage` 相同，版本级 `media_protocol_version` / `transport` 与宿主商店的读取方式一致（见下文示例）。
+> **`MediaProcessing` 的上线状态**：宿主商店与工作流固定的控制仓库提交（`623392f`）均已支持该类型；登记方式与 `Storage` 相同，版本级 `media_protocol_version` / `transport` 与宿主商店的读取方式一致（见下文示例）。
 
 ## 合法 external 示例（GeoDetect）
 

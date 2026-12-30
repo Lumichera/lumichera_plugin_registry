@@ -50,6 +50,17 @@
 5. 更新服务端的信任锚为新 `1.root.json` 并按需清理客户端元数据缓存，触发刷新验证目录与插件安装路径。
 6. 手动运行 `Discover releases` 并确认下一次 `Renew online roles` 实际续签成功；全部通过后，在 GitHub App 设置中吊销已停用的旧私钥。
 
+## 升级控制仓库固定提交
+
+续签会用固定提交的控制仓库重新校验线上面板。新提交如果收紧了面板格式，而线上面板仍由旧提交生成，下一次实际续签就会在 `preserve-panel` 步骤失败；`timestamp` 有效期只有 72 小时。离线回归测试不覆盖这种跨版本情况，因此按以下顺序操作：
+
+1. 合并前，用新提交对线上站点运行 `tuf_publish.py verify --panel-mode required --control-dir <新提交检出目录>`。报错说明合并后必须立即重新发布；通过则可按日常节奏发布。
+2. 通过 PR 同步更新 4 条工作流、`tests/test_panel_tuf_integration.py` 与文档中的提交号。合并时避开 `Renew online roles` 的运行时段（每天 `03:00 UTC` 起，GitHub 可能延迟一两个小时），并确保 `signing` 审批人在场。
+3. 合并后立即从 `main` 运行 `Sign and publish`（`bootstrap=false`、`persist_approved_only=false`），用新提交重建面板。目录和撤销内容不变时不需要递增修订号。
+4. 用新提交再次执行第 1 步的验签，并确认下一次实际续签成功。
+
+若重新发布失败，且短时间内无法修复，用 PR 将固定提交改回旧值，使续签恢复正常。如果新面板已经上线，回退前先用旧提交执行第 1 步的验签，确认旧提交也能通过。
+
 ## 撤销
 
 - 有问题的版本通过 Registry PR 新增撤销规则（格式见 [registry/plugins/README.md](../registry/plugins/README.md#撤销规则格式)），由签名发布流程交付给服务端。
@@ -258,6 +269,7 @@ python -m unittest discover -s tests -p "test_registry_rules.py" -v
 - CI（2026-12-19）：[panel-ci run #10](https://github.com/Lumichera/lumichera_plugin_registry/actions/runs/50499391619) 在 `ubuntu-latest` 通过全量回归（含 POSIX 符号链接检查）。
 - 线上与本地复核（2026-12-21 / 2026-12-22）：[续签 run #20](https://github.com/Lumichera/lumichera_plugin_registry/actions/runs/50722797365) 与 [签名发布 run #7](https://github.com/Lumichera/lumichera_plugin_registry/actions/runs/50929938891) 通过部署后线上验签；新增部署中断恢复回归 `test_12_interrupted_deployment_and_persist_approved_recovery`、规则单测（23/23）、本地控制侧 `sync-preview`、`tuf_publish.py verify --panel-mode required` 与浏览器面板核对均通过。
 - 服务端联调与单测复核（2026-12-22，`lumichera_service`）：`core/app`、`controllers/appstore/expand`、`service/app/expand` 全部 Registry/撤销/1→2→3 根轮换/本地离线安装回归通过；本机服务端缓存 `metadata/root.json` 与 `tuf/1.root.json` SHA-256 一致（`736c2698...`，上一代信任根），`browse/snapshot.json` 与 `policy.json` 验证通过，撤销演练与 `rev-drill-001` 显式解除（PR #25）及 `POST /appstore/registry/refresh` 联调闭环完成。
+- 控制侧撤销规则与面板校验收紧（2026-12-30）：全部 4 条工作流固定提交由 `b6bdad1` 升级至 `lumichera_plugins_control` 提交 `623392fe5b50d52fdf5ee86721c314b90a8b8294`（撤销规则与宿主解析对齐，面板静态资源纳入 `integrity.assets`）。控制仓库离线回归 78/78、本仓库全量离线回归 57/57 通过；合并后须按[升级控制仓库固定提交](#升级控制仓库固定提交)立即重新发布。
 - 控制侧 MediaProcessing 适配（2026-12-28）：全部 4 条工作流固定提交由 `34221bda` 升级至 `lumichera_plugins_control` 提交 `b6bdad1d4b1a8bf831c2545ff65df60e994ebbf6`（远端 `main`，支持 `MediaProcessing` 的 inspect / verify-release）。控制仓库离线回归 42/42 通过；本仓库 `tests/test_panel_tuf_integration.py` 的工作流固定提交契约用例已同步新提交。
 - 控制侧 Storage 升级回归（2026-12-22）：全部 4 条工作流统一升级至 `lumichera_plugins_control` 提交 `34221bda67cca3add57b5dafe0b6e2ca7d696b0d`，同步对齐 `scripts/registry_rules.py` 并移除 `scripts/fetch_candidate_assets.py` 旧格式兼容层；全量离线回归 36/36 通过（12 项既有面板/TUF 回归 + 新增 `test_13_storage_plugin_verify_release_publish_panel_and_sync_preview` + 23 项规则单测），`check_registration.py`、`check_revision.py` 与工作流 YAML 校验全部通过。
 
