@@ -1,0 +1,10 @@
+plugin_id: lumichera_storage_webdav
+repo: Lumichera/lumichera_storage_webdav
+schema_version: 1
+type: Storage
+name: WebDAV Storage Driver
+description: "Managed remote WebDAV storage driver plugin for Lumichera."
+author: Lumichera
+homepage: "https://github.com/Lumichera/lumichera_storage_webdav"
+versions: []
+revocations: []
