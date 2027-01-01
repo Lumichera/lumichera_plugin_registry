@@ -6,5 +6,46 @@ name: WebDAV Storage Driver
 description: "Managed remote WebDAV storage driver plugin for Lumichera."
 author: Lumichera
 homepage: "https://github.com/Lumichera/lumichera_storage_webdav"
-versions: []
+versions:
+  - version: "1.0.1"
+    tag: v1.0.1
+    mode: managed
+    commit_sha: "1e45fa89d064b66f6d1333e108d76a038a2da32b"
+    release_id: 506921521
+    prerelease: false
+    approved: false
+    storage_type: "webdav"
+    storage_protocol_version: "1"
+    transport:
+      protocol: grpc
+      version: "1"
+      security: mtls
+    assets:
+      - file: lumichera_storage_webdav-1.0.1-windows-amd64.zip
+        asset_id: 985973500
+        download_url: "https://github.com/Lumichera/lumichera_storage_webdav/releases/download/v1.0.1/lumichera_storage_webdav-1.0.1-windows-amd64.zip"
+        sha256: "773b1eb6a1911035f7a18343384bc835bec5f393ceb846bb8ed54e423867ff28"
+        size: 5382610
+        os: windows
+        arch: amd64
+        min_service_version: "1.5.0"
+        max_service_version: 
+      - file: lumichera_storage_webdav-1.0.1-linux-amd64.zip
+        asset_id: 985973490
+        download_url: "https://github.com/Lumichera/lumichera_storage_webdav/releases/download/v1.0.1/lumichera_storage_webdav-1.0.1-linux-amd64.zip"
+        sha256: "dcc7459af5a3d51336479e0f20f76f707f9dc1a372878ef6f7812ef9ca778d84"
+        size: 5224913
+        os: linux
+        arch: amd64
+        min_service_version: "1.5.0"
+        max_service_version: 
+      - file: lumichera_storage_webdav-1.0.1-linux-arm64.zip
+        asset_id: 985973501
+        download_url: "https://github.com/Lumichera/lumichera_storage_webdav/releases/download/v1.0.1/lumichera_storage_webdav-1.0.1-linux-arm64.zip"
+        sha256: "f657a3dda441b913df901e1bd1397d7ecf716510297626a2b3bc865f99b01981"
+        size: 4751923
+        os: linux
+        arch: arm64
+        min_service_version: "1.5.0"
+        max_service_version: 
 revocations: []
