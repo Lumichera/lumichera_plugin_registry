@@ -13,7 +13,7 @@ versions:
     commit_sha: "1e45fa89d064b66f6d1333e108d76a038a2da32b"
     release_id: 506921521
     prerelease: false
-    approved: false
+    approved: true
     storage_type: "webdav"
     storage_protocol_version: "1"
     transport:
